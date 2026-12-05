@@ -116,7 +116,7 @@ The first executable role chain is implemented in `src/mesa/catalog_workflow.py`
 3. `OfferEvaluationAgent` compares provider observations with the request while preserving unknown inventory and provider availability signals.
 4. `CoordinatorAgent` selects a candidate only for the next human decision: merchant confirmation.
 
-Each execution and handoff is appended to the operation's hash-linked DynamoDB event chain as it occurs. Supplier failures are also recorded. A sufficient catalog quantity is not treated as a reservation or accepted offer; unknown stock and shortfalls remain explicit review states.
+Each execution and handoff is appended to the operation's hash-linked DynamoDB event chain as it occurs. The normalized catalog observations that influenced the decision are also persisted (up to 25 matching items, including the selected candidate; truncation is explicit). Supplier failures are also recorded. A sufficient catalog quantity is not treated as a reservation or accepted offer; unknown stock and shortfalls remain explicit review states.
 
 These role agents are deterministic Python components today. **No LLM provider is connected yet.** This is an exercised workflow design target, not a claim that a model-driven autonomous agent system or full commerce transaction is complete.
 
