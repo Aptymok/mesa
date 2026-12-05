@@ -66,6 +66,7 @@ class AgentHandoff:
 @dataclass(frozen=True, slots=True)
 class CatalogAssessment:
     operation_id: str
+    workflow_run_id: str
     status: str
     selected_source_reference: str | None
     evaluations: tuple[OfferEvaluation, ...]
@@ -185,6 +186,7 @@ def run_catalog_assessment(
 ) -> CatalogAssessment:
     """Execute Request, Supplier, Offer Evaluation, and Coordinator role agents."""
     _validate_request(request)
+    workflow_run_id = str(uuid4())
     if not merchant_id.strip():
         raise AgentInputError("merchant_id is required.")
 
@@ -226,7 +228,7 @@ def run_catalog_assessment(
             epistemic_status=epistemic,
             actor_id=request.buyer_id,
             source_reference=source,
-            payload=payload,
+            payload={**payload, "workflow_run_id": workflow_run_id},
             previous_hash=previous,
         )
         hashes.append(previous)
@@ -459,6 +461,7 @@ def run_catalog_assessment(
 
     return CatalogAssessment(
         operation_id=request.operation_id,
+        workflow_run_id=workflow_run_id,
         status=workflow_status,
         selected_source_reference=selected.source_reference if selected else None,
         evaluations=evaluations,
