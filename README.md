@@ -91,7 +91,22 @@ The Python client now implements the documented production endpoints `POST /codi
 
 Official API reference: https://docs.pey.mx/docs/api/codi-api/
 QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
-Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/## AWS infrastructure baseline
+Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
+## Commerce adapters
+
+Two independent, read-only catalog connectors now exist:
+
+- **Shopify:** Admin GraphQL API version `2026-10`; reads product variants, prices, product status, aggregate sellable quantity, availability, tracked/untracked state, and per-location available quantities. Requires `read_products` and `read_inventory` scopes plus a merchant-issued Admin API token.
+- **WooCommerce:** REST API `wc/v3`; reads the store currency, published simple/external/grouped products, and published variations for variable products. Uses HTTPS Basic Authentication with a read-only consumer key/secret and follows the documented `X-WP-TotalPages` pagination headers.
+
+Both adapters preserve unknown stock as null, retain source identifiers and observation timestamps, and do not reserve, update, or otherwise mutate merchant inventory. They are connector libraries, not complete sponsor-bounty submissions: OAuth/app installation, merchant-facing authorization screens, webhooks, live store credentials, and end-to-end merchant tests remain outstanding.
+
+Official references:
+- Shopify Admin GraphQL: https://shopify.dev/docs/api/admin-graphql/2026-10/queries/productVariants
+- Shopify inventory levels: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/InventoryLevel
+- WooCommerce REST API v3: https://woocommerce.github.io/woocommerce-rest-api-docs/
+
+## AWS infrastructure baseline
 
 The CDK stack defines API Gateway routes `GET /health` and `POST /webhooks/pey`, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
 
