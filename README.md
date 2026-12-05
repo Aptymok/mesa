@@ -70,3 +70,8 @@ The first Python core slice is now committed on main:
 - GitHub Actions CI installs the package on Python 3.12 and runs the test suite on pushes to main and pull requests.
 
 **Not implemented yet:** durable DynamoDB event/idempotency storage, production actor authentication, Pey API client and transaction read-back, Lambda/API Gateway handlers, AWS CDK deployment, real merchant onboarding, and Shopify/WooCommerce adapters. No production payment has been performed. CI results must be checked after the workflow runs; committed tests are not reported as passing until execution is observed.
+
+
+## AWS infrastructure baseline
+
+The repository now includes an AWS CDK application under `infra/` defining API Gateway, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. The only exposed route at this stage is `GET /health`; it explicitly reports readiness as incomplete. The infrastructure has not been synthesized or deployed to an AWS account.
