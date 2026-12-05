@@ -25,10 +25,10 @@ def persist_payment_authorization(
     instant = now or datetime.now(timezone.utc)
     if buyer.role != "buyer" or buyer.actor_id != authorization.buyer_id:
         raise BuyerAuthorizationError("Only the authenticated buyer may authorize this payment.")
-    if buyer.verified_at.utcoffset() is None or buyer.verified_at > authorization.authorized_at or not buyer.contact_reference.strip():
-        raise BuyerAuthorizationError("Buyer identity must be verified before the payment authorization is issued.")
     if authorization.authorized_at.utcoffset() is None or authorization.expires_at.utcoffset() is None:
         raise BuyerAuthorizationError("Authorization timestamps must include a timezone.")
+    if buyer.verified_at.utcoffset() is None or buyer.verified_at > authorization.authorized_at or not buyer.contact_reference.strip():
+        raise BuyerAuthorizationError("Buyer identity must be verified before the payment authorization is issued.")
     if not (authorization.authorized_at <= instant < authorization.expires_at):
         raise BuyerAuthorizationError("Buyer authorization is not currently valid.")
     if authorization.revoked_at is not None:
