@@ -19,10 +19,10 @@ jobs:
       - name: Download source archive
         env:
           SOURCE_REPOSITORY: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
-          SOURCE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || 'main' }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           curl --fail --silent --show-error --location \
-            "https://github.com/${SOURCE_REPOSITORY}/archive/refs/heads/${SOURCE_REF}.tar.gz" \
+            "https://github.com/${SOURCE_REPOSITORY}/archive/${SOURCE_REF}.tar.gz" \
             --output /tmp/mesa-source.tar.gz
           tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - uses: actions/setup-python@v5
