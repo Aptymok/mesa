@@ -7,7 +7,7 @@ from typing import Any
 
 from mesa.authorization import authorize_charge
 from mesa.contracts import Actor, Offer, PaymentAuthorization
-from mesa.pey_client import PeyClient, PeyQr
+from mesa.pey_client import PeyApiError, PeyBankAccount, PeyClient, PeyQr
 
 
 class QrCreationConflict(RuntimeError):
@@ -41,6 +41,12 @@ def create_authorized_qr(
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
     if offer.currency.upper() != "MXN":
         raise QrCreationConflict("Pey CoDi QR payments are denominated in MXN.")
+    if not concept or len(concept) > 40:
+        raise QrCreationConflict("Pey concept must contain 1 to 40 characters.")
+    if not (1 <= len(num_ref) <= 7 and num_ref.isdigit()):
+        raise QrCreationConflict("Pey numRef must contain 1 to 7 digits.")
+    if expiration_seconds < 360:
+        raise QrCreationConflict("Pey QR expiration must be at least 360 seconds.")
     if not merchant_bank_account_id.strip() or not merchant_legal_account_name.strip():
         raise QrCreationConflict("Merchant's verified Pey account binding is required.")
 
@@ -125,10 +131,15 @@ def create_authorized_qr(
             offer_id=offer.offer_id,
             num_ref=num_ref,
             expiration_seconds=expiration_seconds,
+            verified_bank_account=bank_account,
         )
     except Exception as exc:
-        # The provider may have accepted the POST even if the response was lost.
-        # Preserve ambiguity; never turn it into a blind second charge request.
+        # Explicit client-side validation and provider 4xx/429/503 responses are known failures.
+        # Transport failures and 5xx remain ambiguous because the provider may have accepted the POST.
+        known_failure = isinstance(exc, ValueError) or (
+            isinstance(exc, PeyApiError) and exc.status_code in (400, 429, 503)
+        )
+        failure_status = "CREATION_FAILED" if known_failure else "CREATION_UNKNOWN"
         try:
             dynamodb.transact_write_items(
                 TransactItems=[
@@ -136,10 +147,10 @@ def create_authorized_qr(
                         "Update": {
                             "TableName": table_name,
                             "Key": state_key,
-                            "UpdateExpression": "SET payment_status = :unknown",
+                            "UpdateExpression": "SET payment_status = :failure_status",
                             "ConditionExpression": "payment_status = :creating",
                             "ExpressionAttributeValues": {
-                                ":unknown": {"S": "CREATION_UNKNOWN"},
+                                ":failure_status": {"S": failure_status},
                                 ":creating": {"S": "CREATION_PENDING"},
                             },
                         }
@@ -148,10 +159,10 @@ def create_authorized_qr(
                         "Update": {
                             "TableName": table_name,
                             "Key": intent_key,
-                            "UpdateExpression": "SET intent_status = :unknown, failure_class = :failure",
+                            "UpdateExpression": "SET intent_status = :failure_status, failure_class = :failure",
                             "ConditionExpression": "intent_status = :creating",
                             "ExpressionAttributeValues": {
-                                ":unknown": {"S": "CREATION_UNKNOWN"},
+                                ":failure_status": {"S": failure_status},
                                 ":creating": {"S": "CREATING"},
                                 ":failure": {"S": type(exc).__name__},
                             },
@@ -164,7 +175,7 @@ def create_authorized_qr(
                 "QR creation outcome and its durable state both require reconciliation."
             ) from persistence_exc
         raise QrCreationConflict(
-            "QR creation outcome is unknown; do not retry automatically. Reconcile with Pey first."
+            f"QR creation outcome is {failure_status}; do not retry automatically. Reconcile with Pey first."
         ) from exc
 
     try:
