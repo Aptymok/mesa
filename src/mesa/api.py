@@ -5,6 +5,8 @@ import json
 import os
 from typing import Any, Mapping
 
+from mesa.auth import AuthenticationError, actor_from_apigateway_event
+from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
@@ -184,6 +186,64 @@ def process_pey_webhook(
         return _response(500, {"error": "webhook_processing_not_durably_completed"})
 
 
+
+def get_operation_passport(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Return a passport only to the buyer or authorized owner recorded on the operation."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+
+    path_parameters = event.get("pathParameters")
+    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+
+    try:
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={
+                "operation_id": {"S": operation_id},
+                "record_key": {"S": "STATE"},
+            },
+            ConsistentRead=True,
+        ).get("Item")
+    except Exception:
+        return _response(500, {"error": "operation_access_check_failed"})
+
+    if not state:
+        return _response(404, {"error": "operation_not_found"})
+
+    buyer_id = state.get("buyer_id", {}).get("S")
+    merchant_id = state.get("merchant_id", {}).get("S")
+    merchant_owner_id = state.get("merchant_owner_actor_id", {}).get("S")
+    is_buyer = actor.role == "buyer" and actor.actor_id == buyer_id
+    is_merchant_owner = (
+        actor.role == "merchant_owner"
+        and actor.actor_id == merchant_owner_id
+        and actor.organization_id == merchant_id
+    )
+    if not (is_buyer or is_merchant_owner):
+        return _response(403, {"error": "operation_participant_access_required"})
+
+    try:
+        passport = build_operation_passport(
+            client=dynamodb,
+            table_name=table_name,
+            operation_id=operation_id,
+        )
+    except OperationNotFound:
+        return _response(404, {"error": "operation_not_found"})
+    except Exception:
+        return _response(500, {"error": "passport_reconstruction_failed"})
+    return _response(200, passport)
+
+
 def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     method = event.get("httpMethod")
     path = event.get("path")
@@ -195,6 +255,15 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             "readiness": "incomplete",
             "production_payments_enabled": False,
         })
+
+    if method == "GET" and isinstance(path, str) and path.startswith("/operations/") and path.endswith("/passport"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return get_operation_passport(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and path == "/webhooks/pey":
         try:
