@@ -32,7 +32,7 @@ def create_merchant_offer(
     must already exist in a valid, persisted operation event chain.
     """
     instant = now or datetime.now(timezone.utc)
-    if merchant_owner.role != "merchant_owner" or not merchant_owner.organization_id:
+    if not merchant_owner.has_role("merchant_owner") or not merchant_owner.organization_id:
         raise MerchantOfferError("An authenticated merchant owner is required.")
     if not operation_id.strip() or not isinstance(request, Mapping):
         raise MerchantOfferError("Operation and offer details are required.")
