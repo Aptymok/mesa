@@ -1,0 +1,269 @@
+"""Human-governed business needs and criticality transitions.
+
+Agents may recommend work, but only an authenticated human participant can
+create a need, change its criticality, or declare it complete. Completion
+requires a durable evidence reference.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Mapping
+from uuid import uuid4
+
+from mesa.contracts import Actor, EpistemicStatus, OperationEvent
+from mesa.event_log import calculate_event_hash
+
+
+CRITICALITIES = frozenset({"RED", "ORANGE", "YELLOW"})
+TERMINAL_STATUS = "COMPLETED"
+
+
+class NeedError(ValueError):
+    """A need request or state transition is invalid."""
+
+
+def _clean(value: Any, field: str, maximum: int) -> str:
+    if not isinstance(value, str):
+        raise NeedError(f"{field} must be text.")
+    result = " ".join(value.split())
+    if not result or len(result) > maximum:
+        raise NeedError(f"{field} must contain 1 to {maximum} characters.")
+    return result
+
+
+def _event_item(event: OperationEvent, event_hash: str) -> dict[str, Any]:
+    return {
+        "operation_id": {"S": event.operation_id},
+        "record_key": {"S": f"EVENT#{event.event_id}"},
+        "event_id": {"S": event.event_id},
+        "event_type": {"S": event.event_type},
+        "epistemic_status": {"S": event.epistemic_status.value},
+        "actor_id": {"S": event.actor_id},
+        "source_reference": {"S": event.source_reference},
+        "occurred_at": {"S": event.occurred_at.isoformat()},
+        "payload_json": {"S": json.dumps(event.payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)},
+        "previous_event_hash": {"S": event.previous_event_hash or ""},
+        "event_hash": {"S": event_hash},
+    }
+
+
+def create_need(
+    *,
+    client: Any,
+    table_name: str,
+    actor: Actor,
+    description: str,
+    quantity: int,
+    unit: str,
+    criticality: str,
+    needed_by: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Create a human-declared need; agents cannot act as the declaring actor."""
+    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+        raise NeedError("An authenticated human buyer or merchant owner is required.")
+    description = _clean(description, "description", 500)
+    unit = _clean(unit, "unit", 40)
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or not 1 <= quantity <= 100000:
+        raise NeedError("quantity must be an integer from 1 to 100000.")
+    if criticality not in CRITICALITIES:
+        raise NeedError("criticality must be RED, ORANGE, or YELLOW.")
+    if needed_by is not None:
+        needed_by = _clean(needed_by, "needed_by", 80)
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise NeedError("Timestamp must include a timezone.")
+    instant = instant.astimezone(timezone.utc)
+    need_id = str(uuid4())
+    partition = f"NEED#{need_id}"
+    event = OperationEvent(
+        operation_id=partition,
+        event_type="NEED_CREATED",
+        epistemic_status=EpistemicStatus.DECLARED,
+        actor_id=actor.actor_id,
+        source_reference="cognito:sub",
+        occurred_at=instant,
+        payload={
+            "description": description,
+            "quantity": quantity,
+            "unit": unit,
+            "criticality": criticality,
+            "needed_by": needed_by,
+            "owner_role": actor.role,
+            "owner_organization_id": actor.organization_id,
+        },
+    )
+    event_hash = calculate_event_hash(event, None)
+    state = {
+        "operation_id": {"S": partition},
+        "record_key": {"S": "NEED_STATE"},
+        "need_id": {"S": need_id},
+        "created_by": {"S": actor.actor_id},
+        "owner_role": {"S": actor.role},
+        "owner_organization_id": {"S": actor.organization_id or ""},
+        "description": {"S": description},
+        "quantity": {"N": str(quantity)},
+        "unit": {"S": unit},
+        "criticality": {"S": criticality},
+        "need_status": {"S": "OPEN"},
+        "needed_by": {"S": needed_by or ""},
+        "created_at": {"S": instant.isoformat()},
+        "updated_at": {"S": instant.isoformat()},
+    }
+    head = {
+        "operation_id": {"S": partition},
+        "record_key": {"S": "NEED_HEAD"},
+        "head_hash": {"S": event_hash},
+        "last_event_id": {"S": event.event_id},
+    }
+    client.transact_write_items(TransactItems=[
+        {"Put": {"TableName": table_name, "Item": state,
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+        {"Put": {"TableName": table_name, "Item": head,
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+        {"Put": {"TableName": table_name, "Item": _event_item(event, event_hash),
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+    ])
+    return {"need_id": need_id, "criticality": criticality, "need_status": "OPEN",
+            "created_at": instant.isoformat(), "event_hash": event_hash}
+
+
+def change_criticality(
+    *,
+    client: Any,
+    table_name: str,
+    actor: Actor,
+    need_id: str,
+    criticality: str,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Only the human who owns the need may change RED/ORANGE/YELLOW priority."""
+    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+        raise NeedError("An authenticated human participant is required.")
+    if criticality not in CRITICALITIES:
+        raise NeedError("Criticality must be RED, ORANGE, or YELLOW; GREEN is a completion state.")
+    partition = f"NEED#{_clean(need_id, 'need_id', 80)}"
+    state = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}
+    }, ConsistentRead=True).get("Item")
+    head = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}
+    }, ConsistentRead=True).get("Item")
+    if not state or not head:
+        raise NeedError("Need does not exist or its evidence head is missing.")
+    if state.get("created_by", {}).get("S") != actor.actor_id:
+        raise NeedError("Only the human who owns this need may change its criticality.")
+    if state.get("need_status", {}).get("S") != "OPEN":
+        raise NeedError("A completed need cannot be reprioritized.")
+    previous_hash = head.get("head_hash", {}).get("S")
+    if not previous_hash:
+        raise NeedError("Need evidence chain has no valid head.")
+    previous_priority = state.get("criticality", {}).get("S")
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise NeedError("Timestamp must include a timezone.")
+    instant = instant.astimezone(timezone.utc)
+    event = OperationEvent(
+        operation_id=partition,
+        event_type="NEED_CRITICALITY_CHANGED",
+        epistemic_status=EpistemicStatus.DECLARED,
+        actor_id=actor.actor_id,
+        source_reference="cognito:sub",
+        occurred_at=instant,
+        payload={"previous_criticality": previous_priority, "criticality": criticality},
+        previous_event_hash=previous_hash,
+    )
+    event_hash = calculate_event_hash(event, previous_hash)
+    client.transact_write_items(TransactItems=[
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
+                    "UpdateExpression": "SET criticality = :priority, updated_at = :updated",
+                    "ConditionExpression": "created_by = :actor AND need_status = :open AND criticality = :previous",
+                    "ExpressionAttributeValues": {
+                        ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
+                        ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
+                        ":previous": {"S": previous_priority},
+                    }}},
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}},
+                    "UpdateExpression": "SET head_hash = :new_hash, last_event_id = :event_id",
+                    "ConditionExpression": "head_hash = :previous",
+                    "ExpressionAttributeValues": {
+                        ":new_hash": {"S": event_hash}, ":event_id": {"S": event.event_id},
+                        ":previous": {"S": previous_hash},
+                    }}},
+        {"Put": {"TableName": table_name, "Item": _event_item(event, event_hash),
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+    ])
+    return {"need_id": need_id, "criticality": criticality,
+            "updated_at": instant.isoformat(), "event_hash": event_hash}
+
+
+def complete_need(
+    *,
+    client: Any,
+    table_name: str,
+    actor: Actor,
+    need_id: str,
+    evidence_reference: str,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """A human may close a need only with a durable evidence reference."""
+    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+        raise NeedError("An authenticated human participant is required.")
+    evidence_reference = _clean(evidence_reference, "evidence_reference", 500)
+    partition = f"NEED#{_clean(need_id, 'need_id', 80)}"
+    state = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}
+    }, ConsistentRead=True).get("Item")
+    head = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}
+    }, ConsistentRead=True).get("Item")
+    if not state or not head or state.get("created_by", {}).get("S") != actor.actor_id:
+        raise NeedError("Need not found or human ownership check failed.")
+    if state.get("need_status", {}).get("S") != "OPEN":
+        raise NeedError("Need is already completed.")
+    previous_hash = head.get("head_hash", {}).get("S")
+    if not previous_hash:
+        raise NeedError("Need evidence chain has no valid head.")
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise NeedError("Timestamp must include a timezone.")
+    instant = instant.astimezone(timezone.utc)
+    event = OperationEvent(
+        operation_id=partition,
+        event_type="NEED_COMPLETED",
+        epistemic_status=EpistemicStatus.DECLARED,
+        actor_id=actor.actor_id,
+        source_reference=evidence_reference,
+        occurred_at=instant,
+        payload={"status": "COMPLETED", "criticality_display": "GREEN",
+                 "evidence_reference": evidence_reference},
+        previous_event_hash=previous_hash,
+    )
+    event_hash = calculate_event_hash(event, previous_hash)
+    client.transact_write_items(TransactItems=[
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
+                    "UpdateExpression": "SET need_status = :completed, completed_at = :completed_at, completion_evidence_reference = :evidence, updated_at = :updated",
+                    "ConditionExpression": "created_by = :actor AND need_status = :open",
+                    "ExpressionAttributeValues": {
+                        ":completed": {"S": TERMINAL_STATUS}, ":completed_at": {"S": instant.isoformat()},
+                        ":evidence": {"S": evidence_reference}, ":updated": {"S": instant.isoformat()},
+                        ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
+                    }}},
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}},
+                    "UpdateExpression": "SET head_hash = :new_hash, last_event_id = :event_id",
+                    "ConditionExpression": "head_hash = :previous",
+                    "ExpressionAttributeValues": {
+                        ":new_hash": {"S": event_hash}, ":event_id": {"S": event.event_id},
+                        ":previous": {"S": previous_hash},
+                    }}},
+        {"Put": {"TableName": table_name, "Item": _event_item(event, event_hash),
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+    ])
+    return {"need_id": need_id, "need_status": TERMINAL_STATUS, "criticality_display": "GREEN",
+            "completed_at": instant.isoformat(), "evidence_reference": evidence_reference,
+            "event_hash": event_hash}
