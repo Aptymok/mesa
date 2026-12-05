@@ -49,9 +49,11 @@ def test_merchant_owner_without_admin_binding_is_rejected():
         actor_from_apigateway_event(gateway_event(claims))
 
 
-def test_actor_cannot_hold_buyer_and_merchant_owner_roles():
+def test_one_account_can_hold_buyer_and_merchant_owner_roles():
     claims = base_claims()
     claims["cognito:groups"] = ["buyers", "merchant_owners"]
     claims["custom:merchant_id"] = "merchant-1"
-    with pytest.raises(AuthenticationError):
-        actor_from_apigateway_event(gateway_event(claims))
+    actor = actor_from_apigateway_event(gateway_event(claims))
+    assert actor.has_role("buyer")
+    assert actor.has_role("merchant_owner")
+    assert actor.organization_id == "merchant-1"
