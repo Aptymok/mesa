@@ -11,6 +11,7 @@ def webhook(**changes):
         "type": "codi.qr.payment_received",
         "amount": 125,
         "codiQrId": "qr-banxico-001",
+        "bankAccountId": "pey-bank-001",
         "transactionId": "pey-tx-001",
         "datePaid": 1796493600,
     }
@@ -36,7 +37,7 @@ def transaction(**changes):
 
 def test_normalizes_only_matching_qr_transaction_readback():
     result = normalize_qr_payment(
-        webhook(), transaction(), operation_id="op-1", merchant_id="merchant-1"
+        webhook(), transaction(), operation_id="op-1", merchant_id="merchant-1", expected_bank_account_id="pey-bank-001"
     )
     assert result.transaction_id == "pey-tx-001"
     assert result.qr_id == "qr-banxico-001"
@@ -53,7 +54,7 @@ def test_normalizes_only_matching_qr_transaction_readback():
 def test_rejects_webhook_that_disagrees_with_readback(changes):
     with pytest.raises(PeyPayloadError):
         normalize_qr_payment(
-            webhook(**changes), transaction(), operation_id="op-1", merchant_id="merchant-1"
+            webhook(**changes), transaction(), operation_id="op-1", merchant_id="merchant-1", expected_bank_account_id="pey-bank-001"
         )
 
 
@@ -68,5 +69,5 @@ def test_rejects_webhook_that_disagrees_with_readback(changes):
 def test_rejects_nonmatching_transaction_readback(changes):
     with pytest.raises(PeyPayloadError):
         normalize_qr_payment(
-            webhook(), transaction(**changes), operation_id="op-1", merchant_id="merchant-1"
+            webhook(), transaction(**changes), operation_id="op-1", merchant_id="merchant-1", expected_bank_account_id="pey-bank-001"
         )
