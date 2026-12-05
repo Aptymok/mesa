@@ -150,3 +150,8 @@ The current implementation and verification state is recorded in this README and
 ## Latest CI observation — 5 December 2026
 
 GitHub Actions run 140 (`47567575662`) for commit `11b461aba7b1cfee5ecc41e660a2f6278f86509eef5d5bf6985f2e96226e9a02` completed successfully. The workflow's test step and AWS CDK synthesis step both completed with success. This verifies the repository's current test suite and infrastructure synthesis for that commit; it does not mean the stack has been deployed or exercised in AWS.
+
+
+## Latest CI observation — 5 December 2026 (Passport correction)
+
+GitHub Actions run 145 (`47570656335`) for commit `fab9ed07a57b3413de2695219e91756a12d7743a90554375ad066ded8067bd98` completed successfully. Both the Python test step and AWS CDK synthesis step report success. The run includes the Passport regression test for reconstruction of the buyer-declared request. This is CI/synthesis evidence only; no AWS deployment or live runtime exercise is implied.
