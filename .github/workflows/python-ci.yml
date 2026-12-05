@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # GitHub API-created commits can be temporarily unavailable by SHA to the runner's fetch;
+          # resolve the current branch tip instead of fetching the event SHA directly.
+          ref: main
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
