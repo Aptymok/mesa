@@ -250,6 +250,29 @@ def build_operation_passport(
                     "epistemic_status": _string(revocation_item, "epistemic_status"),
                 }
 
+    offers = []
+    for item in items:
+        if not _string(item, "record_key").startswith("OFFER#"):
+            continue
+        offers.append({
+            "offer_id": _string(item, "offer_id"),
+            "merchant_id": _string(item, "merchant_id"),
+            "merchant_owner_actor_id": _string(item, "merchant_owner_actor_id"),
+            "source_reference": _string(item, "source_reference"),
+            "description": _string(item, "description"),
+            "quantity": _string(item, "quantity"),
+            "amount": _string(item, "amount"),
+            "currency": _string(item, "currency"),
+            "observed_catalog_price": _string(item, "observed_catalog_price"),
+            "catalog_observed_at": _string(item, "catalog_observed_at"),
+            "created_at": _string(item, "created_at"),
+            "expires_at": _string(item, "expires_at"),
+            "offer_status": _string(item, "offer_status"),
+            "epistemic_status": _string(item, "epistemic_status"),
+            "event_id": _string(item, "event_id"),
+            "event_hash": _string(item, "event_hash"),
+        })
+
     receipts = []
     for item in items:
         if not _string(item, "record_key").startswith("WEBHOOK#"):
@@ -308,6 +331,7 @@ def build_operation_passport(
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
         "buyer_authorizations": buyer_authorizations,
         "buyer_authorization_revocations": buyer_authorization_revocations,
+        "offers": sorted(offers, key=lambda value: value["created_at"]),
         "merchant_account_consent": merchant_consent or {"epistemic_status": "NOT_OBSERVED"},
         "merchant_account_consent_revocation": merchant_consent_revocation or {"epistemic_status": "NOT_OBSERVED"},
         "events": event_chain,
