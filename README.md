@@ -70,13 +70,14 @@ The following implementation is committed on `main`:
 - Pey client for `GET /bank-account/:id`, `POST /codi/qr`, and `GET /transaction/:id`.
 - Merchant account preflight: the Pey account must be ACTIVE and its registered holder name must match the merchant's verified legal name supplied by the onboarding layer.
 - Durable QR-creation intent before the provider POST. A timeout is marked `CREATION_UNKNOWN`; the POST is never blindly retried.
-- QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
+- QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, merchant bank-account ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
 - DynamoDB payment classification: the first valid transaction can make fulfillment `RELEASE_READY`; a second distinct transaction is recorded as overpayment without releasing fulfillment again; a repeated transaction ID is acknowledged as a duplicate after durable read-back.
-- `POST /webhooks/pey` Lambda route: signed events are verified, read back, classified, and receipted before 2xx. Transient failures return 5xx for provider retry.
+- `POST /webhooks/pey` Lambda route: signed events are verified, read back, classified, and receipted before 2xx. Completed webhook IDs are checked before repeating provider calls; transient failures return 5xx for provider retry.
+- Operation Passport reconstruction library reads the durable operation partition, validates the event hash chain against its stored head, and reports missing or contradicted evidence without filling gaps.
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** production actor authentication and account recovery; complete merchant onboarding and proof of ownership; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; complete Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
+**Still not implemented:** production actor authentication and account recovery; complete merchant onboarding and proof of ownership beyond Pey account read-back/name matching; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
 
 ## Verification status
 
