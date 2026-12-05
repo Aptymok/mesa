@@ -50,9 +50,9 @@ def test_observed_stock_still_requires_merchant_confirmation():
     assert result.status == "OWNER_CONFIRMATION_REQUIRED"
 
 
-def test_insufficient_observed_stock_is_blocked():
+def test_insufficient_observed_stock_requires_owner_review_not_automatic_rejection():
     result = _evaluate_item(request(), item(stock_quantity=1))
-    assert result.status == "BLOCKED_INSUFFICIENT_STOCK"
+    assert result.status == "INVENTORY_SHORTFALL_REQUIRES_OWNER_CONFIRMATION"
 
 
 def test_invalid_request_is_rejected():
