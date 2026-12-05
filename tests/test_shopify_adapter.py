@@ -21,7 +21,7 @@ def variant_node():
         },
         "inventoryItem": {
             "tracked": False,
-            "inventoryLevels": {"edges": []},
+            "inventoryLevels": {"edges": [], "pageInfo": {"hasNextPage": False}},
         },
     }
 
@@ -53,7 +53,8 @@ def test_location_quantity_is_preserved_per_location():
                     "location": {"id": "gid://shopify/Location/3", "name": "Store"},
                     "quantities": [{"name": "available", "quantity": 4}],
                 }
-            }]
+            }],
+            "pageInfo": {"hasNextPage": False},
         },
     }
     observed = _parse_variant(node, "2026-12-05T19:00:00+00:00")
