@@ -49,6 +49,16 @@ def _s(item: dict[str, Any], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+
+def _duplicate_result(existing: dict[str, Any], transaction_id: str) -> PaymentRecordResult:
+    classification = _s(existing, "classification")
+    if classification == "ACCEPTED":
+        return PaymentRecordResult("DUPLICATE_ACCEPTED", transaction_id, False)
+    if classification == "OVERPAYMENT":
+        return PaymentRecordResult("DUPLICATE_OVERPAYMENT", transaction_id, False)
+    raise PaymentPersistenceConflict("Existing transaction record has no recognized classification.")
+
+
 def _validate_provider_observation(payment: NormalizedPayment) -> None:
     required = (
         payment.transaction_id,
@@ -61,7 +71,7 @@ def _validate_provider_observation(payment: NormalizedPayment) -> None:
     )
     if any(not value.strip() for value in required):
         raise PaymentMismatch("Payment observation is missing a required identity field.")
-    if payment.amount <= Decimal("0"):
+    if not payment.amount.is_finite() or payment.amount <= Decimal("0"):
         raise PaymentMismatch("Payment amount must be positive.")
     if payment.status != "PAID":
         raise PaymentMismatch("Only a provider-normalized PAID transaction can be recorded here.")
@@ -103,11 +113,7 @@ def record_verified_payment(
     }
     existing = client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
     if existing:
-        return PaymentRecordResult(
-            classification="DUPLICATE_ACCEPTED",
-            transaction_id=payment.transaction_id,
-            fulfillment_release_ready=False,
-        )
+        return _duplicate_result(existing, payment.transaction_id)
 
     state = client.get_item(
         TableName=table_name, Key=state_key, ConsistentRead=True
@@ -162,7 +168,7 @@ def record_verified_payment(
         except client.exceptions.ConditionalCheckFailedException:
             existing = client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
             if existing and _s(existing, "transaction_id") == payment.transaction_id:
-                return PaymentRecordResult("DUPLICATE_ACCEPTED", payment.transaction_id, False)
+                return _duplicate_result(existing, payment.transaction_id)
             raise PaymentPersistenceConflict("Could not confirm durable duplicate transaction record.")
 
     if _s(state, "payment_status") != "PENDING" or _s(state, "fulfillment_status") != "HELD":
@@ -212,7 +218,7 @@ def record_verified_payment(
     except client.exceptions.TransactionCanceledException as exc:
         existing = client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
         if existing and _s(existing, "transaction_id") == payment.transaction_id:
-            return PaymentRecordResult("DUPLICATE_ACCEPTED", payment.transaction_id, False)
+            return _duplicate_result(existing, payment.transaction_id)
 
         current_state = client.get_item(
             TableName=table_name, Key=state_key, ConsistentRead=True
@@ -229,7 +235,7 @@ def record_verified_payment(
             except client.exceptions.ConditionalCheckFailedException:
                 existing = client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
                 if existing and _s(existing, "transaction_id") == payment.transaction_id:
-                    return PaymentRecordResult("DUPLICATE_ACCEPTED", payment.transaction_id, False)
+                    return _duplicate_result(existing, payment.transaction_id)
         raise PaymentPersistenceConflict(
             "Payment transaction was not durably classified; do not acknowledge the webhook."
         ) from exc
