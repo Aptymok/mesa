@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
+from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
@@ -232,6 +233,49 @@ def create_operation_endpoint(
     return _response(201, result)
 
 
+
+def create_merchant_offer_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Record a merchant owner's explicit offer against a persisted catalog observation."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if actor.role != "merchant_owner":
+        return _response(403, {"error": "merchant_owner_role_required"})
+    path_parameters = event.get("pathParameters")
+    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+    body = event.get("body")
+    if not isinstance(body, str) or not body:
+        return _response(400, {"error": "request_body_required"})
+    try:
+        raw_body = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw_body)
+    except (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    try:
+        result = create_merchant_offer(
+            client=dynamodb,
+            table_name=table_name,
+            merchant_owner=actor,
+            operation_id=operation_id,
+            request=payload,
+        )
+    except MerchantOfferError as exc:
+        return _response(409, {"error": "merchant_offer_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "merchant_offer_not_durably_completed"})
+    return _response(201, result)
+
+
 def get_operation_passport(
     event: Mapping[str, Any],
     *,
@@ -310,6 +354,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_operation_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/offers"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/offers"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "GET" and (
         resource == "/operations/{operationId}/passport"
