@@ -28,7 +28,7 @@ query MesaProductVariants($first: Int!, $after: String) {
         product { id title status }
         inventoryItem {
           tracked
-          inventoryLevels(first: 250) {
+          inventoryLevels(first: 20) {
             edges {
               node {
                 isActive
@@ -241,12 +241,12 @@ class ShopifyAdminClient:
     def list_variant_observations(
         self,
         *,
-        page_size: int = 100,
+        page_size: int = 10,
         max_pages: int = 100,
     ) -> ShopifyCatalogSnapshot:
         """Read all product variants, preserving unknown stock as null rather than zero."""
-        if not (1 <= page_size <= 250):
-            raise ValueError("page_size must be between 1 and 250.")
+        if not (1 <= page_size <= 10):
+            raise ValueError("page_size must be between 1 and 10 to keep nested inventory query cost bounded.")
         if max_pages <= 0:
             raise ValueError("max_pages must be positive.")
 
