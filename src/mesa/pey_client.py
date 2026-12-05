@@ -32,6 +32,14 @@ class PeyQr:
 
 
 @dataclass(frozen=True, slots=True)
+class PeyBankAccount:
+    bank_account_id: str
+    account_holder_name: str
+    entity: str
+    codi_status: str
+
+
+@dataclass(frozen=True, slots=True)
 class PeyTransaction:
     transaction_id: str
     status: str
@@ -95,12 +103,30 @@ class PeyClient:
             raise PeyApiError("Pey API response was not a JSON object.")
         return decoded
 
+    def get_bank_account(self, bank_account_id: str) -> PeyBankAccount:
+        if not bank_account_id.strip():
+            raise ValueError("bank_account_id is required.")
+        payload = self._request("GET", f"/bank-account/{quote(bank_account_id, safe='')}")
+        try:
+            result = PeyBankAccount(
+                bank_account_id=str(payload["id"]),
+                account_holder_name=str(payload["name"]),
+                entity=str(payload["entity"]),
+                codi_status=str(payload["codiStatus"]),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PeyApiError("Pey bank-account response omitted required fields.") from exc
+        if result.bank_account_id != bank_account_id:
+            raise PeyApiError("Pey bank-account read-back returned a different account ID.")
+        return result
+
     def create_qr(
         self,
         *,
         amount: Decimal,
         concept: str,
         bank_account_id: str,
+        expected_account_holder_name: str,
         operation_id: str,
         authorization_id: str,
         offer_id: str,
@@ -119,6 +145,14 @@ class PeyClient:
             raise ValueError("Pey concept must contain 1 to 40 characters.")
         if not bank_account_id.strip():
             raise ValueError("A merchant-owned Pey bankAccountId is required.")
+        if not expected_account_holder_name.strip():
+            raise ValueError("The merchant's verified legal account-holder name is required.")
+        account = self.get_bank_account(bank_account_id)
+        normalize_name = lambda value: " ".join(value.casefold().split())
+        if account.codi_status != "ACTIVE":
+            raise PeyApiError("Merchant bank account is not ACTIVE for CoDi.")
+        if normalize_name(account.account_holder_name) != normalize_name(expected_account_holder_name):
+            raise PeyApiError("Pey bank-account holder does not match the verified merchant legal name.")
         if not operation_id or not authorization_id or not offer_id:
             raise ValueError("Operation, authorization, and offer references are required.")
         if not (1 <= len(num_ref) <= 7 and num_ref.isdigit()):
