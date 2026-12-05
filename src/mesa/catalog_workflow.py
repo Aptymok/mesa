@@ -99,9 +99,11 @@ def _matches(item: CatalogItemObservation, query: str) -> bool:
 
 def _evaluate_item(request: BuyerRequest, item: CatalogItemObservation) -> OfferEvaluation:
     title = item.title + (f" — {item.variant_label}" if item.variant_label else "")
-    if item.product_status.upper() not in ("ACTIVE", "PUBLISH"):
+    if item.product_status.upper() not in ("ACTIVE", "PUBLISH") or (
+        item.variant_status is not None and item.variant_status.lower() != "publish"
+    ):
         return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
-                               item.stock_quantity, "BLOCKED_NOT_ACTIVE", "Product or parent product is not active.")
+                               item.stock_quantity, "BLOCKED_NOT_ACTIVE", "Product or variant is not active.")
     if not item.purchasable:
         return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
                                item.stock_quantity, "BLOCKED_NOT_PURCHASABLE", "Provider reports the item is not purchasable.")
@@ -125,6 +127,9 @@ def _evaluate_item(request: BuyerRequest, item: CatalogItemObservation) -> Offer
     if item.availability_signal in ("NOT_AVAILABLE_FOR_SALE", "outofstock"):
         return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
                                item.stock_quantity, "BLOCKED_UNAVAILABLE", "Provider reports that the item is unavailable.")
+    if item.availability_signal not in ("AVAILABLE_FOR_SALE", "instock", "onbackorder"):
+        return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
+                               item.stock_quantity, "BLOCKED_AVAILABILITY_UNKNOWN", "Provider availability signal is not recognized.")
     if item.stock_quantity is None:
         return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
                                None, "INVENTORY_UNKNOWN", "Current quantity is not observed; merchant confirmation is required.")
