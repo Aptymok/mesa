@@ -54,7 +54,7 @@ def test_invalid_buyer_requests_are_rejected_without_database_write(payload):
     client = FakeDynamo()
     with pytest.raises(OperationInputError):
         create_buyer_operation(
-            client=client, table_name="table", buyer_id="buyer", request=request
+            client=client, table_name="table", buyer_id="buyer", request=payload
         )
     assert client.calls == []
 
