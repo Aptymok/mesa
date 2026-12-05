@@ -49,12 +49,18 @@ def _reconstruct_chain(
     if not records:
         return [], "NOT_OBSERVED"
 
+    if head is None:
+        return [], "INCOMPLETE"
+
     decoded: list[tuple[OperationEvent, str | None, bool]] = []
-    for record in records:
-        event, previous = _decode_event(record)
-        calculated = calculate_event_hash(event, previous)
-        stored = event.event_hash or ""
-        decoded.append((event, previous, calculated == stored))
+    try:
+        for record in records:
+            event, previous = _decode_event(record)
+            calculated = calculate_event_hash(event, previous)
+            stored = event.event_hash or ""
+            decoded.append((event, previous, calculated == stored))
+    except ValueError:
+        return [], "CONTRADICTED"
 
     if not all(valid for _, _, valid in decoded):
         return [], "CONTRADICTED"
