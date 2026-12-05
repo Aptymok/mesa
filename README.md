@@ -78,7 +78,7 @@ The following implementation is committed on `main`:
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** production actor authentication and account recovery; complete merchant onboarding and proof of ownership beyond Pey account read-back/name matching; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
+**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and proof of ownership beyond Pey account read-back/name matching; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
 
 ## Verification status
 
@@ -105,6 +105,20 @@ Official references:
 - Shopify Admin GraphQL: https://shopify.dev/docs/api/admin-graphql/2026-10/queries/productVariants
 - Shopify inventory levels: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/InventoryLevel
 - WooCommerce REST API v3: https://woocommerce.github.io/woocommerce-rest-api-docs/
+
+
+## Multi-agent catalog workflow
+
+The first executable role chain is implemented in `src/mesa/catalog_workflow.py`:
+
+1. `RequestAgent` validates the buyer's declared item, quantity, currency, and optional unit-price limit.
+2. `SupplierAgent` performs a real read-only catalog request through the Shopify or WooCommerce adapter.
+3. `OfferEvaluationAgent` compares provider observations with the request while preserving unknown inventory and provider availability signals.
+4. `CoordinatorAgent` selects a candidate only for the next human decision: merchant confirmation.
+
+Each execution and handoff is appended to the operation's hash-linked DynamoDB event chain as it occurs. Supplier failures are also recorded. A sufficient catalog quantity is not treated as a reservation or accepted offer; unknown stock and shortfalls remain explicit review states.
+
+These role agents are deterministic Python components today. **No LLM provider is connected yet.** This is an exercised workflow design target, not a claim that a model-driven autonomous agent system or full commerce transaction is complete.
 
 ## AWS infrastructure baseline
 
