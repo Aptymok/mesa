@@ -100,7 +100,9 @@ These commands install the Python test and CDK dependencies, run pytest, and syn
 
 ## Verification status
 
-The observed GitHub Actions checkout failure is caused by a Git object-format mismatch: the repository exposes 64-character SHA-256 object IDs, while actions/checkout initializes a SHA-1 repository (`fatal: mismatched algorithms: client sha1; server sha256`). The workflow has been changed to download the public source archive instead of using Git transport. The updated workflow has not yet produced an observed passing run; tests remain unverified.
+The observed GitHub Actions checkout failure was caused by a Git object-format mismatch: the repository exposes 64-character SHA-256 object IDs, while actions/checkout initialized a SHA-1 repository (`fatal: mismatched algorithms: client sha1; server sha256`). The workflow now downloads the public source archive.
+
+**Observed CI run:** all 54 Python tests passed (`54 passed in 0.11s`). CDK synthesis then failed because the API Gateway method was passed an unsupported `method_options` keyword. That call was corrected to `options`, and the deprecated DynamoDB point-in-time recovery property was replaced with the current specification object in commit `f6a9619`. A rerun against that fix has not yet been observed. Therefore Python tests are validated on the preceding commit; CDK synthesis remains unverified, and no AWS deployment has occurred.
 
 
 ## Commerce adapters
