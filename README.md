@@ -172,3 +172,8 @@ GitHub Actions run 140 (`47567575662`) for commit `11b461aba7b1cfee5ecc41e660a2f
 ## Latest CI observation — 5 December 2026 (Passport correction)
 
 GitHub Actions run 145 (`47570656335`) for commit `fab9ed07a57b3413de2695219e91756a12d7743a90554375ad066ded8067bd98` completed successfully. Both the Python test step and AWS CDK synthesis step report success. The run includes the Passport regression test for reconstruction of the buyer-declared request. This is CI/synthesis evidence only; no AWS deployment or live runtime exercise is implied.
+
+## Latest verification — 5 December 2026
+
+GitHub Actions run 167 (47578215610) for commit 374d2d1c7b2d99fb2cbc9717f211c14eccbecfa53854b71fe7c2029f0e441fd4 completed successfully: 65 Python tests passed in 0.16 seconds and AWS CDK synthesis succeeded. This is source/test/synthesis verification only. The new merchant-offer and commercial API paths do not yet have dedicated end-to-end route tests, and no AWS deployment, live merchant catalog, real QR payment, webhook round-trip, or fulfillment action has been observed.
+
