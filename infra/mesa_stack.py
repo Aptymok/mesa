@@ -140,6 +140,12 @@ class MesaStack(Stack):
         webhooks.add_resource("pey").add_method("POST", integration)
 
         operations = api.root.add_resource("operations")
+        operations.add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
         operation = operations.add_resource("{operationId}")
         passport = operation.add_resource("passport")
         passport.add_method(
