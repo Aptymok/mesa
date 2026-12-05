@@ -1,0 +1,174 @@
+"""Small, explicit client for Pey's documented CoDi QR and transaction endpoints.
+
+No credentials are embedded. POST /codi/qr is never retried automatically because
+a timeout after provider acceptance could otherwise create an additional payable QR.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any, Mapping
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+
+PEY_API_BASE = "https://api.pey.mx"
+
+
+class PeyApiError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass(frozen=True, slots=True)
+class PeyQr:
+    qr_id: str
+    qr_string: str
+    qr_image_base64: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PeyTransaction:
+    transaction_id: str
+    status: str
+    amount: Decimal
+    currency: str
+    payment_method: str
+    payable_type: str
+    payable_id: str
+    date_paid: int | None
+    raw: Mapping[str, Any]
+
+
+class PeyClient:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        base_url: str = PEY_API_BASE,
+        timeout_seconds: float = 10.0,
+    ) -> None:
+        key = api_key or os.environ.get("PEY_API_KEY")
+        if not key:
+            raise ValueError("PEY_API_KEY is required; credentials must not be committed.")
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive.")
+        self._api_key = key
+        self._base_url = base_url.rstrip("/")
+        self._timeout = timeout_seconds
+
+    def _request(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        data = None if body is None else json.dumps(
+            body, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "Accept": "application/json",
+        }
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = Request(
+            f"{self._base_url}{path}",
+            data=data,
+            headers=headers,
+            method=method,
+        )
+        try:
+            with urlopen(request, timeout=self._timeout) as response:
+                payload = response.read()
+                decoded = json.loads(payload.decode("utf-8"))
+        except HTTPError as exc:
+            # Do not include response bodies: provider errors may echo sensitive input.
+            raise PeyApiError(
+                f"Pey API returned HTTP {exc.code}.", status_code=exc.code
+            ) from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            raise PeyApiError("Pey API request failed before a response was confirmed.") from exc
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise PeyApiError("Pey API returned an invalid JSON response.") from exc
+
+        if not isinstance(decoded, dict):
+            raise PeyApiError("Pey API response was not a JSON object.")
+        return decoded
+
+    def create_qr(
+        self,
+        *,
+        amount: Decimal,
+        concept: str,
+        bank_account_id: str,
+        operation_id: str,
+        authorization_id: str,
+        offer_id: str,
+        num_ref: str,
+        expiration_seconds: int = 600,
+    ) -> PeyQr:
+        """Create a fixed-amount QR for one authorized merchant account.
+
+        The caller must run the MESA authorization gate and durably record a
+        creation intent before calling this method. This method performs one POST
+        and never retries it automatically.
+        """
+        if amount <= Decimal("0"):
+            raise ValueError("A CoDi QR for MESA must have a positive amount.")
+        if not concept or len(concept) > 40:
+            raise ValueError("Pey concept must contain 1 to 40 characters.")
+        if not bank_account_id.strip():
+            raise ValueError("A merchant-owned Pey bankAccountId is required.")
+        if not operation_id or not authorization_id or not offer_id:
+            raise ValueError("Operation, authorization, and offer references are required.")
+        if not (1 <= len(num_ref) <= 7 and num_ref.isdigit()):
+            raise ValueError("Pey numRef must contain 1 to 7 digits.")
+        if expiration_seconds < 360:
+            raise ValueError("Pey QR expiration must be at least 360 seconds.")
+
+        payload = self._request(
+            "POST",
+            "/codi/qr",
+            {
+                "amount": float(amount),
+                "concept": concept,
+                "expiration": expiration_seconds,
+                "numRef": num_ref,
+                "bankAccountId": bank_account_id,
+                "metadata": {
+                    "mesaOperationId": operation_id,
+                    "mesaAuthorizationId": authorization_id,
+                    "mesaOfferId": offer_id,
+                },
+            },
+        )
+        qr_id = payload.get("id")
+        qr_string = payload.get("qrString")
+        if not isinstance(qr_id, str) or not qr_id or not isinstance(qr_string, str) or not qr_string:
+            raise PeyApiError("Pey QR response omitted the required id or qrString.")
+        qr_image = payload.get("qrImage")
+        return PeyQr(
+            qr_id=qr_id,
+            qr_string=qr_string,
+            qr_image_base64=qr_image if isinstance(qr_image, str) else None,
+        )
+
+    def get_transaction(self, transaction_id: str) -> PeyTransaction:
+        if not transaction_id.strip():
+            raise ValueError("transaction_id is required.")
+        payload = self._request("GET", f"/transaction/{quote(transaction_id, safe='')}")
+        try:
+            result = PeyTransaction(
+                transaction_id=str(payload["id"]),
+                status=str(payload["status"]),
+                amount=Decimal(str(payload["amount"])),
+                currency=str(payload["currency"]),
+                payment_method=str(payload["paymentMethod"]),
+                payable_type=str(payload["payableType"]),
+                payable_id=str(payload.get("payableId") or ""),
+                date_paid=int(payload["datePaid"]) if payload.get("datePaid") is not None else None,
+                raw=payload,
+            )
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise PeyApiError("Pey transaction response omitted or invalidated required fields.") from exc
+        return result
