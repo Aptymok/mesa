@@ -172,6 +172,22 @@ class MesaStack(Stack):
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
+        operation.add_resource("payment-qr").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
+        merchants = api.root.add_resource("merchants")
+        merchant = merchants.add_resource("{merchantId}")
+        merchant.add_resource("payment-account-consents").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         CfnOutput(self, "MesaApiUrl", value=api.url)
         CfnOutput(self, "MesaEventsTableName", value=table.table_name)
         CfnOutput(self, "MesaUserPoolId", value=user_pool.user_pool_id)
