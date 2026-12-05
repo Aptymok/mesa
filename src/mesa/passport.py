@@ -1,0 +1,224 @@
+"""Evidence-centered reconstruction of one MESA operation from DynamoDB records."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Mapping
+
+from mesa.contracts import EpistemicStatus, OperationEvent
+from mesa.event_log import calculate_event_hash
+
+
+class OperationNotFound(LookupError):
+    """No persisted records exist for the requested operation."""
+
+
+def _string(item: Mapping[str, Any], key: str) -> str:
+    value = item.get(key, {}).get("S")
+    return value if isinstance(value, str) else ""
+
+
+def _decode_event(item: Mapping[str, Any]) -> tuple[OperationEvent, str | None]:
+    try:
+        payload = json.loads(_string(item, "payload_json"))
+        occurred_at = datetime.fromisoformat(_string(item, "occurred_at"))
+        previous = _string(item, "previous_event_hash") or None
+        event = OperationEvent(
+            event_id=_string(item, "event_id"),
+            operation_id=_string(item, "operation_id"),
+            event_type=_string(item, "event_type"),
+            epistemic_status=EpistemicStatus(_string(item, "epistemic_status")),
+            actor_id=_string(item, "actor_id") or None,
+            source_reference=_string(item, "source_reference") or None,
+            occurred_at=occurred_at,
+            payload=payload,
+            previous_event_hash=previous,
+            event_hash=_string(item, "event_hash") or None,
+        )
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Persisted event record is malformed.") from exc
+    if not event.event_id or not event.operation_id or not event.event_type:
+        raise ValueError("Persisted event record is missing its identity.")
+    return event, previous
+
+
+def _reconstruct_chain(
+    records: list[Mapping[str, Any]],
+    head: Mapping[str, Any] | None,
+) -> tuple[list[dict[str, Any]], str]:
+    if not records:
+        return [], "NOT_OBSERVED"
+
+    decoded: list[tuple[OperationEvent, str | None, bool]] = []
+    for record in records:
+        event, previous = _decode_event(record)
+        calculated = calculate_event_hash(event, previous)
+        stored = event.event_hash or ""
+        decoded.append((event, previous, calculated == stored))
+
+    if not all(valid for _, _, valid in decoded):
+        return [], "CONTRADICTED"
+
+    by_previous: dict[str | None, list[OperationEvent]] = {}
+    for event, previous, _ in decoded:
+        by_previous.setdefault(previous, []).append(event)
+
+    genesis = by_previous.get(None, [])
+    if len(genesis) != 1:
+        return [], "CONFLICTED"
+
+    ordered: list[OperationEvent] = []
+    current = genesis[0]
+    seen: set[str] = set()
+    while current.event_id not in seen:
+        seen.add(current.event_id)
+        ordered.append(current)
+        successors = by_previous.get(current.event_hash, [])
+        if not successors:
+            break
+        if len(successors) != 1:
+            return [], "CONFLICTED"
+        current = successors[0]
+
+    if len(ordered) != len(decoded):
+        return [], "INCOMPLETE"
+
+    if head is not None:
+        head_hash = _string(head, "head_hash")
+        last_event_id = _string(head, "last_event_id")
+        if (
+            not ordered
+            or head_hash != ordered[-1].event_hash
+            or last_event_id != ordered[-1].event_id
+        ):
+            return [], "CONTRADICTED"
+
+    return [
+        {
+            "event_id": event.event_id,
+            "event_type": event.event_type,
+            "epistemic_status": event.epistemic_status.value,
+            "actor_id": event.actor_id,
+            "source_reference": event.source_reference,
+            "occurred_at": event.occurred_at.isoformat(),
+            "payload": event.payload,
+            "previous_event_hash": event.previous_event_hash,
+            "event_hash": event.event_hash,
+        }
+        for event in ordered
+    ], "VALID"
+
+
+def build_operation_passport(
+    *,
+    client: Any,
+    table_name: str,
+    operation_id: str,
+) -> dict[str, Any]:
+    """Read and reconstruct the durable operation record; never infer missing events."""
+    if not operation_id.strip():
+        raise ValueError("operation_id is required.")
+
+    items: list[Mapping[str, Any]] = []
+    cursor = None
+    while True:
+        args: dict[str, Any] = {
+            "TableName": table_name,
+            "KeyConditionExpression": "operation_id = :operation_id",
+            "ExpressionAttributeValues": {":operation_id": {"S": operation_id}},
+            "ConsistentRead": True,
+        }
+        if cursor:
+            args["ExclusiveStartKey"] = cursor
+        response = client.query(**args)
+        items.extend(response.get("Items", []))
+        cursor = response.get("LastEvaluatedKey")
+        if not cursor:
+            break
+
+    if not items:
+        raise OperationNotFound(operation_id)
+
+    state = next((item for item in items if _string(item, "record_key") == "STATE"), None)
+    head = next((item for item in items if _string(item, "record_key") == "HEAD"), None)
+    event_records = [
+        item for item in items if _string(item, "record_key").startswith("EVENT#")
+    ]
+    event_chain, chain_status = _reconstruct_chain(event_records, head)
+
+    payment_intent = next(
+        (item for item in items if _string(item, "record_key") == "PAYMENT#INTENT"),
+        None,
+    )
+    payments = []
+    for item in items:
+        if not _string(item, "record_key").startswith("PAYMENT#TX#"):
+            continue
+        payments.append({
+            "transaction_id": _string(item, "transaction_id"),
+            "classification": _string(item, "classification"),
+            "status": _string(item, "status"),
+            "payment_method": _string(item, "payment_method"),
+            "amount": _string(item, "amount"),
+            "currency": _string(item, "currency"),
+            "observed_at": _string(item, "observed_at"),
+            "epistemic_status": _string(item, "epistemic_status"),
+        })
+
+    receipts = []
+    for item in items:
+        if not _string(item, "record_key").startswith("WEBHOOK#"):
+            continue
+        details_text = _string(item, "details_json") or "{}"
+        try:
+            details = json.loads(details_text)
+        except json.JSONDecodeError:
+            details = {"parse_status": "CONTRADICTED"}
+        receipts.append({
+            "webhook_id": _string(item, "webhook_id"),
+            "event_type": _string(item, "event_type"),
+            "classification": _string(item, "classification"),
+            "body_sha256": _string(item, "body_sha256"),
+            "received_at": _string(item, "received_at"),
+            "epistemic_status": _string(item, "epistemic_status"),
+            "details": details,
+        })
+
+    state_fields = {}
+    if state:
+        for field in (
+            "merchant_id", "buyer_id", "authorization_id", "offer_id",
+            "payment_status", "fulfillment_status", "expected_amount",
+            "expected_currency", "expected_qr_id", "merchant_bank_account_id",
+            "created_at", "qr_created_at",
+        ):
+            value = _string(state, field)
+            if value:
+                state_fields[field] = value
+
+    intent_fields = {}
+    if payment_intent:
+        for field in (
+            "intent_status", "offer_source_reference", "amount", "currency",
+            "bank_account_id", "concept", "created_at", "qr_id",
+        ):
+            value = _string(payment_intent, field)
+            if value:
+                intent_fields[field] = value
+
+    return {
+        "operation_id": operation_id,
+        "reconstruction_status": "OBSERVED",
+        "event_chain_status": chain_status,
+        "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
+        "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
+        "events": event_chain,
+        "payments": sorted(payments, key=lambda value: value["observed_at"]),
+        "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
+        "limitations": [
+            "This passport contains only records durably present in the MESA DynamoDB table.",
+            "It does not infer missing buyer, merchant, offer, fulfillment, or payment events.",
+            "A VALID event hash chain does not independently prove the truth of the event payloads.",
+            "Fulfillment execution is not included until a merchant action and its outcome are recorded.",
+        ],
+    }
