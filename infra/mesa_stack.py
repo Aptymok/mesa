@@ -172,6 +172,14 @@ class MesaStack(Stack):
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
+        authorization = operation.add_resource("authorizations").add_resource("{authorizationId}")
+        authorization.add_resource("revocations").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         operation.add_resource("payment-qr").add_method(
             "POST",
             integration,
@@ -181,7 +189,15 @@ class MesaStack(Stack):
 
         merchants = api.root.add_resource("merchants")
         merchant = merchants.add_resource("{merchantId}")
-        merchant.add_resource("payment-account-consents").add_method(
+        merchant_consents = merchant.add_resource("payment-account-consents")
+        merchant_consents.add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        merchant_consent = merchant_consents.add_resource("{consentId}")
+        merchant_consent.add_resource("revocations").add_method(
             "POST",
             integration,
             authorizer=authorizer,
