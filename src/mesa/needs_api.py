@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
@@ -33,8 +34,16 @@ def create_need_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name:
         return _response(401, {"error": "authenticated_human_required"})
     try:
         body = _body(event)
+        acting_as = body.get("acting_as")
+        if acting_as is None:
+            if actor.has_role("buyer") and actor.has_role("merchant_owner"):
+                raise NeedError("acting_as must be buyer or merchant_owner for a multi-role account.")
+            acting_as = actor.role
+        if acting_as not in {"buyer", "merchant_owner"} or not actor.has_role(acting_as):
+            raise NeedError("The selected acting_as role is not assigned to this account.")
+        contextual_actor = replace(actor, role=acting_as)
         result = create_need(
-            client=dynamodb, table_name=table_name, actor=actor,
+            client=dynamodb, table_name=table_name, actor=contextual_actor,
             description=body.get("description"), quantity=body.get("quantity"),
             unit=body.get("unit"), criticality=body.get("criticality"),
             needed_by=body.get("needed_by"),
