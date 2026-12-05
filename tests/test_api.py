@@ -50,6 +50,8 @@ def participant_event(*, groups=None, body='{"item_query":"20 playeras","quantit
     }
     if groups is not None:
         claims["cognito:groups"] = groups
+        if "merchant_owners" in groups:
+            claims["custom:merchant_id"] = "merchant-1"
     return {
         "requestContext": {"authorizer": {"claims": claims}},
         "body": body,
