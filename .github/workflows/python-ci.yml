@@ -17,7 +17,7 @@ jobs:
         with:
           # GitHub API-created commits can be temporarily unavailable by SHA to the runner's fetch;
           # resolve the current branch tip instead of fetching the event SHA directly.
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'main' }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
