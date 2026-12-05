@@ -1,3 +1,4 @@
+from dataclasses import replace
 from decimal import Decimal
 
 from mesa.adapters.catalog import CatalogItemObservation
@@ -62,3 +63,15 @@ def test_invalid_request_is_rejected():
     except AgentInputError:
         return
     raise AssertionError("Zero quantity must be rejected.")
+
+
+def test_unknown_provider_availability_is_not_treated_as_available():
+    candidate = replace(item(stock_quantity=4), availability_signal="UNRECOGNIZED")
+    result = _evaluate_item(request(), candidate)
+    assert result.status == "BLOCKED_AVAILABILITY_UNKNOWN"
+
+
+def test_unpublished_variation_is_not_selected():
+    candidate = replace(item(stock_quantity=4), variant_status="private")
+    result = _evaluate_item(request(), candidate)
+    assert result.status == "BLOCKED_NOT_ACTIVE"
