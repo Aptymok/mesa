@@ -115,6 +115,7 @@ def create_authorized_qr(
         "merchant_id": {"S": offer.merchant_id},
         "buyer_id": {"S": actor.actor_id},
         "merchant_owner_actor_id": {"S": merchant_owner.actor_id},
+        "merchant_account_consent_id": {"S": merchant_account_consent_id},
         "merchant_account_authorized_at": {"S": merchant_account_authorized_at.astimezone(timezone.utc).isoformat()},
         "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
         "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
