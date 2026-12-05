@@ -78,7 +78,7 @@ The following implementation is committed on `main`:
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and independent proof of legal account ownership; OAuth/app installation and merchant-facing authorization flows for the Shopify and WooCommerce bounties; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
+**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
 
 ## Verification status
 
@@ -92,7 +92,7 @@ Two independent, read-only catalog connectors now exist:
 - **Shopify:** Admin GraphQL API version `2026-10`; reads product variants, prices, product status, aggregate sellable quantity, availability, tracked/untracked state, and up to 20 per-location available quantities per variant (larger location sets are rejected rather than silently truncated). Query pages are capped at 10 variants to bound GraphQL cost. Requires `read_products` and `read_inventory` scopes plus a merchant-issued Admin API token.
 - **WooCommerce:** REST API `wc/v3`; reads the store currency, published simple/external/grouped products, and published variations for variable products. Uses HTTPS Basic Authentication with a read-only consumer key/secret and follows the documented `X-WP-TotalPages` pagination headers.
 
-Both adapters normalize into a provider-neutral catalog observation contract, preserve unknown stock as null, retain source identifiers and observation timestamps, and do not reserve, update, or otherwise mutate merchant inventory. They are connector libraries, not complete sponsor-bounty submissions: OAuth/app installation, merchant-facing authorization screens, webhooks, live store credentials, and end-to-end merchant tests remain outstanding. No merchant store credentials have been connected, so no real catalog has yet been observed.
+Both adapters normalize into a provider-neutral catalog observation contract, preserve unknown stock as null, retain source identifiers and observation timestamps, and do not reserve, update, or otherwise mutate merchant inventory. They are connector libraries, not complete sponsor-bounty submissions: Shopify app installation/OAuth, a WordPress plugin or other deliverable required by the official WordPress brief, merchant-facing authorization screens, webhooks, live store credentials, and end-to-end merchant tests remain outstanding. The WooCommerce REST adapter is not itself a WordPress plugin. No merchant store credentials have been connected, so no real catalog has yet been observed.
 
 Official references:
 - Shopify Admin GraphQL: https://shopify.dev/docs/api/admin-graphql/2026-10/queries/productVariants
@@ -116,5 +116,12 @@ These role agents are deterministic Python components today. **No LLM provider i
 ## AWS infrastructure baseline
 
 The CDK stack defines API Gateway routes `GET /health` and `POST /webhooks/pey`, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
+
+
+## Pey integration references
+
+- CoDi API: https://docs.pey.mx/docs/api/codi-api/
+- CoDi QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
+- Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
 
 The current implementation and verification state is recorded in this README and in the code. The CI workflow was updated to download the repository source archive because the runner's Git checkout failed on the repository's SHA-256 object format. No passing CI run or successful CDK synthesis has yet been observed.
