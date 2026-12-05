@@ -103,7 +103,15 @@ def create_authorized_qr(
     if normalize(bank_account.account_holder_name) != normalize(merchant_declared_legal_name):
         raise QrCreationConflict("Pey account holder does not match the merchant's declared legal name.")
 
-    created_at = instant.astimezone(timezone.utc).isoformat()
+    reservation_time = now or datetime.now(timezone.utc)
+    if not (authorization.authorized_at <= reservation_time < authorization.expires_at):
+        raise QrCreationConflict("Buyer authorization expired before QR creation could be reserved.")
+    if not (offer.observed_at <= reservation_time < offer.expires_at):
+        raise QrCreationConflict("Merchant offer expired before QR creation could be reserved.")
+    if merchant_account_authorized_at > reservation_time:
+        raise QrCreationConflict("Merchant account consent is not yet valid.")
+
+    created_at = reservation_time.astimezone(timezone.utc).isoformat()
     state_key = {
         "operation_id": {"S": offer.operation_id},
         "record_key": {"S": "STATE"},
