@@ -41,8 +41,10 @@ def actor_from_apigateway_event(event: Mapping[str, Any]) -> Actor:
     else:
         groups = set()
 
-    if not groups or groups - {"buyers", "merchant_owners"}:
-        raise AuthenticationError("Actor must hold at least one recognized MESA role.")
+    if not groups:
+        groups = {"buyers"}
+    if groups - {"buyers", "merchant_owners"}:
+        raise AuthenticationError("Actor belongs to an unrecognized MESA role group.")
     is_merchant_owner = "merchant_owners" in groups
     if is_merchant_owner:
         organization_id = claims.get("custom:merchant_id")
