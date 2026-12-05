@@ -14,6 +14,7 @@ def payment(**changes):
         operation_id="operation-001",
         merchant_id="merchant-001",
         qr_id="qr-001",
+        bank_account_id="bank-account-001",
         amount=Decimal("125.00"),
         currency="MXN",
         status="PAID",
