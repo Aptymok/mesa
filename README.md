@@ -190,3 +190,6 @@ The following need-management backend paths are now committed on `main`:
 Each need is stored in the existing DynamoDB evidence table under its own partition. Creation and state transitions use conditional DynamoDB transactions and append-only hash-linked events. The service records a completion evidence reference, but the current endpoint does not independently validate that reference against a merchant fulfillment system. Therefore the green/completed state is currently a human declaration with a supplied evidence reference, not independently verified fulfillment.
 
 **Not yet implemented:** the 10-minute RED discovery scheduler/SLA measurement; delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
+
+
+Need criticality tests were added in `tests/test_needs.py` for human-only creation, rejection of agent actors, rejection of GREEN as a priority, owner-only reprioritization, and conditional evidence-chain updates. The new test file has not yet been observed in a completed CI run.
