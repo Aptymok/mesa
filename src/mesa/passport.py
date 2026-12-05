@@ -14,7 +14,10 @@ class OperationNotFound(LookupError):
 
 
 def _string(item: Mapping[str, Any], key: str) -> str:
-    value = item.get(key, {}).get("S")
+    attribute = item.get(key, {})
+    value = attribute.get("S") if isinstance(attribute, Mapping) else None
+    if value is None and isinstance(attribute, Mapping):
+        value = attribute.get("N")
     return value if isinstance(value, str) else ""
 
 
