@@ -35,6 +35,8 @@ def persist_payment_authorization(
         raise BuyerAuthorizationError("Buyer authorization has already been revoked.")
     if not authorization.amount.is_finite() or authorization.amount <= Decimal("0"):
         raise BuyerAuthorizationError("Authorized amount must be a finite positive value.")
+    if not all(value.strip() for value in (authorization.operation_id, authorization.authorization_id, authorization.offer_id, authorization.merchant_id)):
+        raise BuyerAuthorizationError("Buyer authorization is missing an operation, authorization, offer, or merchant identity.")
     if not source_reference.strip() or not authorization.purpose.strip():
         raise BuyerAuthorizationError("Buyer authorization needs a purpose and traceable source.")
 
