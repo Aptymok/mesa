@@ -4,6 +4,9 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 import os
 from typing import Any, Mapping
 
@@ -11,6 +14,8 @@ from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
+from mesa.contracts import PaymentAuthorization
+from mesa.payment_authorizations import BuyerAuthorizationError, persist_payment_authorization
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
@@ -234,6 +239,100 @@ def create_operation_endpoint(
 
 
 
+
+def create_buyer_payment_authorization_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Persist buyer approval for the exact, currently confirmed merchant offer."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_buyer_required"})
+    if actor.role != "buyer":
+        return _response(403, {"error": "buyer_role_required"})
+    path_parameters = event.get("pathParameters")
+    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+    offer_id = path_parameters.get("offerId") if isinstance(path_parameters, dict) else None
+    if not all(isinstance(value, str) and value for value in (operation_id, offer_id)):
+        return _response(400, {"error": "operation_and_offer_ids_required"})
+    body = event.get("body")
+    if not isinstance(body, str) or not body:
+        return _response(400, {"error": "request_body_required"})
+    try:
+        raw_body = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw_body)
+    except (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    purpose = payload.get("purpose")
+    expires_text = payload.get("expires_at")
+    if not isinstance(purpose, str) or not purpose.strip() or not isinstance(expires_text, str):
+        return _response(400, {"error": "purpose_and_expiry_required"})
+    try:
+        expires_at = datetime.fromisoformat(expires_text)
+        now = datetime.now(timezone.utc)
+        if expires_at.utcoffset() is None or not now < expires_at.astimezone(timezone.utc):
+            raise ValueError("Authorization expiry must be in the future.")
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not state or state.get("buyer_id", {}).get("S") != actor.actor_id:
+            return _response(403, {"error": "operation_buyer_access_required"})
+        offer = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id}, "record_key": {"S": f"OFFER#{offer_id}"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not offer or offer.get("offer_status", {}).get("S") != "CONFIRMED_BY_MERCHANT":
+            return _response(404, {"error": "confirmed_offer_not_found"})
+        offer_expiry = datetime.fromisoformat(offer["expires_at"]["S"])
+        if offer_expiry.utcoffset() is None or not now < offer_expiry.astimezone(timezone.utc):
+            return _response(409, {"error": "merchant_offer_expired"})
+        if expires_at.astimezone(timezone.utc) > offer_expiry.astimezone(timezone.utc):
+            return _response(400, {"error": "authorization_cannot_outlive_offer"})
+        authorization = PaymentAuthorization(
+            authorization_id=str(uuid4()),
+            operation_id=operation_id,
+            offer_id=offer_id,
+            buyer_id=actor.actor_id,
+            merchant_id=offer["merchant_id"]["S"],
+            amount=Decimal(offer["amount"]["S"]),
+            currency=offer["currency"]["S"],
+            purpose=purpose.strip(),
+            authorized_at=now,
+            expires_at=expires_at.astimezone(timezone.utc),
+        )
+        persist_payment_authorization(
+            client=dynamodb,
+            table_name=table_name,
+            buyer=actor,
+            authorization=authorization,
+            source_reference="cognito:sub",
+            now=now,
+        )
+    except (ValueError, KeyError, InvalidOperation) as exc:
+        return _response(400, {"error": "payment_authorization_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "payment_authorization_not_durably_completed"})
+    return _response(201, {
+        "authorization_id": authorization.authorization_id,
+        "operation_id": operation_id,
+        "offer_id": offer_id,
+        "merchant_id": authorization.merchant_id,
+        "amount": format(authorization.amount, "f"),
+        "currency": authorization.currency,
+        "authorized_at": authorization.authorized_at.isoformat(),
+        "expires_at": authorization.expires_at.isoformat(),
+        "epistemic_status": "DECLARED",
+    })
+
+
 def create_merchant_offer_endpoint(
     event: Mapping[str, Any],
     *,
@@ -374,6 +473,19 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_operation_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/offers/{offerId}/authorizations"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/authorizations"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return create_buyer_payment_authorization_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (
         resource == "/operations/{operationId}/offers"
