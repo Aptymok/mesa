@@ -37,8 +37,10 @@ def create_authorized_qr(
     """
     instant = now or datetime.now(timezone.utc)
     authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
-    if actor.verified_at > instant or not actor.contact_reference.strip():
+    if actor.verified_at.tzinfo is None or actor.verified_at > instant or not actor.contact_reference.strip():
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
+    if offer.currency.upper() != "MXN":
+        raise QrCreationConflict("Pey CoDi QR payments are denominated in MXN.")
     if not merchant_bank_account_id.strip() or not merchant_legal_account_name.strip():
         raise QrCreationConflict("Merchant's verified Pey account binding is required.")
 
@@ -86,7 +88,7 @@ def create_authorized_qr(
         "amount": {"S": format(offer.amount, "f")},
         "currency": {"S": offer.currency.upper()},
         "bank_account_id": {"S": merchant_bank_account_id},
-        "account_holder_name": {"S": merchant_bank_account_id and merchant_legal_account_name},
+        "account_holder_name": {"S": merchant_legal_account_name},
         "concept": {"S": concept},
         "created_at": {"S": created_at},
     }
