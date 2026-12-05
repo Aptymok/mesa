@@ -6,7 +6,7 @@ handoffs are persisted as hash-linked operation events.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -414,6 +414,26 @@ def run_catalog_assessment(
         workflow_status = "INVENTORY_SHORTFALL_REVIEW_REQUIRED"
     else:
         workflow_status = "OWNER_CONFIRMATION_REQUIRED"
+
+    # Persist the provider observations that actually influenced this decision.
+    persisted_items = list(matching_items[:24])
+    if selected and all(item.source_reference != selected.source_reference for item in persisted_items):
+        persisted_items.append(next(
+            item for item in matching_items
+            if item.source_reference == selected.source_reference
+        ))
+    record(
+        "CATALOG_OBSERVATIONS",
+        EpistemicStatus.OBSERVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "total_matching_items": len(matching_items),
+            "persisted_item_count": len(persisted_items),
+            "truncated": len(persisted_items) < len(matching_items),
+            "selected_source_reference": selected.source_reference if selected else None,
+            "items": [asdict(item) for item in persisted_items],
+        },
+    )
 
     coordinator_execution = AgentExecution(
         execution_id=str(uuid4()),
