@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
-from uuid import uuid4
+from uuid import uuid5, NAMESPACE_URL
 
 from boto3.dynamodb.types import TypeSerializer
 
@@ -38,6 +38,7 @@ def create_merchant_offer(
     if not operation_id.strip() or not isinstance(request, Mapping):
         raise MerchantOfferError("Operation and offer details are required.")
 
+    idempotency_key = request.get("idempotency_key")
     source_reference = request.get("source_reference")
     description = request.get("description")
     amount_value = request.get("amount")
@@ -45,7 +46,7 @@ def create_merchant_offer(
     quantity = request.get("quantity")
     expires_text = request.get("expires_at")
     if not all(isinstance(v, str) and v.strip() for v in
-               (source_reference, description, amount_value, currency, expires_text)):
+               (idempotency_key, source_reference, description, amount_value, currency, expires_text)):
         raise MerchantOfferError("Source, description, amount, currency, and expiry are required.")
     if len(description.strip()) > 500 or len(currency) != 3 or not currency.isalpha():
         raise MerchantOfferError("Description or currency is invalid.")
@@ -93,7 +94,47 @@ def create_merchant_offer(
     if not observation.get("price_amount"):
         raise MerchantOfferError("The source observation has no provider-reported price.")
 
-    offer_id = str(uuid4())
+    offer_id = str(uuid5(
+        NAMESPACE_URL,
+        f"mesa:offer:{operation_id}:{merchant_owner.organization_id}:{idempotency_key.strip()}",
+    ))
+    existing_offer = client.get_item(
+        TableName=table_name,
+        Key={"operation_id": {"S": operation_id}, "record_key": {"S": f"OFFER#{offer_id}"}},
+        ConsistentRead=True,
+    ).get("Item")
+    if existing_offer:
+        expected = {
+            "source_reference": source_reference,
+            "description": description.strip(),
+            "quantity": str(quantity),
+            "amount": format(amount, "f"),
+            "currency": currency.upper(),
+            "expires_at": expires_at.astimezone(timezone.utc).isoformat(),
+        }
+        actual = {
+            "source_reference": existing_offer.get("source_reference", {}).get("S"),
+            "description": existing_offer.get("description", {}).get("S"),
+            "quantity": existing_offer.get("quantity", {}).get("N"),
+            "amount": existing_offer.get("amount", {}).get("S"),
+            "currency": existing_offer.get("currency", {}).get("S"),
+            "expires_at": existing_offer.get("expires_at", {}).get("S"),
+        }
+        if actual != expected:
+            raise MerchantOfferError("The idempotency key was already used for different offer details.")
+        return {
+            "offer_id": offer_id,
+            "operation_id": operation_id,
+            "merchant_id": merchant_owner.organization_id,
+            "amount": actual["amount"],
+            "currency": actual["currency"],
+            "quantity": actual["quantity"],
+            "status": existing_offer.get("offer_status", {}).get("S", ""),
+            "event_id": existing_offer.get("event_id", {}).get("S", ""),
+            "event_hash": existing_offer.get("event_hash", {}).get("S", ""),
+            "expires_at": actual["expires_at"],
+            "epistemic_status": existing_offer.get("epistemic_status", {}).get("S", ""),
+        }
     created_at = instant.astimezone(timezone.utc)
     expires_at = expires_at.astimezone(timezone.utc)
     head_response = client.get_item(
@@ -107,6 +148,7 @@ def create_merchant_offer(
 
     payload = {
         "offer_id": offer_id,
+        "idempotency_key": idempotency_key.strip(),
         "merchant_id": merchant_owner.organization_id,
         "source_reference": source_reference,
         "description": description.strip(),
