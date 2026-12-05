@@ -78,6 +78,8 @@ def test_criticality_change_requires_need_creator_and_existing_chain():
     partition = f"NEED#{need_id}"
     db.items[(partition, "NEED_STATE")] = {
         "created_by": {"S": "human-1"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-1"},
         "need_status": {"S": "OPEN"},
         "criticality": {"S": "YELLOW"},
     }
@@ -96,6 +98,8 @@ def test_another_human_cannot_change_need_criticality():
     partition = "NEED#need-123"
     db.items[(partition, "NEED_STATE")] = {
         "created_by": {"S": "different-human"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-1"},
         "need_status": {"S": "OPEN"},
         "criticality": {"S": "YELLOW"},
     }
@@ -104,5 +108,25 @@ def test_another_human_cannot_change_need_criticality():
         change_criticality(
             client=db, table_name="mesa-operation-events", actor=human(),
             need_id="need-123", criticality="RED",
+        )
+    assert db.transactions == []
+
+
+
+def test_same_human_cannot_mutate_need_owned_by_another_merchant():
+    db = RecordingDynamo()
+    partition = "NEED#need-foreign-merchant"
+    db.items[(partition, "NEED_STATE")] = {
+        "created_by": {"S": "human-1"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-2"},
+        "need_status": {"S": "OPEN"},
+        "criticality": {"S": "YELLOW"},
+    }
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    with pytest.raises(NeedError, match="different merchant organization"):
+        change_criticality(
+            client=db, table_name="mesa-operation-events", actor=human(),
+            need_id="need-foreign-merchant", criticality="RED",
         )
     assert db.transactions == []
