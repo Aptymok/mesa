@@ -239,10 +239,39 @@ def create_authorized_qr(
                     }
                 },
                 {
-                    "Put": {
+                    "Update": {
                         "TableName": table_name,
-                        "Item": state_item,
-                        "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+                        "Key": state_key,
+                        "UpdateExpression": "SET #f0 = :v0, #f1 = :v1, #f2 = :v2, #f3 = :v3, #f4 = :v4, #f5 = :v5, #f6 = :v6, #f7 = :v7, #f8 = :v8, #f9 = :v9, #f10 = :v10, #f11 = :v11, #f12 = :v12, #f13 = :v13, #f14 = :v14, #f15 = :v15, #f16 = :v16, #f17 = :v17, #f18 = :v18",
+                        "ConditionExpression": (
+                            "buyer_id = :existing_buyer AND payment_status = :not_ready "
+                            "AND fulfillment_status = :held AND attribute_not_exists(merchant_id)"
+                        ),
+                        "ExpressionAttributeNames": {"#f0":"merchant_id","#f1":"buyer_id","#f2":"merchant_owner_actor_id","#f3":"merchant_account_consent_id","#f4":"merchant_account_authorized_at","#f5":"merchant_account_authorization_source","#f6":"merchant_owner_verified_at","#f7":"buyer_verified_at","#f8":"buyer_authorization_source_reference","#f9":"authorization_id","#f10":"offer_id","#f11":"payment_status","#f12":"fulfillment_status","#f13":"expected_merchant_id","#f14":"expected_qr_id","#f15":"expected_amount","#f16":"expected_currency","#f17":"merchant_bank_account_id","#f18":"created_at"},
+                        "ExpressionAttributeValues": {
+                            ":v0": state_item["merchant_id"],
+                            ":v1": state_item["buyer_id"],
+                            ":v2": state_item["merchant_owner_actor_id"],
+                            ":v3": state_item["merchant_account_consent_id"],
+                            ":v4": state_item["merchant_account_authorized_at"],
+                            ":v5": state_item["merchant_account_authorization_source"],
+                            ":v6": state_item["merchant_owner_verified_at"],
+                            ":v7": state_item["buyer_verified_at"],
+                            ":v8": state_item["buyer_authorization_source_reference"],
+                            ":v9": state_item["authorization_id"],
+                            ":v10": state_item["offer_id"],
+                            ":v11": state_item["payment_status"],
+                            ":v12": state_item["fulfillment_status"],
+                            ":v13": state_item["expected_merchant_id"],
+                            ":v14": state_item["expected_qr_id"],
+                            ":v15": state_item["expected_amount"],
+                            ":v16": state_item["expected_currency"],
+                            ":v17": state_item["merchant_bank_account_id"],
+                            ":v18": state_item["created_at"],
+                            ":existing_buyer": {"S": actor.actor_id},
+                            ":not_ready": {"S": "NOT_READY"},
+                            ":held": {"S": "HELD"},
+                        },
                     }
                 },
                 {
