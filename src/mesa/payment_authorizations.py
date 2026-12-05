@@ -23,7 +23,7 @@ def persist_payment_authorization(
 ) -> None:
     """Persist the buyer's explicit authorization as an immutable operation record."""
     instant = now or datetime.now(timezone.utc)
-    if buyer.role != "buyer" or buyer.actor_id != authorization.buyer_id:
+    if not buyer.has_role("buyer") or buyer.actor_id != authorization.buyer_id:
         raise BuyerAuthorizationError("Only the authenticated buyer may authorize this payment.")
     if authorization.authorized_at.utcoffset() is None or authorization.expires_at.utcoffset() is None:
         raise BuyerAuthorizationError("Authorization timestamps must include a timezone.")
@@ -78,7 +78,7 @@ def revoke_payment_authorization(
     """Append a revocation record; never mutate the original authorization."""
     if revoked_at.utcoffset() is None or revoked_at > datetime.now(timezone.utc):
         raise BuyerAuthorizationError("Revocation timestamp must be timezone-aware and not in the future.")
-    if buyer.role != "buyer":
+    if not buyer.has_role("buyer"):
         raise BuyerAuthorizationError("Only the buyer may revoke this payment authorization.")
     if buyer.verified_at.utcoffset() is None or buyer.verified_at > revoked_at or not buyer.contact_reference.strip():
         raise BuyerAuthorizationError("Buyer identity verification is missing or not yet valid.")
