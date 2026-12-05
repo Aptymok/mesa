@@ -26,6 +26,7 @@ class WooCommerceVariantObservation:
     price_amount: str | None
     currency: str
     product_status: str
+    variant_status: str | None
     stock_status: str
     stock_quantity: int | None
     manage_stock: bool | str
@@ -107,6 +108,7 @@ def _parse_product(product: Mapping[str, Any], currency: str, observed_at: str) 
         price_amount=price or None,
         currency=currency,
         product_status=status,
+        variant_status=None,
         stock_status=stock_status,
         stock_quantity=_stock_quantity(product.get("stock_quantity")),
         manage_stock=_manage_stock(product.get("manage_stock")),
@@ -124,6 +126,7 @@ def _parse_variation(
     product_id: int,
     product_name: str,
     product_permalink: str | None,
+    product_status: str,
     currency: str,
     observed_at: str,
 ) -> WooCommerceVariantObservation:
@@ -148,7 +151,8 @@ def _parse_variation(
         sku=variation.get("sku") if isinstance(variation.get("sku"), str) else None,
         price_amount=price or None,
         currency=currency,
-        product_status=status,
+        product_status=product_status,
+        variant_status=status,
         stock_status=stock_status,
         stock_quantity=_stock_quantity(variation.get("stock_quantity")),
         manage_stock=_manage_stock(variation.get("manage_stock")),
@@ -215,7 +219,7 @@ class WooCommerceClient:
             raise WooCommerceApiError("WooCommerce API returned invalid JSON.") from exc
         return payload, headers
 
-    def _list_pages(self, path: str, *, per_page: int, extra: Mapping[str, Any] | None = None) -> tuple[list[dict[str, Any]], int]:
+    def _list_pages(self, path: str, *, per_page: int, max_pages: int, extra: Mapping[str, Any] | None = None) -> tuple[list[dict[str, Any]], int]:
         results: list[dict[str, Any]] = []
         page = 1
         total_pages: int | None = None
@@ -234,6 +238,8 @@ class WooCommerceClient:
             reported_total = int(raw_total)
             if total_pages is None:
                 total_pages = reported_total
+                if total_pages > max_pages:
+                    raise WooCommerceApiError("WooCommerce collection exceeded the configured page limit.")
             elif reported_total != total_pages:
                 raise WooCommerceApiError("WooCommerce pagination changed during catalog read.")
             page += 1
@@ -271,7 +277,9 @@ class WooCommerceClient:
             )
             if not isinstance(payload, list):
                 raise WooCommerceApiError("WooCommerce products response is not an array.")
-            products.extend(item for item in payload if isinstance(item, dict))
+            if any(not isinstance(item, dict) for item in payload):
+                raise WooCommerceApiError("WooCommerce product page contains a malformed record.")
+            products.extend(payload)
             raw_total = headers.get("x-wp-totalpages")
             if raw_total is None or not raw_total.isdigit():
                 raise WooCommerceApiError("WooCommerce products omitted X-WP-TotalPages.")
@@ -300,6 +308,7 @@ class WooCommerceClient:
                     f"products/{product_id}/variations",
                     per_page=per_page,
                     extra={"status": "publish"},
+                    max_pages=max_pages,
                 )
                 variation_pages_read += pages
                 for variation in variations:
@@ -308,6 +317,7 @@ class WooCommerceClient:
                         product_id=product_id,
                         product_name=product_name,
                         product_permalink=product_permalink,
+                        product_status=str(product.get("status", "")),
                         currency=currency,
                         observed_at=observed_at,
                     ))
