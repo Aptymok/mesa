@@ -25,6 +25,7 @@ class Actor:
     role: str
     verified_at: datetime
     contact_reference: str
+    organization_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
