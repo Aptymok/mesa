@@ -21,8 +21,11 @@ def create_authorized_qr(
     actor: Actor,
     offer: Offer,
     authorization: PaymentAuthorization,
+    merchant_owner: Actor,
+    merchant_account_authorized_at: datetime,
+    merchant_account_authorization_source: str,
     merchant_bank_account_id: str,
-    merchant_legal_account_name: str,
+    merchant_declared_legal_name: str,
     concept: str,
     num_ref: str,
     expiration_seconds: int = 600,
@@ -38,6 +41,14 @@ def create_authorized_qr(
     authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
     if actor.verified_at.utcoffset() is None or actor.verified_at > instant or not actor.contact_reference.strip():
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
+    if merchant_owner.role != "merchant_owner":
+        raise QrCreationConflict("A separately authenticated merchant owner must authorize the destination account.")
+    if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant or not merchant_owner.contact_reference.strip():
+        raise QrCreationConflict("Merchant-owner identity verification is missing or not yet valid.")
+    if merchant_account_authorized_at.utcoffset() is None or merchant_account_authorized_at > instant:
+        raise QrCreationConflict("Merchant account authorization timestamp is invalid.")
+    if not merchant_account_authorization_source.strip():
+        raise QrCreationConflict("Merchant account authorization needs a traceable source.")
     if offer.currency.upper() != "MXN":
         raise QrCreationConflict("Pey CoDi QR payments are denominated in MXN.")
     if not concept or len(concept) > 40:
@@ -46,16 +57,16 @@ def create_authorized_qr(
         raise QrCreationConflict("Pey numRef must contain 1 to 7 digits.")
     if expiration_seconds < 360:
         raise QrCreationConflict("Pey QR expiration must be at least 360 seconds.")
-    if not merchant_bank_account_id.strip() or not merchant_legal_account_name.strip():
-        raise QrCreationConflict("Merchant's verified Pey account binding is required.")
+    if not merchant_bank_account_id.strip() or not merchant_declared_legal_name.strip():
+        raise QrCreationConflict("Merchant's declared legal name and Pey account binding are required.")
 
     # Read back the destination before reserving or issuing a charge.
     bank_account = pey.get_bank_account(merchant_bank_account_id)
     normalize = lambda value: " ".join(value.casefold().split())
     if bank_account.codi_status != "ACTIVE":
         raise QrCreationConflict("Merchant's bank account is not active for CoDi.")
-    if normalize(bank_account.account_holder_name) != normalize(merchant_legal_account_name):
-        raise QrCreationConflict("Pey account holder does not match the merchant's verified legal name.")
+    if normalize(bank_account.account_holder_name) != normalize(merchant_declared_legal_name):
+        raise QrCreationConflict("Pey account holder does not match the merchant's declared legal name.")
 
     created_at = instant.astimezone(timezone.utc).isoformat()
     state_key = {
@@ -70,6 +81,11 @@ def create_authorized_qr(
         **state_key,
         "merchant_id": {"S": offer.merchant_id},
         "buyer_id": {"S": actor.actor_id},
+        "merchant_owner_actor_id": {"S": merchant_owner.actor_id},
+        "merchant_account_authorized_at": {"S": merchant_account_authorized_at.astimezone(timezone.utc).isoformat()},
+        "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
+        "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
+        "buyer_verified_at": {"S": actor.verified_at.astimezone(timezone.utc).isoformat()},
         "authorization_id": {"S": authorization.authorization_id},
         "offer_id": {"S": offer.offer_id},
         "payment_status": {"S": "CREATION_PENDING"},
@@ -93,7 +109,7 @@ def create_authorized_qr(
         "amount": {"S": format(offer.amount, "f")},
         "currency": {"S": offer.currency.upper()},
         "bank_account_id": {"S": merchant_bank_account_id},
-        "account_holder_name": {"S": merchant_legal_account_name},
+        "account_holder_name": {"S": merchant_declared_legal_name},
         "concept": {"S": concept},
         "created_at": {"S": created_at},
     }
@@ -124,7 +140,7 @@ def create_authorized_qr(
             amount=offer.amount,
             concept=concept,
             bank_account_id=merchant_bank_account_id,
-            expected_account_holder_name=merchant_legal_account_name,
+            expected_account_holder_name=merchant_declared_legal_name,
             operation_id=offer.operation_id,
             authorization_id=authorization.authorization_id,
             offer_id=offer.offer_id,
