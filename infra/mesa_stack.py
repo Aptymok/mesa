@@ -33,7 +33,9 @@ class MesaStack(Stack):
             ),
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             encryption=dynamodb.TableEncryption.AWS_MANAGED,
-            point_in_time_recovery=True,
+            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True
+            ),
             removal_policy=RemovalPolicy.RETAIN,
         )
 
@@ -143,7 +145,7 @@ class MesaStack(Stack):
         passport.add_method(
             "GET",
             integration,
-            method_options=apigateway.MethodOptions(
+            options=apigateway.MethodOptions(
                 authorizer=authorizer,
                 authorization_type=apigateway.AuthorizationType.COGNITO,
             ),
