@@ -9,12 +9,13 @@ from aws_cdk import (
     aws_apigateway as apigateway,
     aws_dynamodb as dynamodb,
     aws_lambda as lambda_,
+    aws_secretsmanager as secretsmanager,
 )
 from constructs import Construct
 
 
 class MesaStack(Stack):
-    """Initial AWS foundation: API Gateway, Python Lambda, and durable event table."""
+    """AWS foundation for the MESA API and signed Pey webhook intake."""
 
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -35,6 +36,15 @@ class MesaStack(Stack):
             removal_policy=RemovalPolicy.RETAIN,
         )
 
+        # Create these two secrets manually in Secrets Manager before enabling
+        # payment processing. Their values are never stored in source or CDK context.
+        pey_api_key = secretsmanager.Secret.from_secret_name_v2(
+            self, "PeyApiKey", "mesa/pey/api-key"
+        )
+        pey_webhook_secret = secretsmanager.Secret.from_secret_name_v2(
+            self, "PeyWebhookSecret", "mesa/pey/webhook-secret"
+        )
+
         source_root = Path(__file__).resolve().parents[1] / "src"
         api_function = lambda_.Function(
             self,
@@ -44,14 +54,18 @@ class MesaStack(Stack):
             architecture=lambda_.Architecture.ARM_64,
             handler="mesa.api.handler",
             code=lambda_.Code.from_asset(str(source_root)),
-            timeout=Duration.seconds(10),
+            timeout=Duration.seconds(20),
             memory_size=256,
             environment={
                 "MESA_EVENTS_TABLE": table.table_name,
                 "MESA_READINESS": "incomplete",
+                "PEY_API_KEY_SECRET_ARN": pey_api_key.secret_arn,
+                "PEY_WEBHOOK_SECRET_ARN": pey_webhook_secret.secret_arn,
             },
         )
         table.grant_read_write_data(api_function)
+        pey_api_key.grant_read(api_function)
+        pey_webhook_secret.grant_read(api_function)
 
         api = apigateway.RestApi(
             self,
@@ -64,8 +78,10 @@ class MesaStack(Stack):
             ),
             cloud_watch_role=True,
         )
-        health = api.root.add_resource("health")
-        health.add_method("GET", apigateway.LambdaIntegration(api_function))
+        integration = apigateway.LambdaIntegration(api_function)
+        api.root.add_resource("health").add_method("GET", integration)
+        webhooks = api.root.add_resource("webhooks")
+        webhooks.add_resource("pey").add_method("POST", integration)
 
         CfnOutput(self, "MesaApiUrl", value=api.url)
         CfnOutput(self, "MesaEventsTableName", value=table.table_name)
