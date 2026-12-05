@@ -117,8 +117,11 @@ def process_pey_webhook(
         if not state:
             raise RuntimeError("Operation state is not yet available.")
         merchant_id = state.get("merchant_id", {}).get("S")
+        bank_account_id = state.get("merchant_bank_account_id", {}).get("S")
         if not isinstance(merchant_id, str) or not merchant_id:
             raise RuntimeError("Operation merchant identity is missing.")
+        if not isinstance(bank_account_id, str) or not bank_account_id:
+            raise RuntimeError("Operation merchant bank-account identity is missing.")
 
         transaction = pey.get_transaction(transaction_id)
         normalized = normalize_qr_payment(
@@ -126,6 +129,7 @@ def process_pey_webhook(
             transaction,
             operation_id=operation_id,
             merchant_id=merchant_id,
+            expected_bank_account_id=bank_account_id,
         )
         result = record_verified_payment(
             client=dynamodb,
