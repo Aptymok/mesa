@@ -28,7 +28,7 @@ query MesaProductVariants($first: Int!, $after: String) {
         product { id title status }
         inventoryItem {
           tracked
-          inventoryLevels(first: 50) {
+          inventoryLevels(first: 250) {
             edges {
               node {
                 isActive
@@ -38,6 +38,7 @@ query MesaProductVariants($first: Int!, $after: String) {
               }
             }
           }
+          pageInfo { hasNextPage }
         }
       }
     }
@@ -117,6 +118,9 @@ def _parse_variant(node: Mapping[str, Any], observed_at: str) -> ShopifyVariantO
     if not isinstance(levels_connection, dict):
         raise ShopifyApiError("Shopify inventoryLevels connection is missing.")
     edges = levels_connection.get("edges")
+    level_page_info = levels_connection.get("pageInfo")
+    if not isinstance(level_page_info, dict) or level_page_info.get("hasNextPage") is not False:
+        raise ShopifyApiError("Shopify inventory locations exceed the single-page snapshot limit.")
     if not isinstance(edges, list):
         raise ShopifyApiError("Shopify inventoryLevels edges are missing.")
 
