@@ -149,4 +149,4 @@ The current implementation and verification state is recorded in this README and
 
 ## Latest CI observation — 5 December 2026
 
-GitHub Actions run 139 (`47567471770`) used the commit-pinned source archive and completed the Python test step successfully: **60 passed in 0.16s**. CDK synthesis then failed because the Python `IResource.add_method` signature accepts `authorizer` and `authorization_type` as direct keyword-only arguments, not an `options` object. This was corrected in commit `11b461aba7b1cfee5ecc41e660a2f6278f86509eef5d5bf6985f2e96226e9a02` using the current AWS CDK API. A workflow run for that correction has not yet been observed; CDK synthesis remains unverified until it passes.
+GitHub Actions run 140 (`47567575662`) for commit `11b461aba7b1cfee5ecc41e660a2f6278f86509eef5d5bf6985f2e96226e9a02` completed successfully. The workflow's test step and AWS CDK synthesis step both completed with success. This verifies the repository's current test suite and infrastructure synthesis for that commit; it does not mean the stack has been deployed or exercised in AWS.
