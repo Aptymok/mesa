@@ -63,5 +63,5 @@ def actor_from_apigateway_event(event: Mapping[str, Any]) -> Actor:
         contact_reference=email,
         organization_id=organization_id,
         identity_provider="cognito",
-        roles=frozenset(groups),
+        roles=frozenset({"buyer" if group == "buyers" else "merchant_owner" for group in groups}),
     )
