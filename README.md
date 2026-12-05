@@ -193,3 +193,10 @@ Each need is stored in the existing DynamoDB evidence table under its own partit
 
 
 Need criticality tests were added in `tests/test_needs.py` for human-only creation, rejection of agent actors, rejection of GREEN as a priority, owner-only reprioritization, and conditional evidence-chain updates. The new test file has not yet been observed in a completed CI run.
+
+
+## Dual-role participant accounts
+
+A single Cognito participant may hold both the buyer and merchant-owner roles, bound to the merchant organization assigned by an administrator. Endpoint authorization checks the required role independently; a role on the account does not grant the other role's permissions to an action. When a dual-role participant creates a need, the request must explicitly identify whether they are acting as a buyer or as the merchant owner. New accounts without an assigned merchant-owner role retain the default buyer capability.
+
+The role resolver and API checks have been updated for this model. Regression coverage was updated for the dual-role identity; a completed CI run containing all latest role changes is still pending.
