@@ -10,6 +10,31 @@ class WebhookReceiptConflict(RuntimeError):
     """A provider webhook ID was reused with different signed content."""
 
 
+
+def get_webhook_receipt_classification(
+    *,
+    client: Any,
+    table_name: str,
+    partition_id: str,
+    webhook_id: str,
+    body_sha256: str,
+) -> str | None:
+    """Return a previously durable classification, or None for a new delivery."""
+    key = {
+        "operation_id": {"S": partition_id},
+        "record_key": {"S": f"WEBHOOK#{webhook_id}"},
+    }
+    existing = client.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
+    if not existing:
+        return None
+    if existing.get("body_sha256", {}).get("S") != body_sha256:
+        raise WebhookReceiptConflict("Webhook ID already exists with different signed content.")
+    classification = existing.get("classification", {}).get("S")
+    if not isinstance(classification, str) or not classification:
+        raise WebhookReceiptConflict("Previously stored webhook receipt has no classification.")
+    return classification
+
+
 def persist_webhook_receipt(
     *,
     client: Any,
