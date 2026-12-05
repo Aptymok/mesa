@@ -14,8 +14,10 @@ from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
-from mesa.contracts import PaymentAuthorization
-from mesa.payment_authorizations import BuyerAuthorizationError, persist_payment_authorization
+from mesa.contracts import Actor, Offer, PaymentAuthorization
+from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization
+from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account
+from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
@@ -238,6 +240,172 @@ def create_operation_endpoint(
     return _response(201, result)
 
 
+
+
+
+def create_merchant_account_consent_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Persist a merchant owner's explicit authorization for a Pey destination account."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if actor.role != "merchant_owner":
+        return _response(403, {"error": "merchant_owner_role_required"})
+    path_parameters = event.get("pathParameters")
+    merchant_id = path_parameters.get("merchantId") if isinstance(path_parameters, dict) else None
+    if merchant_id != actor.organization_id:
+        return _response(403, {"error": "merchant_identity_binding_mismatch"})
+    body = event.get("body")
+    if not isinstance(body, str) or not body:
+        return _response(400, {"error": "request_body_required"})
+    try:
+        raw_body = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw_body)
+    except (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    consent_id = payload.get("consent_id")
+    bank_account_id = payload.get("bank_account_id")
+    legal_name = payload.get("declared_legal_name")
+    if not all(isinstance(value, str) and value.strip() for value in (consent_id, bank_account_id, legal_name)):
+        return _response(400, {"error": "consent_id_bank_account_and_legal_name_required"})
+    now = datetime.now(timezone.utc)
+    try:
+        authorize_merchant_payment_account(
+            client=dynamodb,
+            table_name=table_name,
+            merchant_id=merchant_id,
+            merchant_owner=actor,
+            consent_id=consent_id,
+            bank_account_id=bank_account_id,
+            declared_legal_name=legal_name,
+            source_reference="cognito:sub",
+            authorized_at=now,
+            now=now,
+        )
+    except MerchantAccountAuthorizationError as exc:
+        return _response(400, {"error": "merchant_account_consent_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "merchant_account_consent_not_durably_completed"})
+    return _response(201, {
+        "consent_id": consent_id,
+        "merchant_id": merchant_id,
+        "bank_account_id": bank_account_id,
+        "authorized_at": now.isoformat(),
+        "epistemic_status": "DECLARED",
+    })
+
+
+def create_authorized_qr_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+    pey: PeyClient,
+) -> dict[str, Any]:
+    """Merchant-owner initiated QR creation using the persisted buyer authorization."""
+    try:
+        merchant_owner = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if merchant_owner.role != "merchant_owner":
+        return _response(403, {"error": "merchant_owner_role_required"})
+    path_parameters = event.get("pathParameters")
+    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+    body = event.get("body")
+    if not isinstance(body, str) or not body:
+        return _response(400, {"error": "request_body_required"})
+    try:
+        raw_body = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw_body)
+    except (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    authorization_id = payload.get("authorization_id")
+    consent_id = payload.get("merchant_account_consent_id")
+    concept = payload.get("concept")
+    num_ref = payload.get("num_ref")
+    if not all(isinstance(value, str) and value.strip() for value in (authorization_id, consent_id, concept, num_ref)):
+        return _response(400, {"error": "authorization_consent_concept_and_reference_required"})
+    try:
+        persisted = load_active_payment_authorization(
+            client=dynamodb, table_name=table_name,
+            operation_id=operation_id, authorization_id=authorization_id,
+        )
+        if persisted["merchant_id"] != merchant_owner.organization_id:
+            return _response(403, {"error": "offer_belongs_to_different_merchant"})
+        offer_item = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id}, "record_key": {"S": f"OFFER#{persisted['offer_id']}"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not offer_item or offer_item.get("offer_status", {}).get("S") != "CONFIRMED_BY_MERCHANT":
+            return _response(404, {"error": "confirmed_offer_not_found"})
+        buyer = Actor(
+            actor_id=persisted["buyer_id"],
+            role="buyer",
+            verified_at=datetime.fromisoformat(persisted["buyer_verified_at"]),
+            contact_reference=persisted["buyer_contact_reference"],
+            identity_provider=persisted["buyer_identity_provider"] or None,
+        )
+        authorization = PaymentAuthorization(
+            authorization_id=persisted["authorization_id"],
+            operation_id=operation_id,
+            offer_id=persisted["offer_id"],
+            buyer_id=persisted["buyer_id"],
+            merchant_id=persisted["merchant_id"],
+            amount=Decimal(persisted["amount"]),
+            currency=persisted["currency"],
+            purpose=persisted["purpose"],
+            authorized_at=datetime.fromisoformat(persisted["authorized_at"]),
+            expires_at=datetime.fromisoformat(persisted["expires_at"]),
+        )
+        offer = Offer(
+            offer_id=persisted["offer_id"],
+            operation_id=operation_id,
+            merchant_id=persisted["merchant_id"],
+            amount=Decimal(persisted["amount"]),
+            currency=persisted["currency"],
+            description=offer_item["description"]["S"],
+            source_reference=offer_item["source_reference"]["S"],
+            observed_at=datetime.fromisoformat(offer_item["catalog_observed_at"]["S"]),
+            expires_at=datetime.fromisoformat(offer_item["expires_at"]["S"]),
+        )
+        qr = create_authorized_qr(
+            dynamodb=dynamodb,
+            table_name=table_name,
+            pey=pey,
+            actor=buyer,
+            offer=offer,
+            authorization=authorization,
+            merchant_owner=merchant_owner,
+            merchant_account_consent_id=consent_id,
+            concept=concept,
+            num_ref=num_ref,
+            expiration_seconds=payload.get("expiration_seconds", 600),
+        )
+    except (BuyerAuthorizationError, QrCreationConflict, ValueError, KeyError) as exc:
+        return _response(409, {"error": "authorized_qr_creation_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "qr_creation_outcome_requires_reconciliation"})
+    return _response(201, {
+        "operation_id": operation_id,
+        "qr_id": qr.qr_id,
+        "qr_string": qr.qr_string,
+        "amount": format(offer.amount, "f"),
+        "currency": offer.currency,
+        "payment_status": "PENDING",
+        "epistemic_status": "OBSERVED",
+    })
 
 
 def create_buyer_payment_authorization_endpoint(
@@ -474,6 +642,34 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_operation_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
+
+
+    if method == "POST" and (
+        resource == "/merchants/{merchantId}/payment-account-consents"
+        or (isinstance(path, str) and "/merchants/" in path and path.endswith("/payment-account-consents"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return create_merchant_account_consent_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/payment-qr"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/payment-qr"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            secrets_client = boto3.client("secretsmanager")
+            api_key = _secret_value(secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"])
+            dynamodb = boto3.client("dynamodb")
+            pey = PeyClient(api_key)
+        except Exception:
+            return _response(503, {"error": "payment_integration_not_configured"})
+        return create_authorized_qr_endpoint(event, dynamodb=dynamodb, table_name=table_name, pey=pey)
 
     if method == "POST" and (
         resource == "/operations/{operationId}/offers/{offerId}/authorizations"
