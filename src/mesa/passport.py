@@ -195,7 +195,7 @@ def build_operation_passport(
         for field in (
             "merchant_id", "buyer_id", "merchant_owner_actor_id",
             "merchant_account_consent_id", "merchant_account_authorized_at", "merchant_account_authorization_source",
-            "merchant_owner_verified_at", "buyer_verified_at", "authorization_id", "offer_id",
+            "merchant_owner_verified_at", "buyer_verified_at", "buyer_authorization_source_reference", "authorization_id", "offer_id",
             "payment_status", "fulfillment_status", "expected_amount",
             "expected_currency", "expected_qr_id", "merchant_bank_account_id",
             "created_at", "qr_created_at",
@@ -211,7 +211,7 @@ def build_operation_passport(
             "bank_account_id", "account_holder_name", "merchant_declared_legal_name",
             "merchant_owner_actor_id", "merchant_account_authorized_at",
             "merchant_account_authorization_source", "merchant_owner_verified_at",
-            "buyer_verified_at", "authorization_authorized_at", "authorization_expires_at",
+            "buyer_verified_at", "buyer_authorization_source_reference", "authorization_authorized_at", "authorization_expires_at",
             "authorization_purpose", "offer_description", "offer_observed_at",
             "offer_expires_at", "num_ref", "concept", "created_at", "qr_id",
         ):
