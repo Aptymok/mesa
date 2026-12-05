@@ -312,12 +312,32 @@ def get_operation_passport(
     merchant_id = state.get("merchant_id", {}).get("S")
     merchant_owner_id = state.get("merchant_owner_actor_id", {}).get("S")
     is_buyer = actor.role == "buyer" and actor.actor_id == buyer_id
-    is_merchant_owner = (
+    is_payment_merchant_owner = (
         actor.role == "merchant_owner"
         and actor.actor_id == merchant_owner_id
         and actor.organization_id == merchant_id
     )
-    if not (is_buyer or is_merchant_owner):
+    is_offer_merchant_owner = False
+    if actor.role == "merchant_owner":
+        try:
+            offer_records = dynamodb.query(
+                TableName=table_name,
+                KeyConditionExpression="operation_id = :operation_id AND begins_with(record_key, :offer_prefix)",
+                ExpressionAttributeValues={
+                    ":operation_id": {"S": operation_id},
+                    ":offer_prefix": {"S": "OFFER#"},
+                },
+                ConsistentRead=True,
+            ).get("Items", [])
+            is_offer_merchant_owner = any(
+                item.get("merchant_id", {}).get("S") == actor.organization_id
+                and item.get("merchant_owner_actor_id", {}).get("S") == actor.actor_id
+                and item.get("offer_status", {}).get("S") == "CONFIRMED_BY_MERCHANT"
+                for item in offer_records
+            )
+        except Exception:
+            return _response(500, {"error": "operation_access_check_failed"})
+    if not (is_buyer or is_payment_merchant_owner or is_offer_merchant_owner):
         return _response(403, {"error": "operation_participant_access_required"})
 
     try:
