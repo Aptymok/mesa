@@ -29,6 +29,10 @@ class Actor:
     contact_reference: str
     organization_id: str | None = None
     identity_provider: str | None = None
+    roles: frozenset[str] = frozenset()
+
+    def has_role(self, role: str) -> bool:
+        return role == self.role or role in self.roles
 
 
 @dataclass(frozen=True, slots=True)
