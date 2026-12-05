@@ -145,10 +145,8 @@ class MesaStack(Stack):
         passport.add_method(
             "GET",
             integration,
-            options=apigateway.MethodOptions(
-                authorizer=authorizer,
-                authorization_type=apigateway.AuthorizationType.COGNITO,
-            ),
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
         CfnOutput(self, "MesaApiUrl", value=api.url)
