@@ -41,19 +41,19 @@ def actor_from_apigateway_event(event: Mapping[str, Any]) -> Actor:
     else:
         groups = set()
 
-    is_buyer = "buyers" in groups
     is_merchant_owner = "merchant_owners" in groups
-    if is_buyer == is_merchant_owner:
-        raise AuthenticationError("Actor must belong to exactly one authorized MESA role group.")
-
-    if is_buyer:
-        organization_id = None
-        role = "buyer"
-    else:
+    if groups - {"buyers", "merchant_owners"}:
+        raise AuthenticationError("Actor belongs to an unrecognized MESA role group.")
+    if is_merchant_owner:
+        if "buyers" in groups:
+            raise AuthenticationError("A MESA actor cannot hold buyer and merchant-owner roles simultaneously.")
         organization_id = claims.get("custom:merchant_id")
         if not isinstance(organization_id, str) or not organization_id:
             raise AuthenticationError("Merchant-owner identity is missing its admin-assigned merchant binding.")
         role = "merchant_owner"
+    else:
+        organization_id = None
+        role = "buyer"
 
     return Actor(
         actor_id=actor_id,
