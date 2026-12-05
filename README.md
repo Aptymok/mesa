@@ -96,7 +96,7 @@ Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
 
 Two independent, read-only catalog connectors now exist:
 
-- **Shopify:** Admin GraphQL API version `2026-10`; reads product variants, prices, product status, aggregate sellable quantity, availability, tracked/untracked state, and per-location available quantities. Requires `read_products` and `read_inventory` scopes plus a merchant-issued Admin API token.
+- **Shopify:** Admin GraphQL API version `2026-10`; reads product variants, prices, product status, aggregate sellable quantity, availability, tracked/untracked state, and up to 20 per-location available quantities per variant (larger location sets are rejected rather than silently truncated). Query pages are capped at 10 variants to bound GraphQL cost. Requires `read_products` and `read_inventory` scopes plus a merchant-issued Admin API token.
 - **WooCommerce:** REST API `wc/v3`; reads the store currency, published simple/external/grouped products, and published variations for variable products. Uses HTTPS Basic Authentication with a read-only consumer key/secret and follows the documented `X-WP-TotalPages` pagination headers.
 
 Both adapters preserve unknown stock as null, retain source identifiers and observation timestamps, and do not reserve, update, or otherwise mutate merchant inventory. They are connector libraries, not complete sponsor-bounty submissions: OAuth/app installation, merchant-facing authorization screens, webhooks, live store credentials, and end-to-end merchant tests remain outstanding.
