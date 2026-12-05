@@ -75,3 +75,8 @@ The first Python core slice is now committed on main:
 ## AWS infrastructure baseline
 
 The repository now includes an AWS CDK application under `infra/` defining API Gateway, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. The only exposed route at this stage is `GET /health`; it explicitly reports readiness as incomplete. The infrastructure has not been synthesized or deployed to an AWS account.
+
+
+## Verification status
+
+The first GitHub Actions run reached the runner but failed during repository checkout: the runner reported that the pushed commit SHA could not be fetched from the Git remote. Python setup, dependency installation, and pytest were therefore skipped. This is an infrastructure/repository synchronization failure, not a passing test result and not yet evidence of a code-test failure. Resolve repository checkout before treating CI as an executable validation channel.
