@@ -1,8 +1,173 @@
-"""Minimal API Gateway Lambda entry point; readiness is intentionally not implied."""
+"""API Gateway Lambda entry point for health and signed Pey QR webhooks."""
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, Mapping
+
+from mesa.payments import PaymentMismatch, record_verified_payment
+from mesa.pey_client import PeyClient
+from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
+from mesa.webhook_receipts import persist_webhook_receipt
+from mesa.webhooks import (
+    WebhookVerificationError,
+    api_gateway_raw_body,
+    verify_standard_webhook,
+)
+
+
+def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "headers": {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+        },
+        "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
+    }
+
+
+def _secret_value(secrets_client: Any, secret_arn: str) -> str:
+    if not secret_arn:
+        raise RuntimeError("Required secret ARN is not configured.")
+    response = secrets_client.get_secret_value(SecretId=secret_arn)
+    value = response.get("SecretString")
+    if not isinstance(value, str) or not value:
+        raise RuntimeError("Required secret is missing or empty.")
+    return value
+
+
+def process_pey_webhook(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    pey: PeyClient,
+    webhook_secret: str,
+    table_name: str,
+) -> dict[str, Any]:
+    """Verify, read back, classify, and durably receipt a Pey webhook before ACK."""
+    try:
+        raw_body = api_gateway_raw_body(event)
+        headers = event.get("headers")
+        if not isinstance(headers, Mapping):
+            raise WebhookVerificationError("Webhook headers are missing.")
+        verified = verify_standard_webhook(
+            raw_body=raw_body,
+            headers=headers,
+            secret=webhook_secret,
+        )
+    except WebhookVerificationError:
+        return _response(401, {"error": "invalid_webhook_signature_or_freshness"})
+
+    try:
+        payload = json.loads(raw_body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "webhook_body_must_be_object"})
+
+    event_type = payload.get("type")
+    if not isinstance(event_type, str) or not event_type:
+        return _response(400, {"error": "missing_event_type"})
+
+    if event_type != "codi.qr.payment_received":
+        try:
+            persist_webhook_receipt(
+                client=dynamodb,
+                table_name=table_name,
+                partition_id="SYSTEM#PEY",
+                webhook_id=verified.webhook_id,
+                body_sha256=verified.body_sha256,
+                event_type=event_type,
+                classification="IGNORED_UNSUPPORTED",
+            )
+        except Exception:
+            return _response(500, {"error": "webhook_receipt_persistence_failed"})
+        return _response(200, {"accepted": True, "classification": "IGNORED_UNSUPPORTED"})
+
+    metadata = payload.get("metadata")
+    operation_id = metadata.get("mesaOperationId") if isinstance(metadata, dict) else None
+    transaction_id = payload.get("transactionId")
+    qr_id = payload.get("codiQrId")
+    if not all(isinstance(value, str) and value for value in (operation_id, transaction_id, qr_id)):
+        try:
+            persist_webhook_receipt(
+                client=dynamodb,
+                table_name=table_name,
+                partition_id="SYSTEM#PEY",
+                webhook_id=verified.webhook_id,
+                body_sha256=verified.body_sha256,
+                event_type=event_type,
+                classification="UNROUTED_REVIEW_REQUIRED",
+                details={"reason": "missing_operation_or_payment_identity"},
+            )
+        except Exception:
+            return _response(500, {"error": "webhook_receipt_persistence_failed"})
+        return _response(200, {"accepted": True, "classification": "UNROUTED_REVIEW_REQUIRED"})
+
+    try:
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={
+                "operation_id": {"S": operation_id},
+                "record_key": {"S": "STATE"},
+            },
+            ConsistentRead=True,
+        ).get("Item")
+        if not state:
+            raise RuntimeError("Operation state is not yet available.")
+        merchant_id = state.get("merchant_id", {}).get("S")
+        if not isinstance(merchant_id, str) or not merchant_id:
+            raise RuntimeError("Operation merchant identity is missing.")
+
+        transaction = pey.get_transaction(transaction_id)
+        normalized = normalize_qr_payment(
+            payload,
+            transaction,
+            operation_id=operation_id,
+            merchant_id=merchant_id,
+        )
+        result = record_verified_payment(
+            client=dynamodb,
+            table_name=table_name,
+            payment=normalized,
+        )
+        persist_webhook_receipt(
+            client=dynamodb,
+            table_name=table_name,
+            partition_id=operation_id,
+            webhook_id=verified.webhook_id,
+            body_sha256=verified.body_sha256,
+            event_type=event_type,
+            classification=result.classification,
+            details={
+                "transaction_id": result.transaction_id,
+                "fulfillment_release_ready": str(result.fulfillment_release_ready).lower(),
+            },
+        )
+        return _response(200, {"accepted": True, "classification": result.classification})
+    except (PeyPayloadError, PaymentMismatch) as exc:
+        try:
+            persist_webhook_receipt(
+                client=dynamodb,
+                table_name=table_name,
+                partition_id=operation_id,
+                webhook_id=verified.webhook_id,
+                body_sha256=verified.body_sha256,
+                event_type=event_type,
+                classification="REVIEW_REQUIRED",
+                details={
+                    "transaction_id": transaction_id,
+                    "qr_id": qr_id,
+                    "reason": str(exc)[:300],
+                },
+            )
+        except Exception:
+            return _response(500, {"error": "review_receipt_persistence_failed"})
+        return _response(200, {"accepted": True, "classification": "REVIEW_REQUIRED"})
+    except Exception:
+        # Pey/API/DynamoDB transient or unknown errors are not ACKed; provider retries.
+        return _response(500, {"error": "webhook_processing_not_durably_completed"})
 
 
 def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
@@ -10,19 +175,36 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     path = event.get("path")
 
     if method == "GET" and path == "/health":
-        return {
-            "statusCode": 200,
-            "headers": {"content-type": "application/json", "cache-control": "no-store"},
-            "body": json.dumps({
-                "service": "mesa-api",
-                "status": "alive",
-                "readiness": "incomplete",
-                "production_payments_enabled": False,
-            }),
-        }
+        return _response(200, {
+            "service": "mesa-api",
+            "status": "alive",
+            "readiness": "incomplete",
+            "production_payments_enabled": False,
+        })
 
-    return {
-        "statusCode": 404,
-        "headers": {"content-type": "application/json", "cache-control": "no-store"},
-        "body": json.dumps({"error": "not_found"}),
-    }
+    if method == "POST" and path == "/webhooks/pey":
+        try:
+            import boto3
+
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            secrets_client = boto3.client("secretsmanager")
+            webhook_secret = _secret_value(
+                secrets_client, os.environ["PEY_WEBHOOK_SECRET_ARN"]
+            )
+            api_key = _secret_value(
+                secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"]
+            )
+            dynamodb = boto3.client("dynamodb")
+            pey = PeyClient(api_key)
+        except Exception:
+            return _response(503, {"error": "payment_integration_not_configured"})
+
+        return process_pey_webhook(
+            event,
+            dynamodb=dynamodb,
+            pey=pey,
+            webhook_secret=webhook_secret,
+            table_name=table_name,
+        )
+
+    return _response(404, {"error": "not_found"})
