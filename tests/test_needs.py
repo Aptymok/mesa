@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from mesa.contracts import Actor
-from mesa.needs import NeedError, change_criticality, create_need
+from mesa.needs import NeedError, change_criticality, complete_need, create_need
 
 
 class RecordingDynamo:
@@ -130,3 +130,29 @@ def test_same_human_cannot_mutate_need_owned_by_another_merchant():
             need_id="need-foreign-merchant", criticality="RED",
         )
     assert db.transactions == []
+
+
+
+def test_completion_requires_owner_scope_and_persists_human_declaration():
+    db = RecordingDynamo()
+    partition = "NEED#need-complete"
+    db.items[(partition, "NEED_STATE")] = {
+        "created_by": {"S": "human-1"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-1"},
+        "need_status": {"S": "OPEN"},
+        "criticality": {"S": "RED"},
+    }
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    result = complete_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        need_id="need-complete", evidence_reference="merchant-order:fulfilled-123",
+        now=datetime(2026, 12, 5, tzinfo=timezone.utc),
+    )
+    assert result["need_status"] == "COMPLETED"
+    assert result["criticality_display"] == "GREEN"
+    assert result["evidence_reference"] == "merchant-order:fulfilled-123"
+    assert len(db.transactions[0]["TransactItems"]) == 3
+    state_update = db.transactions[0]["TransactItems"][0]["Update"]
+    assert "owner_role = :owner_role" in state_update["ConditionExpression"]
+    assert state_update["ExpressionAttributeValues"][":owner_org"] == {"S": "merchant-1"}
