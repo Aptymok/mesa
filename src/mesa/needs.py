@@ -61,7 +61,7 @@ def create_need(
     now: datetime | None = None,
 ) -> dict[str, str]:
     """Create a human-declared need; agents cannot act as the declaring actor."""
-    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+    if not (actor.has_role("buyer") or actor.has_role("merchant_owner")) or actor.identity_provider != "cognito":
         raise NeedError("An authenticated human buyer or merchant owner is required.")
     description = _clean(description, "description", 500)
     unit = _clean(unit, "unit", 40)
@@ -139,7 +139,7 @@ def change_criticality(
     now: datetime | None = None,
 ) -> dict[str, str]:
     """Only the human who owns the need may change RED/ORANGE/YELLOW priority."""
-    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+    if not (actor.has_role("buyer") or actor.has_role("merchant_owner")) or actor.identity_provider != "cognito":
         raise NeedError("An authenticated human participant is required.")
     if criticality not in CRITICALITIES:
         raise NeedError("Criticality must be RED, ORANGE, or YELLOW; GREEN is a completion state.")
@@ -210,7 +210,7 @@ def complete_need(
     now: datetime | None = None,
 ) -> dict[str, str]:
     """A human may close a need only with a durable evidence reference."""
-    if actor.role not in {"buyer", "merchant_owner"} or actor.identity_provider != "cognito":
+    if not (actor.has_role("buyer") or actor.has_role("merchant_owner")) or actor.identity_provider != "cognito":
         raise NeedError("An authenticated human participant is required.")
     evidence_reference = _clean(evidence_reference, "evidence_reference", 500)
     partition = f"NEED#{_clean(need_id, 'need_id', 80)}"
