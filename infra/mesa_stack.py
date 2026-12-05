@@ -163,6 +163,15 @@ class MesaStack(Stack):
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
+        offer = offers.add_resource("{offerId}")
+        authorizations = offer.add_resource("authorizations")
+        authorizations.add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         CfnOutput(self, "MesaApiUrl", value=api.url)
         CfnOutput(self, "MesaEventsTableName", value=table.table_name)
         CfnOutput(self, "MesaUserPoolId", value=user_pool.user_pool_id)
