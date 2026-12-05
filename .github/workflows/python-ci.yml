@@ -22,7 +22,7 @@ jobs:
           curl --fail --silent --show-error --location \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/Aptymok/mesa/tarball/main" \
+            "https://github.com/Aptymok/mesa/archive/refs/heads/main.tar.gz" \
             --output /tmp/mesa-source.tar.gz
           tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - uses: actions/setup-python@v5
