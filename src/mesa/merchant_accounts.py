@@ -28,12 +28,12 @@ def authorize_merchant_payment_account(
     instant = now or datetime.now(timezone.utc)
     if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
+    if authorized_at.utcoffset() is None or authorized_at > instant:
+        raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > authorized_at:
         raise MerchantAccountAuthorizationError("Merchant-owner identity must be verified before account consent is issued.")
     if not merchant_owner.contact_reference.strip():
         raise MerchantAccountAuthorizationError("Merchant-owner verified contact is missing.")
-    if authorized_at.utcoffset() is None or authorized_at > instant:
-        raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
     if not all(value.strip() for value in (merchant_id, consent_id, bank_account_id, declared_legal_name, source_reference)):
         raise MerchantAccountAuthorizationError("Merchant consent is missing required identity or provenance.")
 
