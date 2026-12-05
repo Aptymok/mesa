@@ -69,11 +69,12 @@ The following implementation is committed on `main`:
 - Standard Webhooks v1 signature and timestamp verification over original API Gateway request bytes.
 - Pey client for `GET /bank-account/:id`, `POST /codi/qr`, and `GET /transaction/:id`.
 - Merchant account preflight: the Pey account must be ACTIVE and its registered holder name must match the merchant's verified legal name supplied by the onboarding layer.
-- Durable QR-creation intent before the provider POST. A timeout is marked `CREATION_UNKNOWN`; the POST is never blindly retried.
+- Append-only buyer payment authorization and merchant-account consent records, each with a separate revocation record.
+- Durable QR-creation intent before the provider POST. The reservation transaction rechecks both buyer authorization and merchant consent, including absence of revocation, before the external call. A timeout is marked `CREATION_UNKNOWN`; the POST is never blindly retried.
 - QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, merchant bank-account ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
 - DynamoDB payment classification: the first valid transaction can make fulfillment `RELEASE_READY`; a second distinct transaction is recorded as overpayment without releasing fulfillment again; a repeated transaction ID is acknowledged as a duplicate after durable read-back.
 - `POST /webhooks/pey` Lambda route: signed events are verified, read back, classified, and receipted before 2xx. Completed webhook IDs are checked before repeating provider calls; transient failures return 5xx for provider retry.
-- Operation Passport reconstruction library reads the durable operation partition, validates the event hash chain against its stored head, and reports missing or contradicted evidence without filling gaps.
+- Operation Passport reconstruction library reads the durable operation partition, validates the event hash chain against its stored head, reconstructs buyer and merchant consent/revocation records, and reports missing or contradicted evidence without filling gaps.
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
