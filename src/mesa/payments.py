@@ -27,6 +27,7 @@ class NormalizedPayment:
     operation_id: str
     merchant_id: str
     qr_id: str
+    bank_account_id: str
     amount: Decimal
     currency: str
     status: str
@@ -54,6 +55,7 @@ def _validate_provider_observation(payment: NormalizedPayment) -> None:
         payment.operation_id,
         payment.merchant_id,
         payment.qr_id,
+        payment.bank_account_id,
         payment.currency,
         payment.source_event_id,
     )
@@ -116,6 +118,7 @@ def record_verified_payment(
     expected = {
         "expected_merchant_id": payment.merchant_id,
         "expected_qr_id": payment.qr_id,
+        "merchant_bank_account_id": payment.bank_account_id,
         "expected_amount": format(payment.amount, "f"),
         "expected_currency": payment.currency.upper(),
     }
@@ -136,6 +139,7 @@ def record_verified_payment(
         "transaction_id": {"S": payment.transaction_id},
         "merchant_id": {"S": payment.merchant_id},
         "qr_id": {"S": payment.qr_id},
+        "bank_account_id": {"S": payment.bank_account_id},
         "amount": {"S": format(payment.amount, "f")},
         "currency": {"S": payment.currency.upper()},
         "status": {"S": payment.status},
