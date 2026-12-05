@@ -1,0 +1,136 @@
+"""Immutable merchant payment-account consent and revocation evidence."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from mesa.contracts import Actor
+
+
+class MerchantAccountAuthorizationError(ValueError):
+    """Merchant account consent is missing, invalid, or revoked."""
+
+
+def authorize_merchant_payment_account(
+    *,
+    client: Any,
+    table_name: str,
+    merchant_id: str,
+    merchant_owner: Actor,
+    consent_id: str,
+    bank_account_id: str,
+    declared_legal_name: str,
+    source_reference: str,
+    authorized_at: datetime,
+    now: datetime | None = None,
+) -> None:
+    """Persist an explicit owner authorization; the original record is never overwritten."""
+    instant = now or datetime.now(timezone.utc)
+    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
+        raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
+    if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant:
+        raise MerchantAccountAuthorizationError("Merchant-owner identity is not currently verified.")
+    if not merchant_owner.contact_reference.strip():
+        raise MerchantAccountAuthorizationError("Merchant-owner verified contact is missing.")
+    if authorized_at.utcoffset() is None or authorized_at > instant:
+        raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
+    if not all(value.strip() for value in (merchant_id, consent_id, bank_account_id, declared_legal_name, source_reference)):
+        raise MerchantAccountAuthorizationError("Merchant consent is missing required identity or provenance.")
+
+    client.put_item(
+        TableName=table_name,
+        Item={
+            "operation_id": {"S": f"MERCHANT#{merchant_id}"},
+            "record_key": {"S": f"ACCOUNT_AUTH#{consent_id}"},
+            "consent_id": {"S": consent_id},
+            "merchant_id": {"S": merchant_id},
+            "owner_actor_id": {"S": merchant_owner.actor_id},
+            "bank_account_id": {"S": bank_account_id},
+            "declared_legal_name": {"S": declared_legal_name},
+            "authorized_at": {"S": authorized_at.astimezone(timezone.utc).isoformat()},
+            "source_reference": {"S": source_reference},
+            "epistemic_status": {"S": "DECLARED"},
+        },
+        ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+    )
+
+
+def revoke_merchant_payment_account(
+    *,
+    client: Any,
+    table_name: str,
+    merchant_id: str,
+    merchant_owner: Actor,
+    consent_id: str,
+    revocation_id: str,
+    source_reference: str,
+    revoked_at: datetime,
+) -> None:
+    """Append a separate revocation record; preserve the original consent unchanged."""
+    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
+        raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
+    if not all(value.strip() for value in (merchant_id, consent_id, revocation_id, source_reference)):
+        raise MerchantAccountAuthorizationError("Merchant revocation is missing required identity or provenance.")
+    if revoked_at.utcoffset() is None:
+        raise MerchantAccountAuthorizationError("Revocation timestamp must include a timezone.")
+
+    partition = f"MERCHANT#{merchant_id}"
+    consent_key = {
+        "operation_id": {"S": partition},
+        "record_key": {"S": f"ACCOUNT_AUTH#{consent_id}"},
+    }
+    consent = client.get_item(TableName=table_name, Key=consent_key, ConsistentRead=True).get("Item")
+    if not consent or consent.get("owner_actor_id", {}).get("S") != merchant_owner.actor_id:
+        raise MerchantAccountAuthorizationError("Merchant account consent was not found for this owner.")
+
+    client.put_item(
+        TableName=table_name,
+        Item={
+            "operation_id": {"S": partition},
+            "record_key": {"S": f"ACCOUNT_AUTH_REVOCATION#{consent_id}"},
+            "consent_id": {"S": consent_id},
+            "merchant_id": {"S": merchant_id},
+            "owner_actor_id": {"S": merchant_owner.actor_id},
+            "revocation_id": {"S": revocation_id},
+            "revoked_at": {"S": revoked_at.astimezone(timezone.utc).isoformat()},
+            "source_reference": {"S": source_reference},
+            "epistemic_status": {"S": "DECLARED"},
+        },
+        ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+    )
+
+
+def load_active_merchant_payment_account_consent(
+    *,
+    client: Any,
+    table_name: str,
+    merchant_id: str,
+    consent_id: str,
+) -> dict[str, str]:
+    partition = f"MERCHANT#{merchant_id}"
+    consent_key = {
+        "operation_id": {"S": partition},
+        "record_key": {"S": f"ACCOUNT_AUTH#{consent_id}"},
+    }
+    consent = client.get_item(TableName=table_name, Key=consent_key, ConsistentRead=True).get("Item")
+    if not consent:
+        raise MerchantAccountAuthorizationError("Merchant account consent does not exist.")
+    revoked = client.get_item(
+        TableName=table_name,
+        Key={
+            "operation_id": {"S": partition},
+            "record_key": {"S": f"ACCOUNT_AUTH_REVOCATION#{consent_id}"},
+        },
+        ConsistentRead=True,
+    ).get("Item")
+    if revoked:
+        raise MerchantAccountAuthorizationError("Merchant account consent has been revoked.")
+
+    def value(key: str) -> str:
+        return consent.get(key, {}).get("S", "")
+
+    required = ("owner_actor_id", "bank_account_id", "declared_legal_name", "authorized_at", "source_reference")
+    result = {key: value(key) for key in required}
+    if any(not result[key] for key in required):
+        raise MerchantAccountAuthorizationError("Merchant account consent record is incomplete.")
+    return result
