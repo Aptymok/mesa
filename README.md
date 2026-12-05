@@ -80,6 +80,23 @@ The following implementation is committed on `main`:
 
 **Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
 
+
+## Local verification
+
+On Windows PowerShell, run:
+
+```powershell
+.\scripts\verify.ps1
+```
+
+On macOS/Linux, run:
+
+```bash
+bash scripts/verify.sh
+```
+
+These commands install the Python test and CDK dependencies, run pytest, and synthesize the CDK application locally. They do not deploy AWS resources or create CoDi charges.
+
 ## Verification status
 
 The observed GitHub Actions checkout failure is caused by a Git object-format mismatch: the repository exposes 64-character SHA-256 object IDs, while actions/checkout initializes a SHA-1 repository (`fatal: mismatched algorithms: client sha1; server sha256`). The workflow has been changed to download the public source archive instead of using Git transport. The updated workflow has not yet produced an observed passing run; tests remain unverified.
