@@ -13,12 +13,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # GitHub API-created commits can be temporarily unavailable by SHA to the runner's fetch;
-          # resolve the current branch tip instead of fetching the event SHA directly.
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'main' }}
-          fetch-depth: 0
+      # This repository currently uses GitHub's SHA-256 object format.
+      # actions/checkout initializes SHA-1 and cannot fetch it; use GitHub's source archive.
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/Aptymok/mesa/tarball/main" \
+            --output /tmp/mesa-source.tar.gz
+          tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
