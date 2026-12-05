@@ -269,7 +269,9 @@ def build_operation_passport(
     state_fields = {}
     if state:
         for field in (
-            "merchant_id", "buyer_id", "merchant_owner_actor_id",
+            "merchant_id", "buyer_id", "request_item_query", "request_quantity",
+            "request_currency", "request_notes", "operation_status", "epistemic_status",
+            "merchant_owner_actor_id",
             "merchant_account_consent_id", "merchant_account_authorized_at", "merchant_account_authorization_source",
             "merchant_owner_verified_at", "buyer_verified_at", "buyer_authorization_source_reference", "authorization_id", "offer_id",
             "payment_status", "fulfillment_status", "expected_amount",
