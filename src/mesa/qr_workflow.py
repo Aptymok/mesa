@@ -146,6 +146,7 @@ def create_authorized_qr(
         "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
         "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
         "buyer_verified_at": {"S": actor.verified_at.astimezone(timezone.utc).isoformat()},
+        "buyer_authorization_source_reference": {"S": buyer_authorization_source_reference},
         "merchant_declared_legal_name": {"S": merchant_declared_legal_name},
         "authorization_id": {"S": authorization.authorization_id},
         "authorization_authorized_at": {"S": authorization.authorized_at.astimezone(timezone.utc).isoformat()},
