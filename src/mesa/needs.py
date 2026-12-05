@@ -32,6 +32,23 @@ def _clean(value: Any, field: str, maximum: int) -> str:
     return result
 
 
+def _assert_need_owner(state: Mapping[str, Any], actor: Actor) -> tuple[str, str]:
+    """Bind mutations to the role and organization that originally declared the need."""
+    if state.get("created_by", {}).get("S") != actor.actor_id:
+        raise NeedError("Only the human who owns this need may change it.")
+    owner_role = state.get("owner_role", {}).get("S")
+    owner_organization_id = state.get("owner_organization_id", {}).get("S", "")
+    if owner_role not in {"buyer", "merchant_owner"} or not actor.has_role(owner_role):
+        raise NeedError("The account does not hold the role that owns this need.")
+    if owner_role == "merchant_owner" and (
+        not actor.organization_id or actor.organization_id != owner_organization_id
+    ):
+        raise NeedError("The need belongs to a different merchant organization.")
+    if owner_role == "buyer" and owner_organization_id:
+        raise NeedError("Buyer-owned need has an invalid organization binding.")
+    return owner_role, owner_organization_id
+
+
 def _event_item(event: OperationEvent, event_hash: str) -> dict[str, Any]:
     return {
         "operation_id": {"S": event.operation_id},
@@ -152,8 +169,7 @@ def change_criticality(
     }, ConsistentRead=True).get("Item")
     if not state or not head:
         raise NeedError("Need does not exist or its evidence head is missing.")
-    if state.get("created_by", {}).get("S") != actor.actor_id:
-        raise NeedError("Only the human who owns this need may change its criticality.")
+    owner_role, owner_organization_id = _assert_need_owner(state, actor)
     if state.get("need_status", {}).get("S") != "OPEN":
         raise NeedError("A completed need cannot be reprioritized.")
     previous_hash = head.get("head_hash", {}).get("S")
@@ -179,10 +195,12 @@ def change_criticality(
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
                     "UpdateExpression": "SET criticality = :priority, updated_at = :updated",
-                    "ConditionExpression": "created_by = :actor AND need_status = :open AND criticality = :previous",
+                    "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND criticality = :previous",
                     "ExpressionAttributeValues": {
                         ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
                         ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
+                        ":owner_role": {"S": owner_role}, ":owner_org": {"S": owner_organization_id},
+                        ":owner_role": {"S": owner_role}, ":owner_org": {"S": owner_organization_id},
                         ":previous": {"S": previous_priority},
                     }}},
         {"Update": {"TableName": table_name,
@@ -220,8 +238,9 @@ def complete_need(
     head = client.get_item(TableName=table_name, Key={
         "operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}
     }, ConsistentRead=True).get("Item")
-    if not state or not head or state.get("created_by", {}).get("S") != actor.actor_id:
+    if not state or not head:
         raise NeedError("Need not found or human ownership check failed.")
+    owner_role, owner_organization_id = _assert_need_owner(state, actor)
     if state.get("need_status", {}).get("S") != "OPEN":
         raise NeedError("Need is already completed.")
     previous_hash = head.get("head_hash", {}).get("S")
@@ -247,7 +266,7 @@ def complete_need(
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
                     "UpdateExpression": "SET need_status = :completed, completed_at = :completed_at, completion_evidence_reference = :evidence, updated_at = :updated",
-                    "ConditionExpression": "created_by = :actor AND need_status = :open",
+                    "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open",
                     "ExpressionAttributeValues": {
                         ":completed": {"S": TERMINAL_STATUS}, ":completed_at": {"S": instant.isoformat()},
                         ":evidence": {"S": evidence_reference}, ":updated": {"S": instant.isoformat()},
