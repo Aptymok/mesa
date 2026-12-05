@@ -23,6 +23,8 @@ class EpistemicStatus(StrEnum):
 class Actor:
     actor_id: str
     role: str
+    # Timestamp of the authenticated/verified session context (Cognito auth_time when used).
+    # This is not legal identity verification or merchant KYC.
     verified_at: datetime
     contact_reference: str
     organization_id: str | None = None
