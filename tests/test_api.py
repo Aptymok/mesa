@@ -1,4 +1,4 @@
-from mesa.api import handler, process_pey_webhook
+from mesa.api import create_operation_endpoint, handler, process_pey_webhook
 
 
 class NoCall:
@@ -31,3 +31,76 @@ def test_invalid_webhook_signature_is_rejected_before_provider_or_database_calls
         table_name="mesa-operation-events",
     )
     assert response["statusCode"] == 401
+
+
+class OperationDynamo:
+    def __init__(self):
+        self.transactions = []
+
+    def transact_write_items(self, **kwargs):
+        self.transactions.append(kwargs)
+
+
+def participant_event(*, groups=None, body='{"item_query":"20 playeras","quantity":20,"currency":"MXN"}'):
+    claims = {
+        "sub": "buyer-123",
+        "email": "buyer@example.test",
+        "email_verified": "true",
+        "auth_time": "1796493600",
+    }
+    if groups is not None:
+        claims["cognito:groups"] = groups
+    return {
+        "requestContext": {"authorizer": {"claims": claims}},
+        "body": body,
+        "isBase64Encoded": False,
+    }
+
+
+def test_authenticated_buyer_can_create_operation_atomically():
+    dynamodb = OperationDynamo()
+    response = create_operation_endpoint(
+        participant_event(),
+        dynamodb=dynamodb,
+        table_name="mesa-operation-events",
+    )
+    assert response["statusCode"] == 201
+    assert len(dynamodb.transactions) == 1
+    records = dynamodb.transactions[0]["TransactItems"]
+    assert len(records) == 3
+    state = next(item["Put"]["Item"] for item in records if item["Put"]["Item"]["record_key"]["S"] == "STATE")
+    assert state["buyer_id"]["S"] == "buyer-123"
+    assert state["request_item_query"]["S"] == "20 playeras"
+
+
+def test_merchant_owner_cannot_create_buyer_operation():
+    dynamodb = OperationDynamo()
+    response = create_operation_endpoint(
+        participant_event(groups=["merchant_owners"]),
+        dynamodb=dynamodb,
+        table_name="mesa-operation-events",
+    )
+    assert response["statusCode"] == 403
+    assert dynamodb.transactions == []
+
+
+def test_operation_creation_rejects_missing_authenticated_claims():
+    dynamodb = OperationDynamo()
+    response = create_operation_endpoint(
+        {"body": '{"item_query":"x","quantity":1,"currency":"MXN"}'},
+        dynamodb=dynamodb,
+        table_name="mesa-operation-events",
+    )
+    assert response["statusCode"] == 401
+    assert dynamodb.transactions == []
+
+
+def test_operation_creation_rejects_malformed_json_without_database_write():
+    dynamodb = OperationDynamo()
+    response = create_operation_endpoint(
+        participant_event(body="{bad json"),
+        dynamodb=dynamodb,
+        table_name="mesa-operation-events",
+    )
+    assert response["statusCode"] == 400
+    assert dynamodb.transactions == []
