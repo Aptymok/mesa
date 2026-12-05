@@ -79,7 +79,7 @@ The following implementation is committed on `main`:
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, Cognito participant user pool/client with buyer and merchant-owner groups, authenticated Passport route, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** LLM-backed agent reasoning and tool selection; deployed and operational participant authentication, admin role-assignment workflow, and end-to-end account recovery exercise; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; deployed and operationally exercised Operation Passport API and user interface; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
+**Still not implemented:** merchant offer creation/acceptance endpoints, buyer payment authorization endpoint, merchant consent onboarding endpoint, QR creation API route, LLM-backed agent reasoning and tool selection; deployed and operational participant authentication, admin role-assignment workflow, and end-to-end account recovery exercise; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; deployed and operationally exercised Operation Passport API and user interface; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
 
 
 ## Local verification
@@ -135,7 +135,7 @@ These role agents are deterministic Python components today. **No LLM provider i
 
 ## AWS infrastructure baseline
 
-The CDK stack defines API Gateway routes `GET /health`, `POST /webhooks/pey`, and Cognito-protected `GET /operations/{operationId}/passport`; a Python 3.12 Lambda; a retained DynamoDB operation-event table with point-in-time recovery; and a Cognito user pool/client with buyer and admin-assigned merchant-owner groups. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
+The CDK stack defines API Gateway routes `GET /health`, `POST /webhooks/pey`, Cognito-protected `POST /operations`, and Cognito-protected `GET /operations/{operationId}/passport`; a Python 3.12 Lambda; a retained DynamoDB operation-event table with point-in-time recovery; and a Cognito user pool/client with buyer and admin-assigned merchant-owner groups. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
 
 
 ## Pey integration references
