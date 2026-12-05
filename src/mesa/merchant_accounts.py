@@ -69,11 +69,11 @@ def revoke_merchant_payment_account(
     """Append a separate revocation record; preserve the original consent unchanged."""
     if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
-    if merchant_owner.verified_at.utcoffset() is None or not merchant_owner.contact_reference.strip():
-        raise MerchantAccountAuthorizationError("Merchant-owner identity verification is missing.")
+    if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > revoked_at or not merchant_owner.contact_reference.strip():
+        raise MerchantAccountAuthorizationError("Merchant-owner identity verification is missing or not yet valid.")
     if not all(value.strip() for value in (merchant_id, consent_id, revocation_id, source_reference)):
         raise MerchantAccountAuthorizationError("Merchant revocation is missing required identity or provenance.")
-    if revoked_at.utcoffset() is None:
+    if revoked_at.utcoffset() is None or revoked_at > datetime.now(timezone.utc):
         raise MerchantAccountAuthorizationError("Revocation timestamp must include a timezone.")
 
     partition = f"MERCHANT#{merchant_id}"
