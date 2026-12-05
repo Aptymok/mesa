@@ -180,9 +180,54 @@ def run_catalog_assessment(
 ) -> CatalogAssessment:
     """Execute Request, Supplier, Offer Evaluation, and Coordinator role agents."""
     _validate_request(request)
-    started = datetime.now(timezone.utc).isoformat()
-    request_ref = f"buyer-request:{request.operation_id}"
+    if not merchant_id.strip():
+        raise AgentInputError("merchant_id is required.")
 
+    if isinstance(provider_client, ShopifyAdminClient):
+        provider_name = "shopify"
+        store_reference = provider_client.shop_domain
+    elif isinstance(provider_client, WooCommerceClient):
+        provider_name = "woocommerce"
+        store_reference = provider_client.store_url
+    else:
+        raise AgentInputError("SupplierAgent received an unsupported commerce adapter.")
+
+    head = dynamodb.get_item(
+        TableName=table_name,
+        Key={
+            "operation_id": {"S": request.operation_id},
+            "record_key": {"S": "HEAD"},
+        },
+        ConsistentRead=True,
+    ).get("Item")
+    previous = head.get("head_hash", {}).get("S") if head else None
+    if head and not previous:
+        raise RuntimeError("Operation event head exists without a valid head hash.")
+
+    hashes: list[str] = []
+
+    def record(
+        event_type: str,
+        epistemic: EpistemicStatus,
+        source: str,
+        payload: dict[str, Any],
+    ) -> None:
+        nonlocal previous
+        previous = _persist_event(
+            dynamodb=dynamodb,
+            table_name=table_name,
+            operation_id=request.operation_id,
+            event_type=event_type,
+            epistemic_status=epistemic,
+            actor_id=request.buyer_id,
+            source_reference=source,
+            payload=payload,
+            previous_hash=previous,
+        )
+        hashes.append(previous)
+
+    request_started = datetime.now(timezone.utc).isoformat()
+    request_ref = f"buyer-request:{request.operation_id}"
     request_execution = AgentExecution(
         execution_id=str(uuid4()),
         agent_role="RequestAgent",
@@ -190,19 +235,63 @@ def run_catalog_assessment(
         input_reference=request_ref,
         output_reference=f"request-contract:{request.operation_id}",
         source_references=(request_ref,),
-        started_at=started,
+        started_at=request_started,
         completed_at=datetime.now(timezone.utc).isoformat(),
+    )
+    record(
+        "AGENT_EXECUTION",
+        EpistemicStatus.DECLARED,
+        request_ref,
+        {
+            "agent_role": "RequestAgent",
+            "execution_id": request_execution.execution_id,
+            "status": request_execution.status,
+            "item_query": request.item_query,
+            "quantity": request.quantity,
+            "currency": request.currency.upper(),
+            "maximum_unit_price": str(request.maximum_unit_price) if request.maximum_unit_price is not None else None,
+        },
+    )
+
+    handoff_request_supplier = AgentHandoff(
+        str(uuid4()), "RequestAgent", "SupplierAgent", request.operation_id,
+        "Validated buyer request; retrieve the current merchant catalog.",
+        (request_ref,), datetime.now(timezone.utc).isoformat(),
+    )
+    record(
+        "AGENT_HANDOFF",
+        EpistemicStatus.OBSERVED,
+        request_ref,
+        {
+            "handoff_id": handoff_request_supplier.handoff_id,
+            "from_agent": handoff_request_supplier.from_agent,
+            "to_agent": handoff_request_supplier.to_agent,
+            "reason": handoff_request_supplier.reason,
+        },
     )
 
     supplier_started = datetime.now(timezone.utc).isoformat()
-    if isinstance(provider_client, ShopifyAdminClient):
-        provider_snapshot = provider_client.list_variant_observations()
-        catalog = normalize_shopify_snapshot(provider_snapshot, merchant_id=merchant_id)
-    elif isinstance(provider_client, WooCommerceClient):
-        provider_snapshot = provider_client.list_catalog_observations()
-        catalog = normalize_woocommerce_snapshot(provider_snapshot, merchant_id=merchant_id)
-    else:
-        raise AgentInputError("SupplierAgent received an unsupported commerce adapter.")
+    try:
+        if isinstance(provider_client, ShopifyAdminClient):
+            provider_snapshot = provider_client.list_variant_observations()
+            catalog = normalize_shopify_snapshot(provider_snapshot, merchant_id=merchant_id)
+        else:
+            provider_snapshot = provider_client.list_catalog_observations()
+            catalog = normalize_woocommerce_snapshot(provider_snapshot, merchant_id=merchant_id)
+    except Exception as exc:
+        record(
+            "AGENT_EXECUTION_FAILED",
+            EpistemicStatus.OBSERVED,
+            f"{provider_name}:{store_reference}",
+            {
+                "agent_role": "SupplierAgent",
+                "status": "FAILED",
+                "error_class": type(exc).__name__,
+                "external_data_observed": False,
+            },
+        )
+        raise
+
     supplier_execution = AgentExecution(
         execution_id=str(uuid4()),
         agent_role="SupplierAgent",
@@ -212,6 +301,40 @@ def run_catalog_assessment(
         source_references=tuple(item.source_reference for item in catalog.items),
         started_at=supplier_started,
         completed_at=datetime.now(timezone.utc).isoformat(),
+    )
+    record(
+        "AGENT_EXECUTION",
+        EpistemicStatus.OBSERVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "agent_role": "SupplierAgent",
+            "execution_id": supplier_execution.execution_id,
+            "status": supplier_execution.status,
+            "provider": catalog.provider,
+            "items_observed": len(catalog.items),
+            "source_reference_count": len(supplier_execution.source_references),
+            "source_references": list(supplier_execution.source_references[:50]),
+            "references_truncated": len(supplier_execution.source_references) > 50,
+        },
+    )
+
+    handoff_supplier_evaluator = AgentHandoff(
+        str(uuid4()), "SupplierAgent", "OfferEvaluationAgent", request.operation_id,
+        "Transfer provider-observed catalog snapshot for evaluation.",
+        tuple(item.source_reference for item in catalog.items),
+        datetime.now(timezone.utc).isoformat(),
+    )
+    record(
+        "AGENT_HANDOFF",
+        EpistemicStatus.OBSERVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "handoff_id": handoff_supplier_evaluator.handoff_id,
+            "from_agent": handoff_supplier_evaluator.from_agent,
+            "to_agent": handoff_supplier_evaluator.to_agent,
+            "reason": handoff_supplier_evaluator.reason,
+            "source_reference_count": len(handoff_supplier_evaluator.source_references),
+        },
     )
 
     evaluation_started = datetime.now(timezone.utc).isoformat()
@@ -227,16 +350,52 @@ def run_catalog_assessment(
         started_at=evaluation_started,
         completed_at=datetime.now(timezone.utc).isoformat(),
     )
+    record(
+        "AGENT_EXECUTION",
+        EpistemicStatus.DERIVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "agent_role": "OfferEvaluationAgent",
+            "execution_id": evaluation_execution.execution_id,
+            "status": evaluation_execution.status,
+            "evaluation_count": len(evaluations),
+            "evaluations": [
+                {
+                    "source_reference": item.source_reference,
+                    "status": item.status,
+                    "reason": item.reason,
+                }
+                for item in evaluations[:50]
+            ],
+            "evaluations_truncated": len(evaluations) > 50,
+        },
+    )
+
+    handoff_evaluator_coordinator = AgentHandoff(
+        str(uuid4()), "OfferEvaluationAgent", "CoordinatorAgent", request.operation_id,
+        "Transfer evaluated candidates and explicit evidence gaps.",
+        tuple(item.source_reference for item in evaluations),
+        datetime.now(timezone.utc).isoformat(),
+    )
+    record(
+        "AGENT_HANDOFF",
+        EpistemicStatus.OBSERVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "handoff_id": handoff_evaluator_coordinator.handoff_id,
+            "from_agent": handoff_evaluator_coordinator.from_agent,
+            "to_agent": handoff_evaluator_coordinator.to_agent,
+            "reason": handoff_evaluator_coordinator.reason,
+            "source_reference_count": len(handoff_evaluator_coordinator.source_references),
+        },
+    )
 
     candidate_priority = {
         "OWNER_CONFIRMATION_REQUIRED": 0,
         "INVENTORY_UNKNOWN": 1,
         "INVENTORY_SHORTFALL_REQUIRES_OWNER_CONFIRMATION": 2,
     }
-    candidates = [
-        evaluation for evaluation in evaluations
-        if evaluation.status in candidate_priority
-    ]
+    candidates = [item for item in evaluations if item.status in candidate_priority]
     selected = min(
         candidates,
         key=lambda item: (candidate_priority[item.status], Decimal(item.price_amount or "Infinity")),
@@ -250,6 +409,7 @@ def run_catalog_assessment(
         workflow_status = "INVENTORY_SHORTFALL_REVIEW_REQUIRED"
     else:
         workflow_status = "OWNER_CONFIRMATION_REQUIRED"
+
     coordinator_execution = AgentExecution(
         execution_id=str(uuid4()),
         agent_role="CoordinatorAgent",
@@ -260,81 +420,17 @@ def run_catalog_assessment(
         started_at=datetime.now(timezone.utc).isoformat(),
         completed_at=datetime.now(timezone.utc).isoformat(),
     )
-
-    handoffs = (
-        AgentHandoff(str(uuid4()), "RequestAgent", "SupplierAgent", request.operation_id,
-                     "Validated buyer request; retrieve current merchant catalog.",
-                     (request_ref,), datetime.now(timezone.utc).isoformat()),
-        AgentHandoff(str(uuid4()), "SupplierAgent", "OfferEvaluationAgent", request.operation_id,
-                     "Transfer provider-observed catalog snapshot for evaluation.",
-                     tuple(item.source_reference for item in catalog.items),
-                     datetime.now(timezone.utc).isoformat()),
-        AgentHandoff(str(uuid4()), "OfferEvaluationAgent", "CoordinatorAgent", request.operation_id,
-                     "Transfer evaluated candidates and explicit evidence gaps.",
-                     tuple(item.source_reference for item in evaluations),
-                     datetime.now(timezone.utc).isoformat()),
-    )
-
-    head = dynamodb.get_item(
-        TableName=table_name,
-        Key={
-            "operation_id": {"S": request.operation_id},
-            "record_key": {"S": "HEAD"},
+    record(
+        "AGENT_EXECUTION",
+        EpistemicStatus.DERIVED,
+        f"{catalog.provider}:{catalog.store_reference}",
+        {
+            "agent_role": "CoordinatorAgent",
+            "execution_id": coordinator_execution.execution_id,
+            "status": workflow_status,
+            "selected_source_reference": selected.source_reference if selected else None,
         },
-        ConsistentRead=True,
-    ).get("Item")
-    previous = head.get("head_hash", {}).get("S") if head else None
-    if head and not previous:
-        raise RuntimeError("Operation event head exists without a valid head hash.")
-    hashes = []
-    catalog_source = f"{catalog.provider}:{catalog.store_reference}"
-    events = [
-        ("AGENT_EXECUTION", EpistemicStatus.DECLARED, request_ref,
-         {"agent_role": "RequestAgent", "execution_id": request_execution.execution_id,
-          "status": request_execution.status, "item_query": request.item_query,
-          "quantity": request.quantity, "currency": request.currency,
-          "maximum_unit_price": str(request.maximum_unit_price) if request.maximum_unit_price is not None else None}),
-        ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, request_ref,
-         {"from_agent": handoffs[0].from_agent, "to_agent": handoffs[0].to_agent,
-          "handoff_id": handoffs[0].handoff_id, "reason": handoffs[0].reason}),
-        ("AGENT_EXECUTION", EpistemicStatus.OBSERVED, catalog_source,
-         {"agent_role": "SupplierAgent", "execution_id": supplier_execution.execution_id,
-          "status": supplier_execution.status, "provider": catalog.provider,
-          "items_observed": len(catalog.items),
-          "source_reference_count": len(supplier_execution.source_references),
-          "source_references": list(supplier_execution.source_references[:50]),
-          "references_truncated": len(supplier_execution.source_references) > 50}),
-        ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, catalog_source,
-         {"from_agent": handoffs[1].from_agent, "to_agent": handoffs[1].to_agent,
-          "handoff_id": handoffs[1].handoff_id, "reason": handoffs[1].reason}),
-        ("AGENT_EXECUTION", EpistemicStatus.DERIVED, catalog_source,
-         {"agent_role": "OfferEvaluationAgent", "execution_id": evaluation_execution.execution_id,
-          "status": evaluation_execution.status,
-          "evaluation_count": len(evaluations),
-          "evaluations": [{"source_reference": item.source_reference, "status": item.status,
-                           "reason": item.reason} for item in evaluations[:50]],
-          "evaluations_truncated": len(evaluations) > 50}),
-        ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, catalog_source,
-         {"from_agent": handoffs[2].from_agent, "to_agent": handoffs[2].to_agent,
-          "handoff_id": handoffs[2].handoff_id, "reason": handoffs[2].reason}),
-        ("AGENT_EXECUTION", EpistemicStatus.DERIVED, catalog_source,
-         {"agent_role": "CoordinatorAgent", "execution_id": coordinator_execution.execution_id,
-          "status": workflow_status,
-          "selected_source_reference": selected.source_reference if selected else None}),
-    ]
-    for event_type, epistemic, source, payload in events:
-        previous = _persist_event(
-            dynamodb=dynamodb,
-            table_name=table_name,
-            operation_id=request.operation_id,
-            event_type=event_type,
-            epistemic_status=epistemic,
-            actor_id=request.buyer_id,
-            source_reference=source,
-            payload=payload,
-            previous_hash=previous,
-        )
-        hashes.append(previous)
+    )
 
     return CatalogAssessment(
         operation_id=request.operation_id,
@@ -342,6 +438,6 @@ def run_catalog_assessment(
         selected_source_reference=selected.source_reference if selected else None,
         evaluations=evaluations,
         executions=(request_execution, supplier_execution, evaluation_execution, coordinator_execution),
-        handoffs=handoffs,
+        handoffs=(handoff_request_supplier, handoff_supplier_evaluator, handoff_evaluator_coordinator),
         event_hashes=tuple(hashes),
     )
