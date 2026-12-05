@@ -7,6 +7,7 @@ from aws_cdk import (
     Stack,
     CfnOutput,
     aws_apigateway as apigateway,
+    aws_cognito as cognito,
     aws_dynamodb as dynamodb,
     aws_lambda as lambda_,
     aws_secretsmanager as secretsmanager,
@@ -15,7 +16,7 @@ from constructs import Construct
 
 
 class MesaStack(Stack):
-    """AWS foundation for the MESA API and signed Pey webhook intake."""
+    """AWS foundation for MESA API, Cognito identity, and signed Pey webhooks."""
 
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -34,6 +35,57 @@ class MesaStack(Stack):
             encryption=dynamodb.TableEncryption.AWS_MANAGED,
             point_in_time_recovery=True,
             removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        # Email verification establishes a participant account, not legal KYC.
+        # Merchant-owner group membership and merchant_id are assigned by an administrator.
+        user_pool = cognito.UserPool(
+            self,
+            "MesaParticipants",
+            user_pool_name="mesa-participants",
+            self_sign_up_enabled=True,
+            sign_in_aliases=cognito.SignInAliases(email=True),
+            auto_verify=cognito.AutoVerifiedAttrs(email=True),
+            standard_attributes={
+                "email": cognito.StandardAttribute(required=True, mutable=True),
+            },
+            custom_attributes={
+                "merchant_id": cognito.StringAttribute(mutable=False),
+            },
+            password_policy=cognito.PasswordPolicy(
+                min_length=12,
+                require_digits=True,
+                require_lowercase=True,
+                require_uppercase=True,
+                require_symbols=True,
+            ),
+            account_recovery=cognito.AccountRecovery.EMAIL_ONLY,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+        user_pool.add_group("BuyersGroup", group_name="buyers")
+        user_pool.add_group("MerchantOwnersGroup", group_name="merchant_owners")
+
+        user_pool_client = user_pool.add_client(
+            "MesaWebClient",
+            user_pool_client_name="mesa-web-client",
+            generate_secret=False,
+            auth_flows=cognito.AuthFlow(user_srp=True, user_password=True),
+            prevent_user_existence_errors=True,
+            enable_token_revocation=True,
+            access_token_validity=Duration.hours(1),
+            id_token_validity=Duration.hours(1),
+            refresh_token_validity=Duration.days(30),
+            read_attributes=(
+                cognito.ClientAttributes()
+                .with_standard_attributes(email=True, email_verified=True)
+                .with_custom_attributes("merchant_id")
+            ),
+            write_attributes=cognito.ClientAttributes().with_standard_attributes(email=True),
+        )
+        authorizer = apigateway.CognitoUserPoolsAuthorizer(
+            self,
+            "MesaCognitoAuthorizer",
+            cognito_user_pools=[user_pool],
         )
 
         # Create these two secrets manually in Secrets Manager before enabling
@@ -80,8 +132,23 @@ class MesaStack(Stack):
         )
         integration = apigateway.LambdaIntegration(api_function)
         api.root.add_resource("health").add_method("GET", integration)
+
         webhooks = api.root.add_resource("webhooks")
         webhooks.add_resource("pey").add_method("POST", integration)
 
+        operations = api.root.add_resource("operations")
+        operation = operations.add_resource("{operationId}")
+        passport = operation.add_resource("passport")
+        passport.add_method(
+            "GET",
+            integration,
+            method_options=apigateway.MethodOptions(
+                authorizer=authorizer,
+                authorization_type=apigateway.AuthorizationType.COGNITO,
+            ),
+        )
+
         CfnOutput(self, "MesaApiUrl", value=api.url)
         CfnOutput(self, "MesaEventsTableName", value=table.table_name)
+        CfnOutput(self, "MesaUserPoolId", value=user_pool.user_pool_id)
+        CfnOutput(self, "MesaUserPoolClientId", value=user_pool_client.user_pool_client_id)
