@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+import json
+from typing import Any, Mapping
 
 
 class WebhookReceiptConflict(RuntimeError):
@@ -18,6 +19,7 @@ def persist_webhook_receipt(
     body_sha256: str,
     event_type: str,
     classification: str,
+    details: Mapping[str, str] | None = None,
 ) -> bool:
     """Persist receipt before returning 2xx; return True for an already stored delivery."""
     if not all((partition_id, webhook_id, body_sha256, event_type, classification)):
@@ -35,6 +37,7 @@ def persist_webhook_receipt(
         "classification": {"S": classification},
         "received_at": {"S": datetime.now(timezone.utc).isoformat()},
         "epistemic_status": {"S": "OBSERVED"},
+        "details_json": {"S": json.dumps(dict(details or {}), sort_keys=True, separators=(",", ":"))},
     }
     try:
         client.put_item(
