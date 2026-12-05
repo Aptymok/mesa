@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from mesa.shopify_adapter import ShopifyApiError, _parse_variant
+from mesa.adapters.shopify import ShopifyApiError, _parse_variant
 
 
 def variant_node():
