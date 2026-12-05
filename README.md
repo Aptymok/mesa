@@ -68,7 +68,7 @@ The following implementation is committed on `main`:
 - Canonical event hashing and atomic append to DynamoDB.
 - Standard Webhooks v1 signature and timestamp verification over original API Gateway request bytes.
 - Pey client for `GET /bank-account/:id`, `POST /codi/qr`, and `GET /transaction/:id`.
-- Merchant account preflight: the Pey account must be ACTIVE and its registered holder name must match the merchant's verified legal name supplied by the onboarding layer.
+- Merchant account preflight: the Pey account must be ACTIVE and its registered holder name must match the legal name declared in the merchant-owner consent record. This is a name match, not independent legal KYC.
 - Append-only buyer payment authorization and merchant-account consent records, each with a separate revocation record.
 - Durable QR-creation intent before the provider POST. The reservation transaction rechecks both buyer authorization and merchant consent, including absence of revocation, before the external call. A timeout is marked `CREATION_UNKNOWN`; the POST is never blindly retried.
 - QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, merchant bank-account ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
@@ -78,20 +78,13 @@ The following implementation is committed on `main`:
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and proof of ownership beyond Pey account read-back/name matching; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
+**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and independent proof of legal account ownership; OAuth/app installation and merchant-facing authorization flows for the Shopify and WooCommerce bounties; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
 
 ## Verification status
 
 The observed GitHub Actions checkout failure is caused by a Git object-format mismatch: the repository exposes 64-character SHA-256 object IDs, while actions/checkout initializes a SHA-1 repository (`fatal: mismatched algorithms: client sha1; server sha256`). The workflow has been changed to download the public source archive instead of using Git transport. The updated workflow has not yet produced an observed passing run; tests remain unverified.
 
 
-## Pey integration references
-
-The Python client now implements the documented production endpoints `POST /codi/qr` and `GET /transaction/:id`. The QR client requires an explicit merchant bank-account ID, a fixed positive amount, and operation/authorization/offer references in flat metadata. It does not automatically retry QR creation. The normalizer accepts a payment only when the signed QR webhook and Pey transaction read-back agree on transaction ID, QR ID, amount, PAID status, CODI method, and MXN currency.
-
-Official API reference: https://docs.pey.mx/docs/api/codi-api/
-QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
-Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
 ## Commerce adapters
 
 Two independent, read-only catalog connectors now exist:
@@ -118,19 +111,10 @@ The first executable role chain is implemented in `src/mesa/catalog_workflow.py`
 
 Each execution and handoff is appended to the operation's hash-linked DynamoDB event chain as it occurs. The normalized catalog observations that influenced the decision are also persisted (up to 25 matching items, including the selected candidate; truncation is explicit). Supplier failures are also recorded. A sufficient catalog quantity is not treated as a reservation or accepted offer; unknown stock and shortfalls remain explicit review states.
 
-These role agents are deterministic Python components today. **No LLM provider is connected yet.** This is an exercised workflow design target, not a claim that a model-driven autonomous agent system or full commerce transaction is complete.
+These role agents are deterministic Python components today. **No LLM provider is connected yet, and this workflow has not been operationally exercised against a live merchant store.** It is implemented code, not a claim that a model-driven autonomous agent system or full commerce transaction is complete.
 
 ## AWS infrastructure baseline
 
 The CDK stack defines API Gateway routes `GET /health` and `POST /webhooks/pey`, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
-
-## Pey integration references
-
-The Python client now implements the documented production endpoints `POST /codi/qr` and `GET /transaction/:id`. The QR client requires an explicit merchant bank-account ID, a fixed positive amount, and operation/authorization/offer references in flat metadata. It does not automatically retry QR creation. The normalizer accepts a payment only when the signed QR webhook and Pey transaction read-back agree on transaction ID, QR ID, amount, PAID status, CODI method, and MXN currency.
-
-Official API reference: https://docs.pey.mx/docs/api/codi-api/
-QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
-Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
-
 
 The current implementation and verification state is recorded in this README and in the code. The CI workflow was updated to download the repository source archive because the runner's Git checkout failed on the repository's SHA-256 object format. No passing CI run or successful CDK synthesis has yet been observed.
