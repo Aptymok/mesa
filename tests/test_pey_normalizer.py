@@ -49,6 +49,7 @@ def test_normalizes_only_matching_qr_transaction_readback():
     {"type": "codi.pn.payment_received"},
     {"transactionId": "different-tx"},
     {"codiQrId": "different-qr"},
+    {"bankAccountId": "different-bank"},
     {"amount": 126},
 ])
 def test_rejects_webhook_that_disagrees_with_readback(changes):
