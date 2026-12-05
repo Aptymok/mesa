@@ -6,6 +6,7 @@ from typing import Any
 
 from mesa.authorization import authorize_charge
 from mesa.contracts import Actor, Offer, PaymentAuthorization
+from mesa.merchant_accounts import load_active_merchant_payment_account_consent
 from mesa.pey_client import PeyApiError, PeyClient, PeyQr
 
 
@@ -22,10 +23,7 @@ def create_authorized_qr(
     offer: Offer,
     authorization: PaymentAuthorization,
     merchant_owner: Actor,
-    merchant_account_authorized_at: datetime,
-    merchant_account_authorization_source: str,
-    merchant_bank_account_id: str,
-    merchant_declared_legal_name: str,
+    merchant_account_consent_id: str,
     concept: str,
     num_ref: str,
     expiration_seconds: int = 600,
@@ -41,14 +39,12 @@ def create_authorized_qr(
     authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
     if actor.verified_at.utcoffset() is None or actor.verified_at > instant or not actor.contact_reference.strip():
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
-    if merchant_owner.role != "merchant_owner":
-        raise QrCreationConflict("A separately authenticated merchant owner must authorize the destination account.")
+    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != offer.merchant_id:
+        raise QrCreationConflict("A separately authenticated owner of this merchant must authorize the destination account.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant or not merchant_owner.contact_reference.strip():
         raise QrCreationConflict("Merchant-owner identity verification is missing or not yet valid.")
-    if merchant_account_authorized_at.utcoffset() is None or merchant_account_authorized_at > instant:
-        raise QrCreationConflict("Merchant account authorization timestamp is invalid.")
-    if not merchant_account_authorization_source.strip():
-        raise QrCreationConflict("Merchant account authorization needs a traceable source.")
+    if not merchant_account_consent_id.strip():
+        raise QrCreationConflict("A persisted merchant account consent reference is required.")
     if offer.currency.upper() != "MXN":
         raise QrCreationConflict("Pey CoDi QR payments are denominated in MXN.")
     if not concept or len(concept) > 40:
@@ -57,8 +53,22 @@ def create_authorized_qr(
         raise QrCreationConflict("Pey numRef must contain 1 to 7 digits.")
     if expiration_seconds < 360:
         raise QrCreationConflict("Pey QR expiration must be at least 360 seconds.")
-    if not merchant_bank_account_id.strip() or not merchant_declared_legal_name.strip():
-        raise QrCreationConflict("Merchant's declared legal name and Pey account binding are required.")
+    # Load the immutable consent and confirm that it has not been revoked.
+    try:
+        merchant_consent = load_active_merchant_payment_account_consent(
+            client=dynamodb,
+            table_name=table_name,
+            merchant_id=offer.merchant_id,
+            consent_id=merchant_account_consent_id,
+        )
+    except ValueError as exc:
+        raise QrCreationConflict("Merchant account consent is missing or revoked.") from exc
+    if merchant_consent["owner_actor_id"] != merchant_owner.actor_id:
+        raise QrCreationConflict("The authenticated merchant owner does not match the stored account consent.")
+    merchant_bank_account_id = merchant_consent["bank_account_id"]
+    merchant_declared_legal_name = merchant_consent["declared_legal_name"]
+    merchant_account_authorized_at = datetime.fromisoformat(merchant_consent["authorized_at"])
+    merchant_account_authorization_source = merchant_consent["source_reference"]
 
     # Read back the destination before reserving or issuing a charge.
     bank_account = pey.get_bank_account(merchant_bank_account_id)
@@ -82,6 +92,7 @@ def create_authorized_qr(
         "merchant_id": {"S": offer.merchant_id},
         "buyer_id": {"S": actor.actor_id},
         "merchant_owner_actor_id": {"S": merchant_owner.actor_id},
+        "merchant_account_consent_id": {"S": merchant_account_consent_id},
         "merchant_account_authorized_at": {"S": merchant_account_authorized_at.astimezone(timezone.utc).isoformat()},
         "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
         "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
