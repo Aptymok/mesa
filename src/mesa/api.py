@@ -460,7 +460,7 @@ def create_authorized_qr_endpoint(
             currency=persisted["currency"],
             description=offer_item["description"]["S"],
             source_reference=offer_item["source_reference"]["S"],
-            observed_at=datetime.fromisoformat(offer_item["catalog_observed_at"]["S"]),
+            observed_at=datetime.fromisoformat(offer_item["created_at"]["S"]),
             expires_at=datetime.fromisoformat(offer_item["expires_at"]["S"]),
         )
         qr = create_authorized_qr(
