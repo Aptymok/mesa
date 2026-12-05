@@ -247,8 +247,9 @@ def get_operation_passport(
 def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     method = event.get("httpMethod")
     path = event.get("path")
+    resource = event.get("resource")
 
-    if method == "GET" and path == "/health":
+    if method == "GET" and (path == "/health" or resource == "/health"):
         return _response(200, {
             "service": "mesa-api",
             "status": "alive",
@@ -256,7 +257,10 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             "production_payments_enabled": False,
         })
 
-    if method == "GET" and isinstance(path, str) and path.startswith("/operations/") and path.endswith("/passport"):
+    if method == "GET" and (
+        resource == "/operations/{operationId}/passport"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/passport"))
+    ):
         try:
             import boto3
             table_name = os.environ["MESA_EVENTS_TABLE"]
@@ -265,7 +269,7 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             return _response(503, {"error": "operation_store_not_configured"})
         return get_operation_passport(event, dynamodb=dynamodb, table_name=table_name)
 
-    if method == "POST" and path == "/webhooks/pey":
+    if method == "POST" and (path == "/webhooks/pey" or resource == "/webhooks/pey"):
         try:
             import boto3
 
