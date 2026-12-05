@@ -7,6 +7,7 @@ from typing import Any
 from mesa.authorization import authorize_charge
 from mesa.contracts import Actor, Offer, PaymentAuthorization
 from mesa.merchant_accounts import load_active_merchant_payment_account_consent
+from mesa.payment_authorizations import load_active_payment_authorization
 from mesa.pey_client import PeyApiError, PeyClient, PeyQr
 
 
@@ -39,6 +40,27 @@ def create_authorized_qr(
     authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
     if actor.verified_at.utcoffset() is None or actor.verified_at > instant or not actor.contact_reference.strip():
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
+    try:
+        buyer_consent = load_active_payment_authorization(
+            client=dynamodb,
+            table_name=table_name,
+            operation_id=offer.operation_id,
+            authorization_id=authorization.authorization_id,
+        )
+    except ValueError as exc:
+        raise QrCreationConflict("Persisted buyer authorization is missing or revoked.") from exc
+    expected_buyer_consent = {
+        "buyer_id": actor.actor_id,
+        "offer_id": offer.offer_id,
+        "merchant_id": offer.merchant_id,
+        "amount": format(offer.amount, "f"),
+        "currency": offer.currency.upper(),
+        "purpose": authorization.purpose,
+        "authorized_at": authorization.authorized_at.astimezone(timezone.utc).isoformat(),
+        "expires_at": authorization.expires_at.astimezone(timezone.utc).isoformat(),
+    }
+    if any(buyer_consent.get(key) != value for key, value in expected_buyer_consent.items()):
+        raise QrCreationConflict("Persisted buyer authorization does not match the current offer and authorization.")
     if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != offer.merchant_id:
         raise QrCreationConflict("A separately authenticated owner of this merchant must authorize the destination account.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant or not merchant_owner.contact_reference.strip():
@@ -68,7 +90,10 @@ def create_authorized_qr(
     merchant_bank_account_id = merchant_consent["bank_account_id"]
     merchant_declared_legal_name = merchant_consent["declared_legal_name"]
     merchant_account_authorized_at = datetime.fromisoformat(merchant_consent["authorized_at"])
+    if merchant_account_authorized_at.utcoffset() is None or merchant_account_authorized_at > instant:
+        raise QrCreationConflict("Merchant account consent timestamp is invalid.")
     merchant_account_authorization_source = merchant_consent["source_reference"]
+    buyer_authorization_source_reference = buyer_consent["source_reference"]
 
     # Read back the destination before reserving or issuing a charge.
     bank_account = pey.get_bank_account(merchant_bank_account_id)
@@ -97,6 +122,7 @@ def create_authorized_qr(
         "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
         "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
         "buyer_verified_at": {"S": actor.verified_at.astimezone(timezone.utc).isoformat()},
+        "buyer_authorization_source_reference": {"S": buyer_authorization_source_reference},
         "authorization_id": {"S": authorization.authorization_id},
         "offer_id": {"S": offer.offer_id},
         "payment_status": {"S": "CREATION_PENDING"},
@@ -142,6 +168,67 @@ def create_authorized_qr(
     try:
         dynamodb.transact_write_items(
             TransactItems=[
+                {
+                    "ConditionCheck": {
+                        "TableName": table_name,
+                        "Key": {
+                            "operation_id": {"S": offer.operation_id},
+                            "record_key": {"S": "AUTH#" + authorization.authorization_id},
+                        },
+                        "ConditionExpression": (
+                            "buyer_id = :buyer AND offer_id = :offer AND merchant_id = :merchant "
+                            "AND amount = :amount AND currency = :currency "
+                            "AND authorized_at = :authorized_at AND expires_at = :expires_at"
+                        ),
+                        "ExpressionAttributeValues": {
+                            ":buyer": {"S": actor.actor_id},
+                            ":offer": {"S": offer.offer_id},
+                            ":merchant": {"S": offer.merchant_id},
+                            ":amount": {"S": format(offer.amount, "f")},
+                            ":currency": {"S": offer.currency.upper()},
+                            ":authorized_at": {"S": authorization.authorized_at.astimezone(timezone.utc).isoformat()},
+                            ":expires_at": {"S": authorization.expires_at.astimezone(timezone.utc).isoformat()},
+                        },
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": table_name,
+                        "Key": {
+                            "operation_id": {"S": offer.operation_id},
+                            "record_key": {"S": "AUTH_REVOCATION#" + authorization.authorization_id},
+                        },
+                        "ConditionExpression": "attribute_not_exists(operation_id)",
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": table_name,
+                        "Key": {
+                            "operation_id": {"S": "MERCHANT#" + offer.merchant_id},
+                            "record_key": {"S": "ACCOUNT_AUTH#" + merchant_account_consent_id},
+                        },
+                        "ConditionExpression": (
+                            "owner_actor_id = :owner AND bank_account_id = :bank "
+                            "AND declared_legal_name = :legal_name"
+                        ),
+                        "ExpressionAttributeValues": {
+                            ":owner": {"S": merchant_owner.actor_id},
+                            ":bank": {"S": merchant_bank_account_id},
+                            ":legal_name": {"S": merchant_declared_legal_name},
+                        },
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": table_name,
+                        "Key": {
+                            "operation_id": {"S": "MERCHANT#" + offer.merchant_id},
+                            "record_key": {"S": "ACCOUNT_AUTH_REVOCATION#" + merchant_account_consent_id},
+                        },
+                        "ConditionExpression": "attribute_not_exists(operation_id)",
+                    }
+                },
                 {
                     "Put": {
                         "TableName": table_name,
