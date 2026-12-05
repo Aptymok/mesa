@@ -51,3 +51,36 @@ def test_detects_modified_event_payload():
     )
     assert ordered == []
     assert status == "CONTRADICTED"
+
+
+def test_passport_exposes_declared_buyer_request_from_state():
+    from mesa.passport import build_operation_passport
+
+    class Dynamo:
+        def query(self, **kwargs):
+            return {
+                "Items": [
+                    {
+                        "operation_id": {"S": "op-request"},
+                        "record_key": {"S": "STATE"},
+                        "buyer_id": {"S": "buyer-1"},
+                        "request_item_query": {"S": "20 playeras"},
+                        "request_quantity": {"N": "20"},
+                        "request_currency": {"S": "MXN"},
+                        "request_notes": {"S": "Entrega viernes"},
+                        "operation_status": {"S": "REQUESTED"},
+                        "epistemic_status": {"S": "DECLARED"},
+                    }
+                ]
+            }
+
+    passport = build_operation_passport(
+        client=Dynamo(), table_name="mesa-operation-events", operation_id="op-request"
+    )
+    assert passport["state"]["buyer_id"] == "buyer-1"
+    assert passport["state"]["request_item_query"] == "20 playeras"
+    assert passport["state"]["request_quantity"] == "20"
+    assert passport["state"]["request_currency"] == "MXN"
+    assert passport["state"]["request_notes"] == "Entrega viernes"
+    assert passport["state"]["operation_status"] == "REQUESTED"
+    assert passport["state"]["epistemic_status"] == "DECLARED"
