@@ -46,9 +46,9 @@ class MesaStack(Stack):
             self_sign_up_enabled=True,
             sign_in_aliases=cognito.SignInAliases(email=True),
             auto_verify=cognito.AutoVerifiedAttrs(email=True),
-            standard_attributes={
-                "email": cognito.StandardAttribute(required=True, mutable=True),
-            },
+            standard_attributes=cognito.StandardAttributes(
+                email=cognito.StandardAttribute(required=True, mutable=True),
+            ),
             custom_attributes={
                 "merchant_id": cognito.StringAttribute(mutable=True),
             },
