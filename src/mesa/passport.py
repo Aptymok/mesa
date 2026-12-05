@@ -171,6 +171,82 @@ def build_operation_passport(
             "epistemic_status": _string(item, "epistemic_status"),
         })
 
+    buyer_authorizations = []
+    for item in items:
+        key = _string(item, "record_key")
+        if not key.startswith("AUTH#"):
+            continue
+        buyer_authorizations.append({
+            "authorization_id": _string(item, "authorization_id"),
+            "buyer_id": _string(item, "buyer_id"),
+            "offer_id": _string(item, "offer_id"),
+            "merchant_id": _string(item, "merchant_id"),
+            "amount": _string(item, "amount"),
+            "currency": _string(item, "currency"),
+            "purpose": _string(item, "purpose"),
+            "authorized_at": _string(item, "authorized_at"),
+            "expires_at": _string(item, "expires_at"),
+            "source_reference": _string(item, "source_reference"),
+            "epistemic_status": _string(item, "epistemic_status"),
+        })
+
+    buyer_authorization_revocations = []
+    for item in items:
+        if not _string(item, "record_key").startswith("AUTH_REVOCATION#"):
+            continue
+        buyer_authorization_revocations.append({
+            "authorization_id": _string(item, "authorization_id"),
+            "buyer_id": _string(item, "buyer_id"),
+            "revocation_id": _string(item, "revocation_id"),
+            "revoked_at": _string(item, "revoked_at"),
+            "source_reference": _string(item, "source_reference"),
+            "epistemic_status": _string(item, "epistemic_status"),
+        })
+
+    merchant_consent = None
+    merchant_consent_revocation = None
+    if state:
+        merchant_id = _string(state, "merchant_id")
+        consent_id = _string(state, "merchant_account_consent_id")
+        if merchant_id and consent_id:
+            merchant_partition = f"MERCHANT#{merchant_id}"
+            consent_item = client.get_item(
+                TableName=table_name,
+                Key={
+                    "operation_id": {"S": merchant_partition},
+                    "record_key": {"S": f"ACCOUNT_AUTH#{consent_id}"},
+                },
+                ConsistentRead=True,
+            ).get("Item")
+            if consent_item:
+                merchant_consent = {
+                    "consent_id": _string(consent_item, "consent_id"),
+                    "merchant_id": _string(consent_item, "merchant_id"),
+                    "owner_actor_id": _string(consent_item, "owner_actor_id"),
+                    "bank_account_id": _string(consent_item, "bank_account_id"),
+                    "declared_legal_name": _string(consent_item, "declared_legal_name"),
+                    "authorized_at": _string(consent_item, "authorized_at"),
+                    "source_reference": _string(consent_item, "source_reference"),
+                    "epistemic_status": _string(consent_item, "epistemic_status"),
+                }
+            revocation_item = client.get_item(
+                TableName=table_name,
+                Key={
+                    "operation_id": {"S": merchant_partition},
+                    "record_key": {"S": f"ACCOUNT_AUTH_REVOCATION#{consent_id}"},
+                },
+                ConsistentRead=True,
+            ).get("Item")
+            if revocation_item:
+                merchant_consent_revocation = {
+                    "consent_id": _string(revocation_item, "consent_id"),
+                    "owner_actor_id": _string(revocation_item, "owner_actor_id"),
+                    "revocation_id": _string(revocation_item, "revocation_id"),
+                    "revoked_at": _string(revocation_item, "revoked_at"),
+                    "source_reference": _string(revocation_item, "source_reference"),
+                    "epistemic_status": _string(revocation_item, "epistemic_status"),
+                }
+
     receipts = []
     for item in items:
         if not _string(item, "record_key").startswith("WEBHOOK#"):
@@ -225,6 +301,10 @@ def build_operation_passport(
         "event_chain_status": chain_status,
         "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
+        "buyer_authorizations": buyer_authorizations,
+        "buyer_authorization_revocations": buyer_authorization_revocations,
+        "merchant_account_consent": merchant_consent or {"epistemic_status": "NOT_OBSERVED"},
+        "merchant_account_consent_revocation": merchant_consent_revocation or {"epistemic_status": "NOT_OBSERVED"},
         "events": event_chain,
         "payments": sorted(payments, key=lambda value: value["observed_at"]),
         "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
