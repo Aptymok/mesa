@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
-from mesa.webhook_receipts import persist_webhook_receipt
+from mesa.webhook_receipts import get_webhook_receipt_classification, persist_webhook_receipt
 from mesa.webhooks import (
     WebhookVerificationError,
     api_gateway_raw_body,
@@ -106,6 +106,16 @@ def process_pey_webhook(
         return _response(200, {"accepted": True, "classification": "UNROUTED_REVIEW_REQUIRED"})
 
     try:
+        prior_classification = get_webhook_receipt_classification(
+            client=dynamodb,
+            table_name=table_name,
+            partition_id=operation_id,
+            webhook_id=verified.webhook_id,
+            body_sha256=verified.body_sha256,
+        )
+        if prior_classification:
+            return _response(200, {"accepted": True, "classification": prior_classification})
+
         state = dynamodb.get_item(
             TableName=table_name,
             Key={
