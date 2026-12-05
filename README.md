@@ -79,7 +79,7 @@ The following implementation is committed on `main`:
 - AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, Cognito participant user pool/client with buyer and merchant-owner groups, authenticated Passport route, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** merchant offer creation/acceptance endpoints, buyer payment authorization endpoint, merchant consent onboarding endpoint, QR creation API route, LLM-backed agent reasoning and tool selection; deployed and operational participant authentication, admin role-assignment workflow, and end-to-end account recovery exercise; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; deployed and operationally exercised Operation Passport API and user interface; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
+**Still not implemented or operationally exercised:** a merchant-facing endpoint that invokes the live catalog workflow using merchant-managed Shopify/WooCommerce credentials; merchant integration onboarding and credential lifecycle; LLM-backed agent reasoning and tool selection; deployed participant authentication, administrator role-assignment workflow, and account-recovery exercise; independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing installation flow; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; a usable web/mobile user interface; and production deployment. The new offer, authorization, consent, revocation, and QR endpoints are backend code paths; they are not yet a complete user-facing application. No live merchant catalog has been connected and no real CoDi payment has been performed by MESA.
 
 
 ## Local verification
@@ -104,6 +104,23 @@ The observed GitHub Actions checkout failure was caused by a Git object-format m
 
 **Observed CI run:** all 54 Python tests passed (`54 passed in 0.11s`). CDK synthesis then failed because the API Gateway method was passed an unsupported `method_options` keyword. That call was corrected to `options`, and the deprecated DynamoDB point-in-time recovery property was replaced with the current specification object in commit `f6a9619`. A rerun against that fix has not yet been observed. Therefore Python tests are validated on the preceding commit; CDK synthesis remains unverified, and no AWS deployment has occurred.
 
+
+## Connected commercial API routes (backend code)
+
+The following Cognito-protected routes are now present in the API and CDK stack:
+
+- `POST /operations`: buyer creates a declared request.
+- `POST /operations/{operationId}/offers`: authenticated merchant owner records a confirmed offer only when its source reference exists in a valid persisted catalog-observation event chain. The offer is idempotent by merchant-supplied idempotency key.
+- `POST /operations/{operationId}/offers/{offerId}/authorizations`: the buyer authorizes the exact persisted offer amount, currency, merchant, and validity window.
+- `POST /merchants/{merchantId}/payment-account-consents`: merchant owner records explicit authorization for the destination bank account.
+- `POST /operations/{operationId}/payment-qr`: merchant owner initiates QR creation using the persisted buyer authorization and merchant account consent. The workflow performs the Pey bank-account read-back and retains its no-blind-retry behavior.
+- `POST /operations/{operationId}/authorizations/{authorizationId}/revocations`: buyer revokes a persisted payment authorization.
+- `POST /merchants/{merchantId}/payment-account-consents/{consentId}/revocations`: merchant owner revokes destination-account consent.
+- `GET /operations/{operationId}/passport`: buyer or a merchant owner with a confirmed offer can read the reconstructed evidence record.
+
+Offer creation, its event-chain append, and its durable offer record are committed in one DynamoDB transaction. The buyer authorization and merchant account consent remain separate, revocable authority records. The QR route is not a payment confirmation: only the signed Pey webhook plus provider transaction read-back can establish the payment result.
+
+**Important integration boundary:** there is not yet an API route or user interface that configures a merchant connector and invokes the catalog workflow. The catalog workflow is currently callable as Python code and requires real merchant credentials. Therefore the routes above do not yet form a user-operable end-to-end app.
 
 ## Commerce adapters
 
