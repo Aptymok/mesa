@@ -1,6 +1,8 @@
 """API Gateway Lambda entry point for health and signed Pey QR webhooks."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 from typing import Any, Mapping
@@ -188,6 +190,48 @@ def process_pey_webhook(
 
 
 
+
+def create_operation_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Create a buyer-declared operation from an authenticated API Gateway request."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_buyer_required"})
+    if actor.role != "buyer":
+        return _response(403, {"error": "buyer_role_required"})
+
+    body = event.get("body")
+    if not isinstance(body, str) or not body:
+        return _response(400, {"error": "request_body_required"})
+    try:
+        raw_body = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw_body)
+    except (binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+
+    try:
+        result = create_buyer_operation(
+            client=dynamodb,
+            table_name=table_name,
+            buyer_id=actor.actor_id,
+            request=payload,
+        )
+    except OperationInputError as exc:
+        return _response(400, {"error": "invalid_buyer_request", "detail": str(exc)})
+    except OperationCreationConflict:
+        return _response(409, {"error": "operation_creation_conflict"})
+    except Exception:
+        return _response(500, {"error": "operation_creation_not_durably_completed"})
+    return _response(201, result)
+
+
 def get_operation_passport(
     event: Mapping[str, Any],
     *,
@@ -257,6 +301,15 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             "readiness": "incomplete",
             "production_payments_enabled": False,
         })
+
+    if method == "POST" and (path == "/operations" or resource == "/operations"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return create_operation_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "GET" and (
         resource == "/operations/{operationId}/passport"
