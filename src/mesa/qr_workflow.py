@@ -61,7 +61,7 @@ def create_authorized_qr(
     }
     if any(buyer_consent.get(key) != value for key, value in expected_buyer_consent.items()):
         raise QrCreationConflict("Persisted buyer authorization does not match the current offer and authorization.")
-    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != offer.merchant_id:
+    if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != offer.merchant_id:
         raise QrCreationConflict("A separately authenticated owner of this merchant must authorize the destination account.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant or not merchant_owner.contact_reference.strip():
         raise QrCreationConflict("Merchant-owner identity verification is missing or not yet valid.")
