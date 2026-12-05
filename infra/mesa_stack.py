@@ -50,7 +50,7 @@ class MesaStack(Stack):
                 "email": cognito.StandardAttribute(required=True, mutable=True),
             },
             custom_attributes={
-                "merchant_id": cognito.StringAttribute(mutable=False),
+                "merchant_id": cognito.StringAttribute(mutable=True),
             },
             password_policy=cognito.PasswordPolicy(
                 min_length=12,
@@ -61,6 +61,7 @@ class MesaStack(Stack):
             ),
             account_recovery=cognito.AccountRecovery.EMAIL_ONLY,
             removal_policy=RemovalPolicy.RETAIN,
+            deletion_protection=True,
         )
         user_pool.add_group("BuyersGroup", group_name="buyers")
         user_pool.add_group("MerchantOwnersGroup", group_name="merchant_owners")
