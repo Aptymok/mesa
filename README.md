@@ -177,3 +177,16 @@ GitHub Actions run 145 (`47570656335`) for commit `fab9ed07a57b3413de2695219e917
 
 GitHub Actions run 167 (47578215610) for commit 374d2d1c7b2d99fb2cbc9717f211c14eccbecfa53854b71fe7c2029f0e441fd4 completed successfully: 65 Python tests passed in 0.16 seconds and AWS CDK synthesis succeeded. This is source/test/synthesis verification only. The new merchant-offer and commercial API paths do not yet have dedicated end-to-end route tests, and no AWS deployment, live merchant catalog, real QR payment, webhook round-trip, or fulfillment action has been observed.
 
+
+
+## Human-governed business needs — 5 December 2026
+
+The following need-management backend paths are now committed on `main`:
+
+- `POST /needs`: an authenticated buyer or merchant owner creates a business need with a human-selected criticality (`RED`, `ORANGE`, or `YELLOW`), quantity, unit, and optional target time.
+- `PATCH /needs/{needId}/criticality`: only the authenticated human who created the need may change its criticality. Agents cannot call this service as an actor; `GREEN` is rejected as a priority because it represents completion, not urgency.
+- `POST /needs/{needId}/completion`: the human owner can declare completion and attach an evidence reference. The completion event is retained in the need's hash-linked event history.
+
+Each need is stored in the existing DynamoDB evidence table under its own partition. Creation and state transitions use conditional DynamoDB transactions and append-only hash-linked events. The service records a completion evidence reference, but the current endpoint does not independently validate that reference against a merchant fulfillment system. Therefore the green/completed state is currently a human declaration with a supplied evidence reference, not independently verified fulfillment.
+
+**Not yet implemented:** the 10-minute RED discovery scheduler/SLA measurement; delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
