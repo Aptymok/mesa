@@ -74,11 +74,12 @@ The following implementation is committed on `main`:
 - QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, merchant bank-account ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
 - DynamoDB payment classification: the first valid transaction can make fulfillment `RELEASE_READY`; a second distinct transaction is recorded as overpayment without releasing fulfillment again; a repeated transaction ID is acknowledged as a duplicate after durable read-back.
 - `POST /webhooks/pey` Lambda route: signed events are verified, read back, classified, and receipted before 2xx. Completed webhook IDs are checked before repeating provider calls; transient failures return 5xx for provider retry.
+- Cognito JWT actor resolver with default buyer role and admin-assigned merchant-owner group plus immutable merchant binding. `GET /operations/{operationId}/passport` checks that the authenticated buyer or merchant owner is recorded on the operation.
 - Operation Passport reconstruction library reads the durable operation partition, validates the event hash chain against its stored head, reconstructs buyer and merchant consent/revocation records, and reports missing or contradicted evidence without filling gaps.
-- AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
+- AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, Cognito participant user pool/client with buyer and merchant-owner groups, authenticated Passport route, and Secrets Manager access for Pey credentials.
 - GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Still not implemented:** LLM-backed agent reasoning and tool selection; production actor authentication and account recovery; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
+**Still not implemented:** LLM-backed agent reasoning and tool selection; deployed and operational participant authentication, admin role-assignment workflow, and end-to-end account recovery exercise; complete merchant onboarding and independent proof of legal account ownership; Shopify app installation/OAuth and merchant-facing authorization flows; a separate WordPress plugin deliverable or other brief-specific WordPress integration; fulfillment worker that executes and verifies the merchant's actual action; Operation Passport API/UI; and production deployment. The two catalog adapters and deterministic role workflow are implemented as code, but no live store credentials have been connected. No real CoDi payment has been performed by MESA.
 
 
 ## Local verification
@@ -132,7 +133,7 @@ These role agents are deterministic Python components today. **No LLM provider i
 
 ## AWS infrastructure baseline
 
-The CDK stack defines API Gateway routes `GET /health` and `POST /webhooks/pey`, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
+The CDK stack defines API Gateway routes `GET /health`, `POST /webhooks/pey`, and Cognito-protected `GET /operations/{operationId}/passport`; a Python 3.12 Lambda; a retained DynamoDB operation-event table with point-in-time recovery; and a Cognito user pool/client with buyer and admin-assigned merchant-owner groups. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
 
 
 ## Pey integration references
