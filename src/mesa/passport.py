@@ -194,7 +194,7 @@ def build_operation_passport(
     if state:
         for field in (
             "merchant_id", "buyer_id", "merchant_owner_actor_id",
-            "merchant_account_authorized_at", "merchant_account_authorization_source",
+            "merchant_account_consent_id", "merchant_account_authorized_at", "merchant_account_authorization_source",
             "merchant_owner_verified_at", "buyer_verified_at", "authorization_id", "offer_id",
             "payment_status", "fulfillment_status", "expected_amount",
             "expected_currency", "expected_qr_id", "merchant_bank_account_id",
@@ -207,13 +207,13 @@ def build_operation_passport(
     intent_fields = {}
     if payment_intent:
         for field in (
-            "intent_status", "offer_source_reference", "amount", "currency",
+            "intent_status", "merchant_account_consent_id", "offer_source_reference", "amount", "currency",
             "bank_account_id", "account_holder_name", "merchant_declared_legal_name",
             "merchant_owner_actor_id", "merchant_account_authorized_at",
             "merchant_account_authorization_source", "merchant_owner_verified_at",
             "buyer_verified_at", "authorization_authorized_at", "authorization_expires_at",
             "authorization_purpose", "offer_description", "offer_observed_at",
-            "offer_expires_at", "num_ref", "bank_account_id", "concept", "created_at", "qr_id",
+            "offer_expires_at", "num_ref", "concept", "created_at", "qr_id",
         ):
             value = _string(payment_intent, field)
             if value:
