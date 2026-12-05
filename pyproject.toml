@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mesa-coordination"
+version = "0.1.0"
+description = "Evidence-centered coordination for real economic operations"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+aws = ["boto3>=1.35", "aws-cdk-lib>=2.170", "constructs>=10.4"]
+test = ["pytest>=8.3", "pytest-cov>=6.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
