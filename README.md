@@ -145,3 +145,8 @@ The CDK stack defines API Gateway routes `GET /health`, `POST /webhooks/pey`, Co
 - Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
 
 The current implementation and verification state is recorded in this README and in the code. The CI workflow was updated to download the repository source archive because the runner's Git checkout failed on the repository's SHA-256 object format. No passing CI run or successful CDK synthesis has yet been observed.
+
+
+## Latest CI observation — 5 December 2026
+
+GitHub Actions run 139 (`47567471770`) used the commit-pinned source archive and completed the Python test step successfully: **60 passed in 0.16s**. CDK synthesis then failed because the Python `IResource.add_method` signature accepts `authorizer` and `authorization_type` as direct keyword-only arguments, not an `options` object. This was corrected in commit `11b461aba7b1cfee5ecc41e660a2f6278f86509eef5d5bf6985f2e96226e9a02` using the current AWS CDK API. A workflow run for that correction has not yet been observed; CDK synthesis remains unverified until it passes.
