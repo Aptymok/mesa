@@ -132,6 +132,7 @@ class PeyClient:
         offer_id: str,
         num_ref: str,
         expiration_seconds: int = 600,
+        verified_bank_account: PeyBankAccount | None = None,
     ) -> PeyQr:
         """Create a fixed-amount QR for one authorized merchant account.
 
@@ -147,7 +148,9 @@ class PeyClient:
             raise ValueError("A merchant-owned Pey bankAccountId is required.")
         if not expected_account_holder_name.strip():
             raise ValueError("The merchant's verified legal account-holder name is required.")
-        account = self.get_bank_account(bank_account_id)
+        account = verified_bank_account or self.get_bank_account(bank_account_id)
+        if account.bank_account_id != bank_account_id:
+            raise PeyApiError("Verified Pey bank-account ID does not match the requested destination.")
         normalize_name = lambda value: " ".join(value.casefold().split())
         if account.codi_status != "ACTIVE":
             raise PeyApiError("Merchant bank account is not ACTIVE for CoDi.")
