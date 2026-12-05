@@ -130,7 +130,8 @@ def _evaluate_item(request: BuyerRequest, item: CatalogItemObservation) -> Offer
                                None, "INVENTORY_UNKNOWN", "Current quantity is not observed; merchant confirmation is required.")
     if item.stock_quantity < request.quantity:
         return OfferEvaluation(item.source_reference, title, item.price_amount, item.currency,
-                               item.stock_quantity, "BLOCKED_INSUFFICIENT_STOCK", "Observed quantity is below the requested quantity.")
+                               item.stock_quantity, "INVENTORY_SHORTFALL_REQUIRES_OWNER_CONFIRMATION",
+                               "Observed quantity is below the request; owner must confirm backorder, replenishment, or partial fulfillment.")
     return OfferEvaluation(
         item.source_reference, title, item.price_amount, item.currency,
         item.stock_quantity, "OWNER_CONFIRMATION_REQUIRED",
@@ -227,20 +228,28 @@ def run_catalog_assessment(
         completed_at=datetime.now(timezone.utc).isoformat(),
     )
 
-    eligible = [
+    candidate_priority = {
+        "OWNER_CONFIRMATION_REQUIRED": 0,
+        "INVENTORY_UNKNOWN": 1,
+        "INVENTORY_SHORTFALL_REQUIRES_OWNER_CONFIRMATION": 2,
+    }
+    candidates = [
         evaluation for evaluation in evaluations
-        if evaluation.status == "OWNER_CONFIRMATION_REQUIRED"
+        if evaluation.status in candidate_priority
     ]
     selected = min(
-        eligible,
-        key=lambda item: Decimal(item.price_amount or "Infinity"),
+        candidates,
+        key=lambda item: (candidate_priority[item.status], Decimal(item.price_amount or "Infinity")),
         default=None,
     )
-    workflow_status = (
-        "OWNER_CONFIRMATION_REQUIRED" if selected
-        else "NO_MATCH" if not evaluations
-        else "NO_VERIFIED_CANDIDATE"
-    )
+    if selected is None:
+        workflow_status = "NO_MATCH" if not evaluations else "NO_VERIFIED_CANDIDATE"
+    elif selected.status == "INVENTORY_UNKNOWN":
+        workflow_status = "INVENTORY_CONFIRMATION_REQUIRED"
+    elif selected.status == "INVENTORY_SHORTFALL_REQUIRES_OWNER_CONFIRMATION":
+        workflow_status = "INVENTORY_SHORTFALL_REVIEW_REQUIRED"
+    else:
+        workflow_status = "OWNER_CONFIRMATION_REQUIRED"
     coordinator_execution = AgentExecution(
         execution_id=str(uuid4()),
         agent_role="CoordinatorAgent",
@@ -266,14 +275,25 @@ def run_catalog_assessment(
                      datetime.now(timezone.utc).isoformat()),
     )
 
-    previous = None
+    head = dynamodb.get_item(
+        TableName=table_name,
+        Key={
+            "operation_id": {"S": request.operation_id},
+            "record_key": {"S": "HEAD"},
+        },
+        ConsistentRead=True,
+    ).get("Item")
+    previous = head.get("head_hash", {}).get("S") if head else None
+    if head and not previous:
+        raise RuntimeError("Operation event head exists without a valid head hash.")
     hashes = []
     catalog_source = f"{catalog.provider}:{catalog.store_reference}"
     events = [
         ("AGENT_EXECUTION", EpistemicStatus.DECLARED, request_ref,
          {"agent_role": "RequestAgent", "execution_id": request_execution.execution_id,
           "status": request_execution.status, "item_query": request.item_query,
-          "quantity": request.quantity, "currency": request.currency}),
+          "quantity": request.quantity, "currency": request.currency,
+          "maximum_unit_price": str(request.maximum_unit_price) if request.maximum_unit_price is not None else None}),
         ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, request_ref,
          {"from_agent": handoffs[0].from_agent, "to_agent": handoffs[0].to_agent,
           "handoff_id": handoffs[0].handoff_id, "reason": handoffs[0].reason}),
@@ -281,15 +301,19 @@ def run_catalog_assessment(
          {"agent_role": "SupplierAgent", "execution_id": supplier_execution.execution_id,
           "status": supplier_execution.status, "provider": catalog.provider,
           "items_observed": len(catalog.items),
-          "source_references": list(supplier_execution.source_references)}),
+          "source_reference_count": len(supplier_execution.source_references),
+          "source_references": list(supplier_execution.source_references[:50]),
+          "references_truncated": len(supplier_execution.source_references) > 50}),
         ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, catalog_source,
          {"from_agent": handoffs[1].from_agent, "to_agent": handoffs[1].to_agent,
           "handoff_id": handoffs[1].handoff_id, "reason": handoffs[1].reason}),
         ("AGENT_EXECUTION", EpistemicStatus.DERIVED, catalog_source,
          {"agent_role": "OfferEvaluationAgent", "execution_id": evaluation_execution.execution_id,
           "status": evaluation_execution.status,
+          "evaluation_count": len(evaluations),
           "evaluations": [{"source_reference": item.source_reference, "status": item.status,
-                           "reason": item.reason} for item in evaluations]}),
+                           "reason": item.reason} for item in evaluations[:50]],
+          "evaluations_truncated": len(evaluations) > 50}),
         ("AGENT_HANDOFF", EpistemicStatus.OBSERVED, catalog_source,
          {"from_agent": handoffs[2].from_agent, "to_agent": handoffs[2].to_agent,
           "handoff_id": handoffs[2].handoff_id, "reason": handoffs[2].reason}),
