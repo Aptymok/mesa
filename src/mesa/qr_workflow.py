@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any
 
 from mesa.authorization import authorize_charge
 from mesa.contracts import Actor, Offer, PaymentAuthorization
-from mesa.pey_client import PeyApiError, PeyBankAccount, PeyClient, PeyQr
+from mesa.pey_client import PeyApiError, PeyClient, PeyQr
 
 
 class QrCreationConflict(RuntimeError):
@@ -37,7 +36,7 @@ def create_authorized_qr(
     """
     instant = now or datetime.now(timezone.utc)
     authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
-    if actor.verified_at.tzinfo is None or actor.verified_at > instant or not actor.contact_reference.strip():
+    if actor.verified_at.utcoffset() is None or actor.verified_at > instant or not actor.contact_reference.strip():
         raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
     if offer.currency.upper() != "MXN":
         raise QrCreationConflict("Pey CoDi QR payments are denominated in MXN.")
