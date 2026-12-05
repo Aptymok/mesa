@@ -20,6 +20,7 @@ def normalize_qr_payment(
     *,
     operation_id: str,
     merchant_id: str,
+    expected_bank_account_id: str,
 ) -> NormalizedPayment:
     """Require the QR webhook and GET /transaction/:id to agree before persistence."""
     if webhook.get("type") != "codi.qr.payment_received":
@@ -30,6 +31,11 @@ def normalize_qr_payment(
         raise PeyPayloadError("Webhook transactionId is missing.")
     if not isinstance(qr_id, str) or not qr_id:
         raise PeyPayloadError("Webhook codiQrId is missing.")
+    bank_account_id = webhook.get("bankAccountId")
+    if not isinstance(bank_account_id, str) or not bank_account_id:
+        raise PeyPayloadError("Webhook bankAccountId is missing.")
+    if bank_account_id != expected_bank_account_id:
+        raise PeyPayloadError("Webhook bankAccountId does not match the merchant authorized destination.")
     if transaction.transaction_id != transaction_id:
         raise PeyPayloadError("Webhook and Pey transaction read-back IDs differ.")
     if transaction.status != "PAID":
@@ -58,6 +64,7 @@ def normalize_qr_payment(
         operation_id=operation_id,
         merchant_id=merchant_id,
         qr_id=qr_id,
+        bank_account_id=bank_account_id,
         amount=transaction.amount,
         currency=transaction.currency.upper(),
         status=transaction.status,
