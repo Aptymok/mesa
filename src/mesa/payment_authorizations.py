@@ -72,14 +72,14 @@ def revoke_payment_authorization(
     revoked_at: datetime,
 ) -> None:
     """Append a revocation record; never mutate the original authorization."""
+    if revoked_at.utcoffset() is None or revoked_at > datetime.now(timezone.utc):
+        raise BuyerAuthorizationError("Revocation timestamp must be timezone-aware and not in the future.")
     if buyer.role != "buyer":
         raise BuyerAuthorizationError("Only the buyer may revoke this payment authorization.")
     if buyer.verified_at.utcoffset() is None or buyer.verified_at > revoked_at or not buyer.contact_reference.strip():
         raise BuyerAuthorizationError("Buyer identity verification is missing or not yet valid.")
     if not all(value.strip() for value in (operation_id, authorization_id, revocation_id, source_reference)):
         raise BuyerAuthorizationError("Revocation is missing required identity or provenance.")
-    if revoked_at.utcoffset() is None or revoked_at > datetime.now(timezone.utc):
-        raise BuyerAuthorizationError("Revocation timestamp must be timezone-aware and not in the future.")
 
     auth_key = {
         "operation_id": {"S": operation_id},
