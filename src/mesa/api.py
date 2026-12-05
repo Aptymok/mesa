@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
+from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
