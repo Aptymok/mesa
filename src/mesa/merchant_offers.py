@@ -7,7 +7,6 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 from uuid import uuid5, NAMESPACE_URL
 
-from boto3.dynamodb.types import TypeSerializer
 
 from mesa.contracts import EpistemicStatus, OperationEvent
 from mesa.event_log import calculate_event_hash
@@ -171,6 +170,7 @@ def create_merchant_offer(
         previous_event_hash=previous_hash,
     )
     event_hash = calculate_event_hash(event, previous_hash)
+    from boto3.dynamodb.types import TypeSerializer
     serializer = TypeSerializer()
 
     def av(values: dict[str, Any]) -> dict[str, Any]:
