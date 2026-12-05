@@ -211,7 +211,7 @@ def create_operation_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_buyer_required"})
-    if !actor.has_role("buyer"):
+    if not actor.has_role("buyer"):
         return _response(403, {"error": "buyer_role_required"})
 
     body = event.get("body")
@@ -255,7 +255,7 @@ def revoke_buyer_payment_authorization_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_buyer_required"})
-    if !actor.has_role("buyer"):
+    if not actor.has_role("buyer"):
         return _response(403, {"error": "buyer_role_required"})
     params = event.get("pathParameters")
     operation_id = params.get("operationId") if isinstance(params, dict) else None
@@ -296,7 +296,7 @@ def revoke_merchant_account_consent_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if !actor.has_role("merchant_owner"):
+    if not actor.has_role("merchant_owner"):
         return _response(403, {"error": "merchant_owner_role_required"})
     params = event.get("pathParameters")
     merchant_id = params.get("merchantId") if isinstance(params, dict) else None
@@ -338,7 +338,7 @@ def create_merchant_account_consent_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if !actor.has_role("merchant_owner"):
+    if not actor.has_role("merchant_owner"):
         return _response(403, {"error": "merchant_owner_role_required"})
     path_parameters = event.get("pathParameters")
     merchant_id = path_parameters.get("merchantId") if isinstance(path_parameters, dict) else None
@@ -398,7 +398,7 @@ def create_authorized_qr_endpoint(
         merchant_owner = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if !merchant_owner.has_role("merchant_owner"):
+    if not merchant_owner.has_role("merchant_owner"):
         return _response(403, {"error": "merchant_owner_role_required"})
     path_parameters = event.get("pathParameters")
     operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
@@ -503,7 +503,7 @@ def create_buyer_payment_authorization_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_buyer_required"})
-    if !actor.has_role("buyer"):
+    if not actor.has_role("buyer"):
         return _response(403, {"error": "buyer_role_required"})
     path_parameters = event.get("pathParameters")
     operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
@@ -596,7 +596,7 @@ def create_merchant_offer_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if !actor.has_role("merchant_owner"):
+    if not actor.has_role("merchant_owner"):
         return _response(403, {"error": "merchant_owner_role_required"})
     path_parameters = event.get("pathParameters")
     operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
