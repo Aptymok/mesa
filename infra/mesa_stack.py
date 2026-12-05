@@ -139,6 +139,27 @@ class MesaStack(Stack):
         webhooks = api.root.add_resource("webhooks")
         webhooks.add_resource("pey").add_method("POST", integration)
 
+        needs = api.root.add_resource("needs")
+        needs.add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        need = needs.add_resource("{needId}")
+        need.add_resource("criticality").add_method(
+            "PATCH",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        need.add_resource("completion").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         operations = api.root.add_resource("operations")
         operations.add_method(
             "POST",
