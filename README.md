@@ -57,3 +57,16 @@ This repository is the independent MESA product repository. Implementation statu
 - Explicit separation of observed, declared, derived, inferred, simulated, and missing information.
 - Shopify and WooCommerce bounty deliverables remain separable from the MESA core.
 - Keep SFI institutional systems and data isolated; MESA is its own product and runtime.
+
+
+## Implemented code (5 December 2026)
+
+The first Python core slice is now committed on main:
+
+- Typed operation, actor, offer, authorization, event, and payment-observation contracts.
+- Deterministic charge authorization bound to the authenticated buyer, operation, offer, merchant, amount, currency, and validity window.
+- API Gateway raw-body recovery and Standard Webhooks v1 signature/timestamp verification before payload parsing.
+- Focused tests for authorization binding, signature tampering, stale timestamps, and base64 request-body recovery.
+- GitHub Actions CI installs the package on Python 3.12 and runs the test suite on pushes to main and pull requests.
+
+**Not implemented yet:** durable DynamoDB event/idempotency storage, production actor authentication, Pey API client and transaction read-back, Lambda/API Gateway handlers, AWS CDK deployment, real merchant onboarding, and Shopify/WooCommerce adapters. No production payment has been performed. CI results must be checked after the workflow runs; committed tests are not reported as passing until execution is observed.
