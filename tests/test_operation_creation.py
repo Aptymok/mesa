@@ -44,13 +44,13 @@ def test_operation_creation_atomically_writes_state_head_and_initial_event():
     assert event["epistemic_status"]["S"] == "DECLARED"
 
 
-@pytest.mark.parametrize("request", [
+@pytest.mark.parametrize("payload", [
     {"item_query": "", "quantity": 1, "currency": "MXN"},
     {"item_query": "quesadillas", "quantity": True, "currency": "MXN"},
     {"item_query": "quesadillas", "quantity": 0, "currency": "MXN"},
     {"item_query": "quesadillas", "quantity": 1, "currency": "MX"},
 ])
-def test_invalid_buyer_requests_are_rejected_without_database_write(request):
+def test_invalid_buyer_requests_are_rejected_without_database_write(payload):
     client = FakeDynamo()
     with pytest.raises(OperationInputError):
         create_buyer_operation(
