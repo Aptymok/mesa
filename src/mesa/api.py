@@ -398,7 +398,7 @@ def create_authorized_qr_endpoint(
         merchant_owner = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if merchant_owner.role != "merchant_owner":
+    if !merchant_owner.has_role("merchant_owner"):
         return _response(403, {"error": "merchant_owner_role_required"})
     path_parameters = event.get("pathParameters")
     operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
