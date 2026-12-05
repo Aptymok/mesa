@@ -69,7 +69,7 @@ The first Python core slice is now committed on main:
 - Focused tests for authorization binding, signature tampering, stale timestamps, and base64 request-body recovery.
 - GitHub Actions CI installs the package on Python 3.12 and runs the test suite on pushes to main and pull requests.
 
-**Not implemented yet:** durable DynamoDB event/idempotency storage, production actor authentication, Pey API client and transaction read-back, Lambda/API Gateway handlers, AWS CDK deployment, real merchant onboarding, and Shopify/WooCommerce adapters. No production payment has been performed. CI results must be checked after the workflow runs; committed tests are not reported as passing until execution is observed.
+**Not implemented yet:** production actor authentication, durable creation of payment intents and QR state, webhook-to-operation Lambda processing, merchant onboarding, fulfillment execution, and Shopify/WooCommerce adapters. No production payment has been performed.
 
 
 ## AWS infrastructure baseline
@@ -79,4 +79,13 @@ The repository now includes an AWS CDK application under `infra/` defining API G
 
 ## Verification status
 
-The first GitHub Actions run reached the runner but failed during repository checkout: the runner reported that the pushed commit SHA could not be fetched from the Git remote. Python setup, dependency installation, and pytest were therefore skipped. This is an infrastructure/repository synchronization failure, not a passing test result and not yet evidence of a code-test failure. Resolve repository checkout before treating CI as an executable validation channel.
+The observed GitHub Actions checkout failure is caused by a Git object-format mismatch: the repository exposes 64-character SHA-256 object IDs, while actions/checkout initializes a SHA-1 repository (`fatal: mismatched algorithms: client sha1; server sha256`). The workflow has been changed to download the public source archive instead of using Git transport. The updated workflow has not yet produced an observed passing run; tests remain unverified.
+
+
+## Pey integration references
+
+The Python client now implements the documented production endpoints `POST /codi/qr` and `GET /transaction/:id`. The QR client requires an explicit merchant bank-account ID, a fixed positive amount, and operation/authorization/offer references in flat metadata. It does not automatically retry QR creation. The normalizer accepts a payment only when the signed QR webhook and Pey transaction read-back agree on transaction ID, QR ID, amount, PAID status, CODI method, and MXN currency.
+
+Official API reference: https://docs.pey.mx/docs/api/codi-api/
+QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
+Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
