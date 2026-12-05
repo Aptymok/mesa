@@ -1,0 +1,212 @@
+"""Authorized QR creation with a durable pre-call intent and no blind POST retries."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from mesa.authorization import authorize_charge
+from mesa.contracts import Actor, Offer, PaymentAuthorization
+from mesa.pey_client import PeyClient, PeyQr
+
+
+class QrCreationConflict(RuntimeError):
+    """An operation already has a QR creation attempt or is not eligible."""
+
+
+def create_authorized_qr(
+    *,
+    dynamodb: Any,
+    table_name: str,
+    pey: PeyClient,
+    actor: Actor,
+    offer: Offer,
+    authorization: PaymentAuthorization,
+    merchant_bank_account_id: str,
+    merchant_legal_account_name: str,
+    concept: str,
+    num_ref: str,
+    expiration_seconds: int = 600,
+    now: datetime | None = None,
+) -> PeyQr:
+    """Authorize, durably reserve the operation, then create exactly one QR.
+
+    A network timeout after the provider may have accepted POST /codi/qr is marked
+    CREATION_UNKNOWN. This function never retries that POST. Reconciliation must
+    use provider evidence or an operator decision before another request is made.
+    """
+    instant = now or datetime.now(timezone.utc)
+    authorize_charge(actor=actor, offer=offer, authorization=authorization, now=instant)
+    if actor.verified_at > instant or not actor.contact_reference.strip():
+        raise QrCreationConflict("Buyer identity verification is missing or not yet valid.")
+    if not merchant_bank_account_id.strip() or not merchant_legal_account_name.strip():
+        raise QrCreationConflict("Merchant's verified Pey account binding is required.")
+
+    # Read back the destination before reserving or issuing a charge.
+    bank_account = pey.get_bank_account(merchant_bank_account_id)
+    normalize = lambda value: " ".join(value.casefold().split())
+    if bank_account.codi_status != "ACTIVE":
+        raise QrCreationConflict("Merchant's bank account is not active for CoDi.")
+    if normalize(bank_account.account_holder_name) != normalize(merchant_legal_account_name):
+        raise QrCreationConflict("Pey account holder does not match the merchant's verified legal name.")
+
+    created_at = instant.astimezone(timezone.utc).isoformat()
+    state_key = {
+        "operation_id": {"S": offer.operation_id},
+        "record_key": {"S": "STATE"},
+    }
+    intent_key = {
+        "operation_id": {"S": offer.operation_id},
+        "record_key": {"S": "PAYMENT#INTENT"},
+    }
+    state_item = {
+        **state_key,
+        "merchant_id": {"S": offer.merchant_id},
+        "buyer_id": {"S": actor.actor_id},
+        "authorization_id": {"S": authorization.authorization_id},
+        "offer_id": {"S": offer.offer_id},
+        "payment_status": {"S": "CREATION_PENDING"},
+        "fulfillment_status": {"S": "HELD"},
+        "expected_merchant_id": {"S": offer.merchant_id},
+        "expected_qr_id": {"S": "NOT_ISSUED"},
+        "expected_amount": {"S": format(offer.amount, "f")},
+        "expected_currency": {"S": offer.currency.upper()},
+        "merchant_bank_account_id": {"S": merchant_bank_account_id},
+        "created_at": {"S": created_at},
+    }
+    intent_item = {
+        **intent_key,
+        "intent_status": {"S": "CREATING"},
+        "operation_id": {"S": offer.operation_id},
+        "merchant_id": {"S": offer.merchant_id},
+        "buyer_id": {"S": actor.actor_id},
+        "authorization_id": {"S": authorization.authorization_id},
+        "offer_id": {"S": offer.offer_id},
+        "offer_source_reference": {"S": offer.source_reference},
+        "amount": {"S": format(offer.amount, "f")},
+        "currency": {"S": offer.currency.upper()},
+        "bank_account_id": {"S": merchant_bank_account_id},
+        "account_holder_name": {"S": merchant_bank_account_id and merchant_legal_account_name},
+        "concept": {"S": concept},
+        "created_at": {"S": created_at},
+    }
+    try:
+        dynamodb.transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": table_name,
+                        "Item": state_item,
+                        "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": table_name,
+                        "Item": intent_item,
+                        "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+                    }
+                },
+            ]
+        )
+    except dynamodb.exceptions.TransactionCanceledException as exc:
+        raise QrCreationConflict("This operation already has a state or payment-creation intent.") from exc
+
+    try:
+        qr = pey.create_qr(
+            amount=offer.amount,
+            concept=concept,
+            bank_account_id=merchant_bank_account_id,
+            expected_account_holder_name=merchant_legal_account_name,
+            operation_id=offer.operation_id,
+            authorization_id=authorization.authorization_id,
+            offer_id=offer.offer_id,
+            num_ref=num_ref,
+            expiration_seconds=expiration_seconds,
+        )
+    except Exception as exc:
+        # The provider may have accepted the POST even if the response was lost.
+        # Preserve ambiguity; never turn it into a blind second charge request.
+        try:
+            dynamodb.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": table_name,
+                            "Key": state_key,
+                            "UpdateExpression": "SET payment_status = :unknown",
+                            "ConditionExpression": "payment_status = :creating",
+                            "ExpressionAttributeValues": {
+                                ":unknown": {"S": "CREATION_UNKNOWN"},
+                                ":creating": {"S": "CREATION_PENDING"},
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": table_name,
+                            "Key": intent_key,
+                            "UpdateExpression": "SET intent_status = :unknown, failure_class = :failure",
+                            "ConditionExpression": "intent_status = :creating",
+                            "ExpressionAttributeValues": {
+                                ":unknown": {"S": "CREATION_UNKNOWN"},
+                                ":creating": {"S": "CREATING"},
+                                ":failure": {"S": type(exc).__name__},
+                            },
+                        }
+                    },
+                ]
+            )
+        except Exception as persistence_exc:
+            raise QrCreationConflict(
+                "QR creation outcome and its durable state both require reconciliation."
+            ) from persistence_exc
+        raise QrCreationConflict(
+            "QR creation outcome is unknown; do not retry automatically. Reconcile with Pey first."
+        ) from exc
+
+    try:
+        dynamodb.transact_write_items(
+            TransactItems=[
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": state_key,
+                        "UpdateExpression": (
+                            "SET payment_status = :pending, expected_qr_id = :qr, "
+                            "codi_qr_id = :qr, qr_created_at = :created"
+                        ),
+                        "ConditionExpression": "payment_status = :creating",
+                        "ExpressionAttributeValues": {
+                            ":pending": {"S": "PENDING"},
+                            ":creating": {"S": "CREATION_PENDING"},
+                            ":qr": {"S": qr.qr_id},
+                            ":created": {"S": datetime.now(timezone.utc).isoformat()},
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": table_name,
+                        "Key": intent_key,
+                        "UpdateExpression": (
+                            "SET intent_status = :created, qr_id = :qr, qr_string = :qr_string"
+                        ),
+                        "ConditionExpression": "intent_status = :creating",
+                        "ExpressionAttributeValues": {
+                            ":created": {"S": "QR_CREATED"},
+                            ":creating": {"S": "CREATING"},
+                            ":qr": {"S": qr.qr_id},
+                            ":qr_string": {"S": qr.qr_string},
+                        },
+                    }
+                },
+            ]
+        )
+    except Exception as exc:
+        # QR exists at Pey but local operation is not safely activated.
+        # Do not create another QR; webhook will remain unprocessable until reconciliation.
+        raise QrCreationConflict(
+            "Pey created the QR, but MESA could not durably activate its payment state. Reconcile; do not recreate."
+        ) from exc
+    return qr
