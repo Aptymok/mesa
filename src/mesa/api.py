@@ -15,8 +15,8 @@ from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
-from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization
-from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account
+from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
+from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
 from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
@@ -241,6 +241,89 @@ def create_operation_endpoint(
 
 
 
+
+
+
+def revoke_buyer_payment_authorization_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_buyer_required"})
+    if actor.role != "buyer":
+        return _response(403, {"error": "buyer_role_required"})
+    params = event.get("pathParameters")
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    authorization_id = params.get("authorizationId") if isinstance(params, dict) else None
+    if not all(isinstance(value, str) and value for value in (operation_id, authorization_id)):
+        return _response(400, {"error": "operation_and_authorization_ids_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    revocation_id = payload.get("revocation_id") if isinstance(payload, dict) else None
+    if not isinstance(revocation_id, str) or not revocation_id.strip():
+        return _response(400, {"error": "revocation_id_required"})
+    now = datetime.now(timezone.utc)
+    try:
+        revoke_payment_authorization(
+            client=dynamodb, table_name=table_name, operation_id=operation_id,
+            buyer=actor, authorization_id=authorization_id,
+            revocation_id=revocation_id, source_reference="cognito:sub",
+            revoked_at=now,
+        )
+    except BuyerAuthorizationError as exc:
+        return _response(409, {"error": "authorization_revocation_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "authorization_revocation_not_durably_completed"})
+    return _response(201, {"authorization_id": authorization_id, "revocation_id": revocation_id,
+                           "revoked_at": now.isoformat(), "epistemic_status": "DECLARED"})
+
+
+def revoke_merchant_account_consent_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if actor.role != "merchant_owner":
+        return _response(403, {"error": "merchant_owner_role_required"})
+    params = event.get("pathParameters")
+    merchant_id = params.get("merchantId") if isinstance(params, dict) else None
+    consent_id = params.get("consentId") if isinstance(params, dict) else None
+    if merchant_id != actor.organization_id or not isinstance(consent_id, str) or not consent_id:
+        return _response(403, {"error": "merchant_or_consent_identity_mismatch"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    revocation_id = payload.get("revocation_id") if isinstance(payload, dict) else None
+    if not isinstance(revocation_id, str) or not revocation_id.strip():
+        return _response(400, {"error": "revocation_id_required"})
+    now = datetime.now(timezone.utc)
+    try:
+        revoke_merchant_payment_account(
+            client=dynamodb, table_name=table_name, merchant_id=merchant_id,
+            merchant_owner=actor, consent_id=consent_id,
+            revocation_id=revocation_id, source_reference="cognito:sub",
+            revoked_at=now,
+        )
+    except MerchantAccountAuthorizationError as exc:
+        return _response(409, {"error": "merchant_consent_revocation_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "merchant_consent_revocation_not_durably_completed"})
+    return _response(201, {"consent_id": consent_id, "revocation_id": revocation_id,
+                           "revoked_at": now.isoformat(), "epistemic_status": "DECLARED"})
 
 
 def create_merchant_account_consent_endpoint(
@@ -643,6 +726,31 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         return create_operation_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
 
+
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/authorizations/{authorizationId}/revocations"
+        or (isinstance(path, str) and path.endswith("/revocations") and "/operations/" in path)
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return revoke_buyer_payment_authorization_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/merchants/{merchantId}/payment-account-consents/{consentId}/revocations"
+        or (isinstance(path, str) and "/merchants/" in path and path.endswith("/revocations"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "operation_store_not_configured"})
+        return revoke_merchant_account_consent_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (
         resource == "/merchants/{merchantId}/payment-account-consents"
