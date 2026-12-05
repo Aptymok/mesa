@@ -56,6 +56,8 @@ def persist_payment_authorization(
             "expires_at": {"S": authorization.expires_at.astimezone(timezone.utc).isoformat()},
             "source_reference": {"S": source_reference},
             "buyer_verified_at": {"S": buyer.verified_at.astimezone(timezone.utc).isoformat()},
+            "buyer_contact_reference": {"S": buyer.contact_reference},
+            "buyer_identity_provider": {"S": buyer.identity_provider or ""},
             "epistemic_status": {"S": "DECLARED"},
         },
         ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
@@ -135,7 +137,8 @@ def load_active_payment_authorization(
     fields = (
         "authorization_id", "buyer_id", "offer_id", "merchant_id",
         "amount", "currency", "purpose", "authorized_at", "expires_at",
-        "source_reference",
+        "source_reference", "buyer_verified_at", "buyer_contact_reference",
+        "buyer_identity_provider",
     )
     result = {field: record.get(field, {}).get("S", "") for field in fields}
     if any(not value for value in result.values()):
