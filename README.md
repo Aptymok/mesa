@@ -61,21 +61,22 @@ This repository is the independent MESA product repository. Implementation statu
 
 ## Implemented code (5 December 2026)
 
-The first Python core slice is now committed on main:
+The following implementation is committed on `main`:
 
 - Typed operation, actor, offer, authorization, event, and payment-observation contracts.
-- Deterministic charge authorization bound to the authenticated buyer, operation, offer, merchant, amount, currency, and validity window.
-- API Gateway raw-body recovery and Standard Webhooks v1 signature/timestamp verification before payload parsing.
-- Focused tests for authorization binding, signature tampering, stale timestamps, and base64 request-body recovery.
-- GitHub Actions CI installs the package on Python 3.12 and runs the test suite on pushes to main and pull requests.
+- Deterministic authorization bound to the buyer, operation, offer, merchant, amount, currency, and validity window.
+- Canonical event hashing and atomic append to DynamoDB.
+- Standard Webhooks v1 signature and timestamp verification over original API Gateway request bytes.
+- Pey client for `GET /bank-account/:id`, `POST /codi/qr`, and `GET /transaction/:id`.
+- Merchant account preflight: the Pey account must be ACTIVE and its registered holder name must match the merchant's verified legal name supplied by the onboarding layer.
+- Durable QR-creation intent before the provider POST. A timeout is marked `CREATION_UNKNOWN`; the POST is never blindly retried.
+- QR webhook normalization against Pey transaction read-back, including transaction ID, QR ID, amount, PAID status, CODI method, payable type, currency, and payment timestamp.
+- DynamoDB payment classification: the first valid transaction can make fulfillment `RELEASE_READY`; a second distinct transaction is recorded as overpayment without releasing fulfillment again; a repeated transaction ID is acknowledged as a duplicate after durable read-back.
+- `POST /webhooks/pey` Lambda route: signed events are verified, read back, classified, and receipted before 2xx. Transient failures return 5xx for provider retry.
+- AWS CDK definition for API Gateway, Python Lambda, retained DynamoDB evidence table, and Secrets Manager access for Pey credentials.
+- GitHub Actions workflow for Python tests and CDK synthesis.
 
-**Not implemented yet:** production actor authentication, durable creation of payment intents and QR state, webhook-to-operation Lambda processing, merchant onboarding, fulfillment execution, and Shopify/WooCommerce adapters. No production payment has been performed.
-
-
-## AWS infrastructure baseline
-
-The repository now includes an AWS CDK application under `infra/` defining API Gateway, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. The only exposed route at this stage is `GET /health`; it explicitly reports readiness as incomplete. The infrastructure has not been synthesized or deployed to an AWS account.
-
+**Still not implemented:** production actor authentication and account recovery; complete merchant onboarding and proof of ownership; Shopify and WooCommerce adapters; fulfillment worker that executes and verifies the merchant's actual action; complete Operation Passport API/UI; and production deployment. No real CoDi payment has been performed by MESA.
 
 ## Verification status
 
@@ -88,4 +89,17 @@ The Python client now implements the documented production endpoints `POST /codi
 
 Official API reference: https://docs.pey.mx/docs/api/codi-api/
 QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
+Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/## AWS infrastructure baseline
+
+The CDK stack defines API Gateway routes `GET /health` and `POST /webhooks/pey`, a Python 3.12 Lambda, and a retained DynamoDB operation-event table with point-in-time recovery. It imports two Secrets Manager values by name: `mesa/pey/api-key` and `mesa/pey/webhook-secret`. The stack has not been synthesized or deployed to an AWS account.
+
+## Pey integration references
+
+The Python client now implements the documented production endpoints `POST /codi/qr` and `GET /transaction/:id`. The QR client requires an explicit merchant bank-account ID, a fixed positive amount, and operation/authorization/offer references in flat metadata. It does not automatically retry QR creation. The normalizer accepts a payment only when the signed QR webhook and Pey transaction read-back agree on transaction ID, QR ID, amount, PAID status, CODI method, and MXN currency.
+
+Official API reference: https://docs.pey.mx/docs/api/codi-api/
+QR payment webhook: https://docs.pey.mx/docs/webhooks/codi/qr/
 Transaction read-back: https://docs.pey.mx/docs/api/get-transaction/
+
+
+The current implementation and verification state is recorded in this README and in the code. The CI workflow was updated to download the repository source archive because the runner's Git checkout failed on the repository's SHA-256 object format. No passing CI run or successful CDK synthesis has yet been observed.
