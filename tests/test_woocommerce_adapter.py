@@ -50,6 +50,7 @@ def test_variation_parent_stock_management_is_preserved():
         product_id=22,
         product_name="Quesadilla",
         product_permalink=None,
+        product_status="publish",
         currency="MXN",
         observed_at="2026-12-05T19:00:00+00:00",
     )
