@@ -26,7 +26,7 @@ def authorize_merchant_payment_account(
 ) -> None:
     """Persist an explicit owner authorization; the original record is never overwritten."""
     instant = now or datetime.now(timezone.utc)
-    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
+    if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
     if authorized_at.utcoffset() is None or authorized_at > instant:
         raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
@@ -69,7 +69,7 @@ def revoke_merchant_payment_account(
     """Append a separate revocation record; preserve the original consent unchanged."""
     if revoked_at.utcoffset() is None or revoked_at > datetime.now(timezone.utc):
         raise MerchantAccountAuthorizationError("Revocation timestamp must be timezone-aware and not in the future.")
-    if merchant_owner.role != "merchant_owner" or merchant_owner.organization_id != merchant_id:
+    if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > revoked_at or not merchant_owner.contact_reference.strip():
         raise MerchantAccountAuthorizationError("Merchant-owner identity verification is missing or not yet valid.")
