@@ -305,10 +305,13 @@ def change_criticality(
     client.transact_write_items(TransactItems=[
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
-                    "UpdateExpression": "SET criticality = :priority, updated_at = :updated",
+                    "UpdateExpression": "SET criticality = :priority, search_started_at = :search_started, search_deadline_at = :search_deadline, search_status = :search_status, updated_at = :updated",
                     "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND criticality = :previous",
                     "ExpressionAttributeValues": {
                         ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
+                        ":search_started": {"S": instant.isoformat()},
+                        ":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else ""},
+                        ":search_status": {"S": "IN_PROGRESS"},
                         ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
                         ":owner_role": {"S": owner_role}, ":owner_org": {"S": owner_organization_id},
                         ":previous": {"S": previous_priority},
