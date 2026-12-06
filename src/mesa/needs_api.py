@@ -47,6 +47,8 @@ def create_need_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name:
             description=body.get("description"), quantity=body.get("quantity"),
             unit=body.get("unit"), criticality=body.get("criticality"),
             needed_by=body.get("needed_by"),
+            currency=body.get("currency"),
+            maximum_unit_price=body.get("maximum_unit_price"),
         )
     except NeedError as exc:
         return _response(400, {"error": "need_rejected", "detail": str(exc)})
