@@ -92,6 +92,7 @@ def create_need(
     if instant.tzinfo is None or instant.utcoffset() is None:
         raise NeedError("Timestamp must include a timezone.")
     instant = instant.astimezone(timezone.utc)
+    owner_organization_id = actor.organization_id if actor.role == "merchant_owner" else None
     need_id = str(uuid4())
     partition = f"NEED#{need_id}"
     event = OperationEvent(
@@ -108,7 +109,7 @@ def create_need(
             "criticality": criticality,
             "needed_by": needed_by,
             "owner_role": actor.role,
-            "owner_organization_id": actor.organization_id,
+            "owner_organization_id": owner_organization_id,
         },
     )
     event_hash = calculate_event_hash(event, None)
@@ -118,7 +119,7 @@ def create_need(
         "need_id": {"S": need_id},
         "created_by": {"S": actor.actor_id},
         "owner_role": {"S": actor.role},
-        "owner_organization_id": {"S": actor.organization_id or ""},
+        "owner_organization_id": {"S": owner_organization_id or ""},
         "description": {"S": description},
         "quantity": {"N": str(quantity)},
         "unit": {"S": unit},
