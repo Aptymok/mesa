@@ -160,6 +160,13 @@ class MesaStack(Stack):
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
+        need.add_resource("search-result").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         operations = api.root.add_resource("operations")
         operations.add_method(
             "POST",
