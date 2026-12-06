@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -75,6 +76,8 @@ def create_need(
     unit: str,
     criticality: str,
     needed_by: str | None = None,
+    currency: str | None = None,
+    maximum_unit_price: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, str]:
     """Create a human-declared need; agents cannot act as the declaring actor."""
@@ -88,6 +91,20 @@ def create_need(
         raise NeedError("criticality must be RED, ORANGE, or YELLOW.")
     if needed_by is not None:
         needed_by = _clean(needed_by, "needed_by", 80)
+    if currency is not None:
+        currency = _clean(currency, "currency", 3).upper()
+        if len(currency) != 3 or not currency.isalpha():
+            raise NeedError("currency must be a three-letter ISO-style code.")
+    if maximum_unit_price is not None:
+        if currency is None:
+            raise NeedError("currency is required when maximum_unit_price is declared.")
+        try:
+            price_limit = Decimal(maximum_unit_price)
+        except (InvalidOperation, TypeError):
+            raise NeedError("maximum_unit_price must be a decimal amount.")
+        if not price_limit.is_finite() or price_limit <= 0:
+            raise NeedError("maximum_unit_price must be finite and positive.")
+        maximum_unit_price = format(price_limit, "f")
     instant = now or datetime.now(timezone.utc)
     if instant.tzinfo is None or instant.utcoffset() is None:
         raise NeedError("Timestamp must include a timezone.")
@@ -108,6 +125,8 @@ def create_need(
             "unit": unit,
             "criticality": criticality,
             "needed_by": needed_by,
+            "currency": currency,
+            "maximum_unit_price": maximum_unit_price,
             "owner_role": actor.role,
             "owner_organization_id": owner_organization_id,
         },
@@ -131,6 +150,10 @@ def create_need(
         "search_status": {"S": "IN_PROGRESS"},
         "updated_at": {"S": instant.isoformat()},
     }
+    if currency is not None:
+        state["currency"] = {"S": currency}
+    if maximum_unit_price is not None:
+        state["maximum_unit_price"] = {"S": maximum_unit_price}
     if criticality == "RED":
         state["search_deadline_at"] = {"S": (instant + timedelta(minutes=10)).isoformat()}
         state["search_due_partition"] = {"S": "RED_ACTIVE"}
