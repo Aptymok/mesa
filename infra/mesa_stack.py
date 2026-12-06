@@ -9,6 +9,8 @@ from aws_cdk import (
     aws_apigateway as apigateway,
     aws_cognito as cognito,
     aws_dynamodb as dynamodb,
+    aws_events as events,
+    aws_events_targets as targets,
     aws_lambda as lambda_,
     aws_secretsmanager as secretsmanager,
 )
@@ -37,6 +39,17 @@ class MesaStack(Stack):
                 point_in_time_recovery_enabled=True
             ),
             removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        table.add_global_secondary_index(
+            index_name="NeedSearchDeadlineIndex",
+            partition_key=dynamodb.Attribute(
+                name="search_due_partition", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="search_deadline_at", type=dynamodb.AttributeType.STRING
+            ),
+            projection_type=dynamodb.ProjectionType.ALL,
         )
 
         # Email verification establishes a participant account, not legal KYC.
@@ -119,6 +132,28 @@ class MesaStack(Stack):
             },
         )
         table.grant_read_write_data(api_function)
+
+        deadline_monitor = lambda_.Function(
+            self,
+            "MesaRedSearchDeadlineMonitor",
+            function_name="mesa-red-search-deadline-monitor",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="mesa.needs_scheduler.handler",
+            code=lambda_.Code.from_asset(str(source_root)),
+            timeout=Duration.seconds(60),
+            memory_size=256,
+            environment={"MESA_EVENTS_TABLE": table.table_name},
+        )
+        table.grant_read_write_data(deadline_monitor)
+        events.Rule(
+            self,
+            "MesaRedSearchDeadlineSchedule",
+            schedule=events.Schedule.rate(Duration.minutes(1)),
+            targets=[targets.LambdaFunction(deadline_monitor)],
+            description="Detect and record expired RED need-search deadlines.",
+        )
+
         pey_api_key.grant_read(api_function)
         pey_webhook_secret.grant_read(api_function)
 
