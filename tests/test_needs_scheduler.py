@@ -3,6 +3,10 @@ from datetime import datetime, timezone
 from mesa.needs_scheduler import mark_expired_searches
 
 
+class TransactionCanceledException(Exception):
+    pass
+
+
 class SchedulerDynamo:
     def __init__(self, items):
         self.items = items
@@ -58,9 +62,6 @@ def test_scheduler_marks_due_red_search_and_appends_derived_event():
 
 
 def test_scheduler_does_not_duplicate_a_concurrent_human_transition():
-    class TransactionCanceledException(Exception):
-        pass
-
     class StaleDynamo(SchedulerDynamo):
         class exceptions:
             TransactionCanceledException = TransactionCanceledException
