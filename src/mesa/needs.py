@@ -96,6 +96,8 @@ def create_need(
         if len(currency) != 3 or not currency.isalpha():
             raise NeedError("currency must be a three-letter ISO-style code.")
     if maximum_unit_price is not None:
+        if not isinstance(maximum_unit_price, str):
+            raise NeedError("maximum_unit_price must be supplied as a decimal string.")
         if currency is None:
             raise NeedError("currency is required when maximum_unit_price is declared.")
         try:
