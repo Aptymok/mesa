@@ -22,7 +22,7 @@ from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
 from mesa.webhook_receipts import get_webhook_receipt_classification, persist_webhook_receipt
-from mesa.needs_api import create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint
+from mesa.needs_api import create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint, record_need_search_result_endpoint
 from mesa.webhooks import (
     WebhookVerificationError,
     api_gateway_raw_body,
@@ -737,6 +737,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "need_store_not_configured"})
         return change_need_criticality_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/needs/{needId}/search-result"
+        or (isinstance(path, str) and path.startswith("/needs/") and path.endswith("/search-result"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "need_store_not_configured"})
+        return record_need_search_result_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (
         resource == "/needs/{needId}/completion"
