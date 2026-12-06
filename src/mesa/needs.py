@@ -183,7 +183,7 @@ def record_search_result(
     _assert_need_owner(state, actor)
     if state.get("need_status", {}).get("S") != "OPEN":
         raise NeedError("A completed need cannot receive a search result.")
-    if state.get("search_status", {}).get("S") != "IN_PROGRESS":
+    if state.get("search_status", {}).get("S") not in {"IN_PROGRESS", "EXPIRED"}:
         raise NeedError("Search is already closed or was not started.")
     started_raw = state.get("search_started_at", {}).get("S")
     if not started_raw:
@@ -317,7 +317,7 @@ def change_criticality(
                     "ExpressionAttributeValues": {
                         ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
                         ":search_started": {"S": instant.isoformat()},
-                        ":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat()} if criticality == "RED" else {"S": ""},
+                        **({":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat()}} if criticality == "RED" else {}),
                         ":due_partition": {"S": "RED_ACTIVE" if criticality == "RED" else "NOT_RED"},
                         ":search_status": {"S": "IN_PROGRESS"},
                         ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
