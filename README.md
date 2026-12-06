@@ -216,3 +216,19 @@ The role resolver and API checks have been updated for this model. Regression co
 Human need declarations now optionally retain a three-letter currency code and a maximum unit-price ceiling. If a ceiling is supplied, currency is mandatory and the ceiling must be a finite positive decimal string. Both values are written into the initial need state and the hash-linked `NEED_CREATED` event in the same DynamoDB transaction. A need may also declare currency without a price ceiling.
 
 These fields are buyer-declared constraints, not a provider price observation, budget approval, merchant offer, or purchase authorization. They do not change the human-only criticality rule and do not initiate a catalog query. They establish the minimum structured purchasing context needed for the next integration step. No currency conversion or delivery/urgency/courier cost is inferred.
+
+
+The authenticated `POST /needs` endpoint accepts the optional fields `currency` and `maximum_unit_price`. Example buyer-declared request body:
+
+```json
+{
+  "description": "Falta jamón",
+  "quantity": 15,
+  "unit": "kg",
+  "criticality": "RED",
+  "currency": "MXN",
+  "maximum_unit_price": "125.50"
+}
+```
+
+The price ceiling must be sent as a decimal string to avoid binary floating-point rounding. These optional constraints are persisted with the need declaration; the endpoint does not query stores or authorize spending.
