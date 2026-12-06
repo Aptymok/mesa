@@ -348,7 +348,7 @@ def test_need_persists_human_declared_currency_and_unit_price_limit():
     ("MXN", "-1"),
     ("MXN", "NaN"),
     ("MXN", "Infinity"),
-    ("MEX", "100"),
+    ("MX", "100"),
 ])
 def test_invalid_need_purchase_constraints_are_rejected(currency, limit):
     db = RecordingDynamo()
