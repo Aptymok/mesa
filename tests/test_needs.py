@@ -266,3 +266,60 @@ def test_search_result_cannot_be_recorded_twice():
             now=datetime(2026, 12, 6, 10, 5, tzinfo=timezone.utc),
         )
     assert db.transactions == []
+
+
+
+def test_expired_red_search_can_still_record_late_human_outcome():
+    db = RecordingDynamo()
+    partition = "NEED#need-search-expired"
+    state = _search_state(
+        "2026-12-06T10:00:00+00:00", "2026-12-06T10:10:00+00:00"
+    )
+    state["search_status"] = {"S": "EXPIRED"}
+    db.items[(partition, "NEED_STATE")] = state
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "expiry-event-hash"}}
+    result = record_search_result(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        need_id="need-search-expired", result="FOUND",
+        evidence_reference="catalog-observation:woocommerce:product-88",
+        now=datetime(2026, 12, 6, 10, 14, tzinfo=timezone.utc),
+    )
+    assert result["search_sla_status"] == "BREACHED"
+    assert result["search_elapsed_seconds"] == 840
+    update = db.transactions[0]["TransactItems"][0]["Update"]
+    assert ":expired" in update["ExpressionAttributeValues"]
+    assert update["ExpressionAttributeValues"][":due_partition"] == {"S": "RED_CLOSED"}
+
+
+def test_non_red_need_is_excluded_from_sparse_deadline_index():
+    db = RecordingDynamo()
+    create_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        description="Reposición programada", quantity=2, unit="cajas",
+        criticality="YELLOW", now=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+    )
+    state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert "search_deadline_at" not in state
+    assert "search_due_partition" not in state
+
+
+def test_human_reprioritization_removes_deadline_index_for_non_red():
+    db = RecordingDynamo()
+    partition = "NEED#need-priority"
+    db.items[(partition, "NEED_STATE")] = {
+        "created_by": {"S": "human-1"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-1"},
+        "need_status": {"S": "OPEN"},
+        "criticality": {"S": "RED"},
+    }
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    change_criticality(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        need_id="need-priority", criticality="YELLOW",
+        now=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+    )
+    update = db.transactions[0]["TransactItems"][0]["Update"]
+    assert update["UpdateExpression"].endswith("REMOVE search_deadline_at")
+    assert update["ExpressionAttributeValues"][":due_partition"] == {"S": "NOT_RED"}
+    assert ":search_deadline" not in update["ExpressionAttributeValues"]
