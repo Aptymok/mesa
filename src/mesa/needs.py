@@ -7,7 +7,7 @@ requires a durable evidence reference.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -127,6 +127,9 @@ def create_need(
         "need_status": {"S": "OPEN"},
         "needed_by": {"S": needed_by or ""},
         "created_at": {"S": instant.isoformat()},
+        "search_started_at": {"S": instant.isoformat()},
+        "search_deadline_at": {"S": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else ""},
+        "search_status": {"S": "IN_PROGRESS"},
         "updated_at": {"S": instant.isoformat()},
     }
     head = {
@@ -144,7 +147,114 @@ def create_need(
                  "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
     ])
     return {"need_id": need_id, "criticality": criticality, "need_status": "OPEN",
-            "created_at": instant.isoformat(), "event_hash": event_hash}
+            "created_at": instant.isoformat(), "search_started_at": instant.isoformat(),
+            "search_deadline_at": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else None,
+            "search_status": "IN_PROGRESS", "event_hash": event_hash}
+
+
+def record_search_result(
+    *,
+    client: Any,
+    table_name: str,
+    actor: Actor,
+    need_id: str,
+    result: str,
+    evidence_reference: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Record a human-attested search outcome and calculate the RED ten-minute SLA."""
+    if not (actor.has_role("buyer") or actor.has_role("merchant_owner")) or actor.identity_provider != "cognito":
+        raise NeedError("An authenticated human participant is required.")
+    result = _clean(result, "result", 20).upper()
+    if result not in {"FOUND", "NOT_FOUND", "BLOCKED"}:
+        raise NeedError("result must be FOUND, NOT_FOUND, or BLOCKED.")
+    evidence_reference = _clean(evidence_reference, "evidence_reference", 500)
+    partition = f"NEED#{_clean(need_id, 'need_id', 80)}"
+    state = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}
+    }, ConsistentRead=True).get("Item")
+    head = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}
+    }, ConsistentRead=True).get("Item")
+    if not state or not head:
+        raise NeedError("Need does not exist or its evidence head is missing.")
+    _assert_need_owner(state, actor)
+    if state.get("need_status", {}).get("S") != "OPEN":
+        raise NeedError("A completed need cannot receive a search result.")
+    if state.get("search_status", {}).get("S") != "IN_PROGRESS":
+        raise NeedError("Search is already closed or was not started.")
+    started_raw = state.get("search_started_at", {}).get("S")
+    if not started_raw:
+        raise NeedError("Search start timestamp is missing.")
+    try:
+        started_at = datetime.fromisoformat(started_raw)
+    except ValueError as exc:
+        raise NeedError("Search start timestamp is invalid.") from exc
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise NeedError("Timestamp must include a timezone.")
+    instant = instant.astimezone(timezone.utc)
+    elapsed = (instant - started_at).total_seconds()
+    if elapsed < 0:
+        raise NeedError("Search result timestamp cannot precede search start.")
+    deadline_raw = state.get("search_deadline_at", {}).get("S", "")
+    if deadline_raw:
+        deadline = datetime.fromisoformat(deadline_raw)
+        sla_status = "WITHIN_SLA" if instant <= deadline else "BREACHED"
+    else:
+        sla_status = "NOT_APPLICABLE"
+    previous_hash = head.get("head_hash", {}).get("S")
+    if not previous_hash:
+        raise NeedError("Need evidence chain has no valid head.")
+    event = OperationEvent(
+        operation_id=partition,
+        event_type="NEED_SEARCH_RESULT_RECORDED",
+        epistemic_status=EpistemicStatus.DECLARED,
+        actor_id=actor.actor_id,
+        source_reference=evidence_reference,
+        occurred_at=instant,
+        payload={
+            "result": result,
+            "evidence_reference": evidence_reference,
+            "search_started_at": started_at.isoformat(),
+            "search_completed_at": instant.isoformat(),
+            "elapsed_seconds": elapsed,
+            "sla_status": sla_status,
+        },
+        previous_event_hash=previous_hash,
+    )
+    event_hash = calculate_event_hash(event, previous_hash)
+    client.transact_write_items(TransactItems=[
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
+                    "UpdateExpression": "SET search_status = :closed, search_result = :result, search_evidence_reference = :evidence, search_completed_at = :completed, search_elapsed_seconds = :elapsed, search_sla_status = :sla, updated_at = :updated",
+                    "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND search_status = :in_progress",
+                    "ExpressionAttributeValues": {
+                        ":closed": {"S": "CLOSED"}, ":result": {"S": result},
+                        ":evidence": {"S": evidence_reference}, ":completed": {"S": instant.isoformat()},
+                        ":elapsed": {"N": str(elapsed)}, ":sla": {"S": sla_status},
+                        ":updated": {"S": instant.isoformat()}, ":actor": {"S": actor.actor_id},
+                        ":owner_role": {"S": state["owner_role"]["S"]},
+                        ":owner_org": {"S": state.get("owner_organization_id", {}).get("S", "")},
+                        ":open": {"S": "OPEN"}, ":in_progress": {"S": "IN_PROGRESS"},
+                    }}},
+        {"Update": {"TableName": table_name,
+                    "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}},
+                    "UpdateExpression": "SET head_hash = :new_hash, last_event_id = :event_id",
+                    "ConditionExpression": "head_hash = :previous",
+                    "ExpressionAttributeValues": {
+                        ":new_hash": {"S": event_hash}, ":event_id": {"S": event.event_id},
+                        ":previous": {"S": previous_hash},
+                    }}},
+        {"Put": {"TableName": table_name, "Item": _event_item(event, event_hash),
+                 "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+    ])
+    return {
+        "need_id": need_id, "search_status": "CLOSED", "search_result": result,
+        "search_started_at": started_at.isoformat(), "search_completed_at": instant.isoformat(),
+        "search_elapsed_seconds": elapsed, "search_sla_status": sla_status,
+        "evidence_reference": evidence_reference, "event_hash": event_hash,
+    }
 
 
 def change_criticality(
