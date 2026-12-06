@@ -189,10 +189,17 @@ The following need-management backend paths are now committed on `main`:
 
 Each need is stored in the existing DynamoDB evidence table under its own partition. Creation and state transitions use conditional DynamoDB transactions and append-only hash-linked events. The service records a completion evidence reference, but the current endpoint does not independently validate that reference against a merchant fulfillment system. Therefore the green/completed state is currently a human declaration with a supplied evidence reference, not independently verified fulfillment.
 
-**Not yet implemented:** the 10-minute RED discovery scheduler/SLA measurement; delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
+**Not yet implemented:** the automated RED discovery worker and deadline monitor (the current backend records the search start, computes elapsed time when a result is submitted, and marks the 10-minute SLA as met or breached); delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
 
 
 Need criticality tests were added in `tests/test_needs.py` for human-only creation, rejection of agent actors, rejection of GREEN as a priority, owner-only reprioritization, and conditional evidence-chain updates. The new test file has not yet been observed in a completed CI run.
+
+
+### RED search timing — 6 December 2026
+
+A RED need now starts a ten-minute search measurement window at creation. The persisted need record includes the start time, deadline, and an in-progress state. A human owner can submit one search outcome (`FOUND`, `NOT_FOUND`, or `BLOCKED`) with an evidence reference through `POST /needs/{needId}/search-result`. MESA calculates elapsed seconds and records whether the result was within the ten-minute RED window or breached it. The result, timing, evidence reference, and event hash are appended atomically to the need's evidence chain. A human reprioritization restarts the measurement window; a new ten-minute deadline applies only when the selected criticality is RED.
+
+**Boundary:** this is currently an evidence-backed measurement and recording path, not an autonomous product-search worker or an automatic deadline alert. A result is submitted by the authenticated human owner; agent identity and execution authority for this workflow have not been connected. The endpoint does not query Shopify/WooCommerce by itself, and no inventory or supplier result is generated. ORANGE/YELLOW scheduling, automatic SLA sweeps, and courier/delivery estimation remain open.
 
 
 ## Dual-role participant accounts
