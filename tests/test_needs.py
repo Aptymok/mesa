@@ -323,3 +323,51 @@ def test_human_reprioritization_removes_deadline_index_for_non_red():
     assert update["UpdateExpression"].endswith("REMOVE search_deadline_at")
     assert update["ExpressionAttributeValues"][":due_partition"] == {"S": "NOT_RED"}
     assert ":search_deadline" not in update["ExpressionAttributeValues"]
+
+
+def test_need_persists_human_declared_currency_and_unit_price_limit():
+    db = RecordingDynamo()
+    result = create_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        description="Falta jamón", quantity=15, unit="kg", criticality="RED",
+        currency="mxn", maximum_unit_price="125.50",
+        now=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+    )
+    state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    event = db.transactions[0]["TransactItems"][2]["Put"]["Item"]
+    assert state["currency"] == {"S": "MXN"}
+    assert state["maximum_unit_price"] == {"S": "125.50"}
+    assert '"currency":"MXN"' in event["payload_json"]["S"]
+    assert '"maximum_unit_price":"125.50"' in event["payload_json"]["S"]
+    assert result["criticality"] == "RED"
+
+
+@pytest.mark.parametrize("currency,limit", [
+    (None, "100"),
+    ("MXN", "0"),
+    ("MXN", "-1"),
+    ("MXN", "NaN"),
+    ("MXN", "Infinity"),
+    ("MEX", "100"),
+])
+def test_invalid_need_purchase_constraints_are_rejected(currency, limit):
+    db = RecordingDynamo()
+    with pytest.raises(NeedError):
+        create_need(
+            client=db, table_name="mesa-operation-events", actor=human(),
+            description="Falta jamón", quantity=15, unit="kg", criticality="RED",
+            currency=currency, maximum_unit_price=limit,
+        )
+    assert db.transactions == []
+
+
+def test_need_may_declare_currency_without_price_ceiling():
+    db = RecordingDynamo()
+    create_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        description="Falta jamón", quantity=15, unit="kg", criticality="YELLOW",
+        currency="MXN",
+    )
+    state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert state["currency"] == {"S": "MXN"}
+    assert "maximum_unit_price" not in state
