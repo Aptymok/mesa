@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
-from mesa.needs import NeedError, change_criticality, complete_need, create_need
+from mesa.needs import NeedError, change_criticality, complete_need, create_need, record_search_result
 
 
 def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -96,4 +96,29 @@ def complete_need_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_nam
         return _response(409, {"error": "need_completion_rejected", "detail": str(exc)})
     except Exception:
         return _response(409, {"error": "need_completion_not_durably_completed"})
+    return _response(200, result)
+
+
+
+def record_need_search_result_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
+    """Record a search result from the authenticated human who owns the need."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_human_required"})
+    params = event.get("pathParameters")
+    need_id = params.get("needId") if isinstance(params, dict) else None
+    if not isinstance(need_id, str) or not need_id:
+        return _response(400, {"error": "need_id_required"})
+    try:
+        body = _body(event)
+        result = record_search_result(
+            client=dynamodb, table_name=table_name, actor=actor,
+            need_id=need_id, result=body.get("result"),
+            evidence_reference=body.get("evidence_reference"),
+        )
+    except NeedError as exc:
+        return _response(409, {"error": "search_result_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(409, {"error": "search_result_not_durably_recorded"})
     return _response(200, result)
