@@ -156,3 +156,29 @@ def test_completion_requires_owner_scope_and_persists_human_declaration():
     state_update = db.transactions[0]["TransactItems"][0]["Update"]
     assert "owner_role = :owner_role" in state_update["ConditionExpression"]
     assert state_update["ExpressionAttributeValues"][":owner_org"] == {"S": "merchant-1"}
+
+
+def test_dual_role_buyer_need_does_not_inherit_merchant_organization():
+    db = RecordingDynamo()
+    dual_role_buyer = Actor(
+        actor_id="human-dual",
+        role="buyer",
+        verified_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        contact_reference="dual@example.test",
+        organization_id="merchant-1",
+        identity_provider="cognito",
+        roles=frozenset({"buyer", "merchant_owner"}),
+    )
+    create_need(
+        client=db,
+        table_name="mesa-operation-events",
+        actor=dual_role_buyer,
+        description="Falta jamón",
+        quantity=15,
+        unit="kg",
+        criticality="RED",
+        now=datetime(2026, 12, 5, tzinfo=timezone.utc),
+    )
+    state_put = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert state_put["owner_role"] == {"S": "buyer"}
+    assert state_put["owner_organization_id"] == {"S": ""}
