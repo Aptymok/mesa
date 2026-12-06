@@ -128,10 +128,12 @@ def create_need(
         "needed_by": {"S": needed_by or ""},
         "created_at": {"S": instant.isoformat()},
         "search_started_at": {"S": instant.isoformat()},
-        "search_deadline_at": {"S": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else ""},
         "search_status": {"S": "IN_PROGRESS"},
         "updated_at": {"S": instant.isoformat()},
     }
+    if criticality == "RED":
+        state["search_deadline_at"] = {"S": (instant + timedelta(minutes=10)).isoformat()}
+        state["search_due_partition"] = {"S": "RED_ACTIVE"}
     head = {
         "operation_id": {"S": partition},
         "record_key": {"S": "NEED_HEAD"},
@@ -227,10 +229,11 @@ def record_search_result(
     client.transact_write_items(TransactItems=[
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
-                    "UpdateExpression": "SET search_status = :closed, search_result = :result, search_evidence_reference = :evidence, search_completed_at = :completed, search_elapsed_seconds = :elapsed, search_sla_status = :sla, updated_at = :updated",
-                    "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND search_status = :in_progress",
+                    "UpdateExpression": "SET search_status = :closed, search_due_partition = :due_partition, search_result = :result, search_evidence_reference = :evidence, search_completed_at = :completed, search_elapsed_seconds = :elapsed, search_sla_status = :sla, updated_at = :updated",
+                    "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND (search_status = :in_progress OR search_status = :expired)",
                     "ExpressionAttributeValues": {
-                        ":closed": {"S": "CLOSED"}, ":result": {"S": result},
+                        ":closed": {"S": "CLOSED"}, ":due_partition": {"S": "RED_CLOSED"},
+                        ":expired": {"S": "EXPIRED"}, ":result": {"S": result},
                         ":evidence": {"S": evidence_reference}, ":completed": {"S": instant.isoformat()},
                         ":elapsed": {"N": str(elapsed)}, ":sla": {"S": sla_status},
                         ":updated": {"S": instant.isoformat()}, ":actor": {"S": actor.actor_id},
@@ -302,15 +305,20 @@ def change_criticality(
         previous_event_hash=previous_hash,
     )
     event_hash = calculate_event_hash(event, previous_hash)
+    if criticality == "RED":
+        priority_update = "SET criticality = :priority, search_started_at = :search_started, search_deadline_at = :search_deadline, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated"
+    else:
+        priority_update = "SET criticality = :priority, search_started_at = :search_started, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated REMOVE search_deadline_at"
     client.transact_write_items(TransactItems=[
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
-                    "UpdateExpression": "SET criticality = :priority, search_started_at = :search_started, search_deadline_at = :search_deadline, search_status = :search_status, updated_at = :updated",
+                    "UpdateExpression": priority_update,
                     "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND criticality = :previous",
                     "ExpressionAttributeValues": {
                         ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
                         ":search_started": {"S": instant.isoformat()},
-                        ":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else ""},
+                        ":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat()} if criticality == "RED" else {"S": ""},
+                        ":due_partition": {"S": "RED_ACTIVE" if criticality == "RED" else "NOT_RED"},
                         ":search_status": {"S": "IN_PROGRESS"},
                         ":actor": {"S": actor.actor_id}, ":open": {"S": "OPEN"},
                         ":owner_role": {"S": owner_role}, ":owner_org": {"S": owner_organization_id},
