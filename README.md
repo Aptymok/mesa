@@ -189,10 +189,10 @@ The following need-management backend paths are now committed on `main`:
 
 Each need is stored in the existing DynamoDB evidence table under its own partition. Creation and state transitions use conditional DynamoDB transactions and append-only hash-linked events. The service records a completion evidence reference, but the current endpoint does not independently validate that reference against a merchant fulfillment system. Therefore the green/completed state is currently a human declaration with a supplied evidence reference, not independently verified fulfillment.
 
-**Not yet implemented:** the automated RED discovery worker and deadline monitor (the current backend records the search start, computes elapsed time when a result is submitted, and marks the 10-minute SLA as met or breached); delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
+**Not yet implemented:** the automated RED catalog-discovery worker (the deadline monitor is implemented in CDK but not deployed); delivery and courier time/cost estimation; ORANGE/YELLOW scheduling; connected-store credential onboarding; catalog prospect discovery and invitation flow; cross-store product aggregation; catalog refresh/price-history lifecycle; write-capable Shopify/WooCommerce operations such as stock reservation or decrement; and the web interface. Existing commerce adapters remain read-only. No real store or supplier has been connected.
 
 
-Need criticality tests were added in `tests/test_needs.py` for human-only creation, rejection of agent actors, rejection of GREEN as a priority, owner-only reprioritization, and conditional evidence-chain updates. The new test file has not yet been observed in a completed CI run.
+Need criticality tests were added in `tests/test_needs.py` for human-only creation, rejection of agent actors, rejection of GREEN as a priority, owner-only reprioritization, and conditional evidence-chain updates. The need-management regression tests, including RED deadline handling and human-only criticality changes, are included in the successful CI run 220 described below.
 
 
 ### RED search timing — 6 December 2026
@@ -232,3 +232,8 @@ The authenticated `POST /needs` endpoint accepts the optional fields `currency` 
 ```
 
 The price ceiling must be sent as a decimal string to avoid binary floating-point rounding. These optional constraints are persisted with the need declaration; the endpoint does not query stores or authorize spending.
+
+
+## Latest CI observation — 6 December 2026 (Need purchase constraints)
+
+GitHub Actions run 220 (`47631016028`) for commit `2957c2bf5404f321f2c87430ae68e94d19759d42fad44c0eb1501e55cce1c927` completed successfully. All 91 Python tests passed in 0.10 seconds, and AWS CDK synthesis succeeded. The run includes the optional need currency and unit-price ceiling fields, validation against invalid or floating-point price input, and existing deadline-monitor regression coverage. This verifies code, tests, and infrastructure synthesis only; AWS resources remain undeployed, and no live merchant catalog search has been exercised.
