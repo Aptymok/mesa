@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from mesa.contracts import Actor
-from mesa.needs import NeedError, change_criticality, complete_need, create_need
+from mesa.needs import NeedError, change_criticality, complete_need, create_need, record_search_result
 
 
 class RecordingDynamo:
@@ -182,3 +182,87 @@ def test_dual_role_buyer_need_does_not_inherit_merchant_organization():
     state_put = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
     assert state_put["owner_role"] == {"S": "buyer"}
     assert state_put["owner_organization_id"] == {"S": ""}
+
+
+
+def test_red_need_starts_ten_minute_search_window():
+    db = RecordingDynamo()
+    started = datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc)
+    result = create_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        description="Falta hielo", quantity=4, unit="bolsas", criticality="RED",
+        now=started,
+    )
+    state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    assert state["search_started_at"] == {"S": started.isoformat()}
+    assert state["search_deadline_at"] == {"S": "2026-12-06T10:10:00+00:00"}
+    assert state["search_status"] == {"S": "IN_PROGRESS"}
+    assert result["search_deadline_at"] == "2026-12-06T10:10:00+00:00"
+
+
+def _search_state(started_at, deadline_at):
+    return {
+        "created_by": {"S": "human-1"},
+        "owner_role": {"S": "merchant_owner"},
+        "owner_organization_id": {"S": "merchant-1"},
+        "need_status": {"S": "OPEN"},
+        "criticality": {"S": "RED"},
+        "search_status": {"S": "IN_PROGRESS"},
+        "search_started_at": {"S": started_at},
+        "search_deadline_at": {"S": deadline_at},
+    }
+
+
+def test_search_result_records_elapsed_time_and_meets_red_sla():
+    db = RecordingDynamo()
+    partition = "NEED#need-search-fast"
+    db.items[(partition, "NEED_STATE")] = _search_state(
+        "2026-12-06T10:00:00+00:00", "2026-12-06T10:10:00+00:00"
+    )
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    result = record_search_result(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        need_id="need-search-fast", result="FOUND",
+        evidence_reference="catalog-observation:shopify:variant-123",
+        now=datetime(2026, 12, 6, 10, 9, tzinfo=timezone.utc),
+    )
+    assert result["search_elapsed_seconds"] == 540
+    assert result["search_sla_status"] == "WITHIN_SLA"
+    assert result["search_result"] == "FOUND"
+    assert len(db.transactions[0]["TransactItems"]) == 3
+    event_put = db.transactions[0]["TransactItems"][2]["Put"]["Item"]
+    assert event_put["event_type"] == {"S": "NEED_SEARCH_RESULT_RECORDED"}
+
+
+def test_search_result_records_sla_breach_without_rewriting_history():
+    db = RecordingDynamo()
+    partition = "NEED#need-search-late"
+    db.items[(partition, "NEED_STATE")] = _search_state(
+        "2026-12-06T10:00:00+00:00", "2026-12-06T10:10:00+00:00"
+    )
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    result = record_search_result(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        need_id="need-search-late", result="NOT_FOUND",
+        evidence_reference="search-log:run-456",
+        now=datetime(2026, 12, 6, 10, 12, tzinfo=timezone.utc),
+    )
+    assert result["search_elapsed_seconds"] == 720
+    assert result["search_sla_status"] == "BREACHED"
+
+
+def test_search_result_cannot_be_recorded_twice():
+    db = RecordingDynamo()
+    partition = "NEED#need-search-closed"
+    state = _search_state("2026-12-06T10:00:00+00:00", "2026-12-06T10:10:00+00:00")
+    state["search_status"] = {"S": "CLOSED"}
+    db.items[(partition, "NEED_STATE")] = state
+    db.items[(partition, "NEED_HEAD")] = {"head_hash": {"S": "previous-hash"}}
+    with pytest.raises(NeedError, match="already closed"):
+        record_search_result(
+            client=db, table_name="mesa-operation-events", actor=human(),
+            need_id="need-search-closed", result="FOUND",
+            evidence_reference="search-log:run-789",
+            now=datetime(2026, 12, 6, 10, 5, tzinfo=timezone.utc),
+        )
+    assert db.transactions == []
