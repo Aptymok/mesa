@@ -371,3 +371,14 @@ def test_need_may_declare_currency_without_price_ceiling():
     state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
     assert state["currency"] == {"S": "MXN"}
     assert "maximum_unit_price" not in state
+
+
+def test_need_price_ceiling_rejects_json_number_to_avoid_float_rounding():
+    db = RecordingDynamo()
+    with pytest.raises(NeedError, match="decimal string"):
+        create_need(
+            client=db, table_name="mesa-operation-events", actor=human(),
+            description="Falta jamón", quantity=15, unit="kg", criticality="RED",
+            currency="MXN", maximum_unit_price=125.50,
+        )
+    assert db.transactions == []
