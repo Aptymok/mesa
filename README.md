@@ -209,3 +209,10 @@ A RED need now starts a ten-minute search measurement window at creation. The pe
 A single Cognito participant may hold both the buyer and merchant-owner roles, bound to the merchant organization assigned by an administrator. Endpoint authorization checks the required role independently; a role on the account does not grant the other role's permissions to an action. When a dual-role participant creates a need, the request must explicitly identify whether they are acting as a buyer or as the merchant owner. New accounts without an assigned merchant-owner role retain the default buyer capability.
 
 The role resolver and API checks have been updated for this model. Regression coverage was updated for the dual-role identity; a completed CI run containing all latest role changes is still pending.
+
+
+### Need purchase constraints — 6 December 2026
+
+Human need declarations now optionally retain a three-letter currency code and a maximum unit-price ceiling. If a ceiling is supplied, currency is mandatory and the ceiling must be a finite positive decimal string. Both values are written into the initial need state and the hash-linked `NEED_CREATED` event in the same DynamoDB transaction. A need may also declare currency without a price ceiling.
+
+These fields are buyer-declared constraints, not a provider price observation, budget approval, merchant offer, or purchase authorization. They do not change the human-only criticality rule and do not initiate a catalog query. They establish the minimum structured purchasing context needed for the next integration step. No currency conversion or delivery/urgency/courier cost is inferred.
