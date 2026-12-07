@@ -12,9 +12,9 @@
   }
 
   async function accessToken() {
-    if (!session || typeof session.getAccessToken !== "function") return null;
+    if (!session || typeof session.getIdToken !== "function") return null;
     try {
-      const token = await session.getAccessToken();
+      const token = await session.getIdToken();
       return typeof token === "string" && token.length ? token : null;
     } catch {
       return null;
@@ -32,7 +32,7 @@
   }
 
   function updateActionAvailability() {
-    const ready = Boolean(apiBase() && session && typeof session.getAccessToken === "function");
+    const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
     byId("load-passport").disabled = !ready;
     byId("request-lock").textContent = ready ? "Authenticated actions are enabled" : "Sign-in and API connection required";
