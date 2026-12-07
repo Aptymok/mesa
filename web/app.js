@@ -4,7 +4,7 @@
   const config = window.MESA_CONFIG || {};
   const session = window.MESA_SESSION || null;
   const byId = (id) => document.getElementById(id);
-  const views = ["overview", "requests", "passport"];
+  const views = ["overview", "requests", "merchant", "passport"];
   let healthState = "unknown";
 
   function apiBase() {
@@ -61,7 +61,7 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.view === name);
     });
-    const labels = { overview: "Overview", requests: "Requests", passport: "Operation passport" };
+    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Operation passport" };
     byId("breadcrumb-current").textContent = labels[name];
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
