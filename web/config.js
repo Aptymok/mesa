@@ -9,7 +9,7 @@ window.MESA_CONFIG = Object.freeze({
 /*
  * Authentication bridge contract:
  * A future Cognito Hosted UI integration may provide
- * window.MESA_SESSION.getAccessToken() and window.MESA_SESSION.getActor().
+ * window.MESA_SESSION.getIdToken() and window.MESA_SESSION.getActor().
  * The token must remain in memory; do not write it to localStorage.
  * No role can be selected by the interface.
  */
