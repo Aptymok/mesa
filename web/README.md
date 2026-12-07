@@ -28,7 +28,7 @@ Set the public, non-secret values in `config.js` after deployment:
 - `apiBaseUrl`: API Gateway stage URL.
 - `cognitoHostedUiUrl`, `userPoolId`, `userPoolClientId`: Cognito public identifiers/domain.
 
-A future hosted sign-in integration may expose `window.MESA_SESSION.getAccessToken()`. The returned Cognito token is held in memory and sent in the API Gateway `Authorization` header. Never put provider secrets or tokens in `config.js`, source control, or local storage.
+A future hosted sign-in integration may expose `window.MESA_SESSION.getIdToken()`. The returned Cognito token is held in memory and sent in the API Gateway `Authorization` header. Never put provider secrets or tokens in `config.js`, source control, or local storage.
 
 The API Gateway currently has no configured browser CORS policy. Before hosting this frontend on a different origin, configure a narrow allow-list for the actual frontend origin and the required methods/headers. Do not use wildcard origins with authenticated requests.
 
