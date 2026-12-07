@@ -28,7 +28,7 @@
       </nav>
       <div class="sidebar-divider"></div>
       <div class="workspace-label">PARTICIPATION</div>
-      <div class="nav-item nav-item-static"><span class="nav-icon">⌂</span><span>Merchant workspace</span><span class="nav-lock">Setup</span></div>
+      <button class="nav-item" data-view="merchant"><span class="nav-icon">⌂</span><span>Merchant workspace</span><span class="nav-lock">Setup</span></button>
       <div class="sidebar-bottom">
         <div class="connection-card">
           <span class="connection-dot" id="connection-dot"></span>
@@ -101,6 +101,21 @@
             <div class="notice-box"><strong>Nothing is purchased yet.</strong><p>Creating a request does not reserve inventory, accept an offer, or create a payment obligation.</p></div>
           </aside>
         </div>
+      </section>
+
+      <section class="view" id="view-merchant" aria-labelledby="merchant-title" hidden>
+        <div class="page-heading">
+          <div><div class="eyebrow">MERCHANT WORKSPACE <span>·</span> 04</div><h1 id="merchant-title">Your store, your authority.</h1><p class="page-subtitle">Connect a real catalog, review each request and confirm the terms you are willing to offer.</p></div>
+          <span class="stage-chip"><span class="state-indicator state-amber"></span> Onboarding not connected</span>
+        </div>
+        <div class="merchant-intro"><div><div class="eyebrow">MERCHANT CONTROL</div><h2>MESA reads with permission. You decide what becomes an offer.</h2><p>Catalog availability is an observation. Only an authorized merchant participant can confirm price, quantity, conditions and validity as a commercial offer.</p></div><div class="merchant-lock"><span class="state-indicator state-amber"></span><strong>Setup required</strong><small>No merchant identity or store credentials are connected.</small></div></div>
+        <div class="merchant-grid">
+          <article class="merchant-step"><div class="merchant-step-top"><span>01 / IDENTITY</span><span class="state-pill state-pill-muted">NOT CONFIGURED</span></div><h3>Merchant account</h3><p>Requires a deployed Cognito merchant-owner identity and an administrator-assigned merchant binding.</p><span class="step-requirement">Authority source · Cognito</span></article>
+          <article class="merchant-step"><div class="merchant-step-top"><span>02 / CATALOG</span><span class="state-pill state-pill-muted">NOT CONNECTED</span></div><h3>Store connection</h3><p>Shopify and WooCommerce read-only adapters exist in the backend. Merchant onboarding and credential management are not available yet.</p><span class="step-requirement">Permission · Read-only catalog access</span></article>
+          <article class="merchant-step"><div class="merchant-step-top"><span>03 / OFFER</span><span class="state-pill state-pill-muted">NOT AVAILABLE</span></div><h3>Review and confirm</h3><p>Review the observed source, price, stock signal and timestamp. Confirm an exact offer only when the merchant endpoint and evidence chain are available.</p><span class="step-requirement">Authority · Merchant confirmation</span></article>
+          <article class="merchant-step"><div class="merchant-step-top"><span>04 / PAYMENT</span><span class="state-pill state-pill-muted">NOT CONFIGURED</span></div><h3>Payment account consent</h3><p>Destination-account consent is separate, explicit and revocable. It cannot be inferred from a store connection.</p><span class="step-requirement">Authority · Merchant owner</span></article>
+        </div>
+        <div class="merchant-boundary"><strong>Why these steps are not clickable yet</strong><p>The backend does not expose merchant catalog onboarding or a user-facing credential lifecycle. MESA will not show a connected store, inventory, offer or payment account until those records exist and can be verified.</p></div>
       </section>
 
       <section class="view" id="view-passport" aria-labelledby="passport-title" hidden>
