@@ -6,6 +6,7 @@ only previously validated public HTTPS URLs are accepted by the registry.
 from __future__ import annotations
 
 import json
+import hashlib
 import socket
 import ssl
 import urllib.error
@@ -242,11 +243,18 @@ class MCPRuntime:
         result = _rpc_result(response, 3)
         safe_result = {"isError": result.get("isError") is True,
                        "content": result.get("content", [])}
+        arguments_hash = hashlib.sha256(json.dumps(
+            dict(arguments), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            allow_nan=False).encode("utf-8")).hexdigest()
+        result_hash = hashlib.sha256(json.dumps(
+            safe_result, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+            allow_nan=False).encode("utf-8")).hexdigest()
         self.trace_writer(owner_id=owner_id, operation_id=operation_id,
                           connector_id=connector_id, server_version=stored_server.get("server_version", {}).get("S", "NOT_REPORTED"),
                           protocol_version=stored_server.get("negotiated_protocol", {}).get("S", "NOT_REPORTED"),
                           event_type="MCP_TOOL_CALL",
                           payload={"tool_name": tool_name, "principal_type": principal_type,
                                    "principal_id": principal_id, "arguments": dict(arguments),
-                                   "result": safe_result})
+                                   "arguments_sha256": arguments_hash,
+                                   "result": safe_result, "result_sha256": result_hash})
         return safe_result
