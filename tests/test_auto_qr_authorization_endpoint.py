@@ -81,7 +81,7 @@ def test_buyer_authorization_endpoint_issues_qr_from_persisted_consent_without_o
     assert response["statusCode"] == 201
     assert body["qr_issuance"]["status"] == "QR_CREATED"
     assert captured["merchant_owner_actor_id"] == "owner-1"
-    assert captured["merchant_owner"] is None
+    assert "merchant_owner" not in captured
     assert captured["merchant_account_consent_id"] == "consent-1"
 
 
