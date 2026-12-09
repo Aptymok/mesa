@@ -425,7 +425,7 @@ def create_merchant_account_consent_endpoint(
     amount_scope = payload.get("amount")
     currency_scope = payload.get("currency")
     expires_text = payload.get("expires_at")
-    if not all(isinstance(value, str) and value.strip() for value in (consent_id, bank_account_id, legal_name, operation_id_scope, offer_id_scope, currency_scope, expires_text)):
+    if not all(isinstance(value, str) and value.strip() for value in (consent_id, bank_account_id, legal_name, operation_id_scope, offer_id_scope, amount_scope, currency_scope, expires_text)):
         return _response(400, {"error": "consent_and_exact_offer_scope_required"})
     try:
         expires_at = datetime.fromisoformat(expires_text)
