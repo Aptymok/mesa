@@ -145,6 +145,9 @@ def list_needs_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: 
         for item in result.get("Items", []):
             needs.append({
                 "need_id": item.get("need_id", {}).get("S", ""),
+                "operation_id": item.get("linked_operation_id", {}).get("S", ""),
+                "operation_link_status": item.get("operation_link_status", {}).get("S", "NOT_LINKED"),
+                "coordination_lane": item.get("coordination_lane", {}).get("S", "NOT_REPORTED"),
                 "description": item.get("description", {}).get("S", ""),
                 "quantity": item.get("quantity", {}).get("N", ""),
                 "unit": item.get("unit", {}).get("S", ""),
