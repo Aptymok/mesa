@@ -109,3 +109,14 @@ def test_passport_access_audit_is_durably_written_with_allow_or_deny():
     assert result["decision"] == "DENY"
     assert store.items[0]["operation_id"]["S"] == "ACCESS_AUDIT#op-9"
     assert store.items[0]["event_type"]["S"] == "PASSPORT_ACCESS_AUDITED"
+
+
+def test_sanitize_trace_redacts_structured_phone_and_contact_fields():
+    result = sanitize_trace({
+        "phone_number": "+52 449 123 4567",
+        "mobile": "449-123-4567",
+        "contact": {"telephone": "4491234567"},
+    })
+    assert result["phone_number"] == "[REDACTED_CONTACT]"
+    assert result["mobile"] == "[REDACTED_CONTACT]"
+    assert result["contact"]["telephone"] == "[REDACTED_CONTACT]"
