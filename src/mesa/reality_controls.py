@@ -18,7 +18,7 @@ _SECRET_KEY = re.compile(
 )
 _SECRET_TEXT = re.compile(
     r"(?i)(?:bearer\s+)[A-Za-z0-9._~+/=-]+|"
-    r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|webhook[_-]?secret|password|authorization)\s*[:=]\s*[\"']?[^\s,\"';]+|"
+    r"[\"']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|webhook[_-]?secret|password|authorization)[\"']?\s*[:=]\s*[\"']?[^\s,\"';}]+|"
     r"((?:sk|pk|whsec|shpat|ck|cs)_[A-Za-z0-9_-]{12,})"
 )
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
