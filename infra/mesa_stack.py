@@ -363,10 +363,19 @@ class MesaStack(Stack):
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
-        connectors.add_resource("mcp").add_method(
+        mcp_connector = connectors.add_resource("mcp")
+        mcp_connector.add_method(
             "POST",
             integration,
             authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        mcp_connector.add_resource("handshake").add_method(
+            "POST", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        mcp_connector.add_resource("call").add_method(
+            "POST", integration, authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
