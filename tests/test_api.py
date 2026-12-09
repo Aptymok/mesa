@@ -200,7 +200,7 @@ def test_catalog_assessment_uses_authenticated_merchant_secret_and_never_authori
     assert response["statusCode"] == 200
     assert secrets.requested_secret == "mesa/merchants/merchant-1/store-connection"
     assert observed["shop_domain"] == "merchant-one.myshopify.com"
-    assert observed["initiated_by"] == "buyer-123" or observed["initiated_by"] == "buyer-123"
+    assert observed["initiated_by"] == "buyer-123"
     assert observed["merchant_id"] == "merchant-1"
     assert body["merchant_confirmation_required"] is True
     assert body["offer_created"] is False
