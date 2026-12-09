@@ -84,3 +84,44 @@ def test_passport_exposes_declared_buyer_request_from_state():
     assert passport["state"]["request_notes"] == "Entrega viernes"
     assert passport["state"]["operation_status"] == "REQUESTED"
     assert passport["state"]["epistemic_status"] == "DECLARED"
+
+
+def test_passport_exposes_store_identity_from_observed_catalog_event():
+    import json
+    from mesa.passport import build_operation_passport
+    operation_id = "op-store-passport"
+    occurred_at = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    event_record = OperationEvent(
+        event_id="store-event-1", operation_id=operation_id,
+        event_type="CATALOG_OBSERVATIONS", epistemic_status=EpistemicStatus.OBSERVED,
+        actor_id="buyer-1", source_reference="shopify:store.example",
+        occurred_at=occurred_at,
+        payload={"store": {"merchant_id": "merchant-1", "store_url": "https://store.example",
+                           "store_id": "NOT_REPORTED_BY_PROVIDER", "platform": "shopify",
+                           "api_version": "2026-10"}},
+    )
+    digest = calculate_event_hash(event_record, None)
+    event_item = {
+        "operation_id": {"S": operation_id}, "record_key": {"S": "EVENT#store-event-1"},
+        "event_id": {"S": "store-event-1"}, "event_type": {"S": "CATALOG_OBSERVATIONS"},
+        "epistemic_status": {"S": "OBSERVED"}, "actor_id": {"S": "buyer-1"},
+        "source_reference": {"S": "shopify:store.example"},
+        "occurred_at": {"S": occurred_at.isoformat()},
+        "payload_json": {"S": json.dumps(event_record.payload)},
+        "previous_event_hash": {"S": ""}, "event_hash": {"S": digest},
+    }
+    items = [
+        {"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"},
+         "operation_status": {"S": "IN_RESEARCH"}},
+        {"operation_id": {"S": operation_id}, "record_key": {"S": "HEAD"},
+         "head_hash": {"S": digest}, "last_event_id": {"S": "store-event-1"}},
+        event_item,
+    ]
+    class Dynamo:
+        def query(self, **kwargs):
+            key = kwargs["ExpressionAttributeValues"][":operation_id"]["S"]
+            return {"Items": items if key == operation_id else []}
+    passport = build_operation_passport(client=Dynamo(), table_name="mesa", operation_id=operation_id)
+    assert passport["event_chain_status"] == "VALID"
+    assert passport["store_observations"][0]["platform"] == "shopify"
+    assert passport["store_observations"][0]["store_id"] == "NOT_REPORTED_BY_PROVIDER"
