@@ -305,3 +305,46 @@ def test_fulfillment_completion_rejects_merchant_owner(monkeypatch):
     event["pathParameters"] = {"operationId": "op-1", "fulfillmentId": "ful-1"}
     response = api.confirm_operation_fulfillment_endpoint(event, dynamodb=object(), table_name="mesa")
     assert response["statusCode"] == 403
+
+
+def test_connector_discovery_is_metadata_only(monkeypatch):
+    import json
+    import mesa.api as api
+    from types import SimpleNamespace
+    monkeypatch.setattr(api, "discover_connector_url", lambda url: SimpleNamespace(
+        normalized_url="https://shop.myshopify.com", host="shop.myshopify.com",
+        provider_hint="shopify", required_setup=("merchant_owner_consent", "catalog.read"),
+        discovery_status="METADATA_ONLY",
+    ))
+    event = participant_event(groups=["buyers"])
+    event["body"] = json.dumps({"url": "https://shop.myshopify.com"})
+    response = api.discover_connector_endpoint(event)
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["connection_created"] is False
+    assert body["credentials_accessed"] is False
+
+def test_mcp_registration_requires_explicit_consent_and_records_pending_state(monkeypatch):
+    import json
+    import mesa.api as api
+    observed = {}
+    class Hub:
+        def __init__(self, **kwargs): observed["table_name"] = kwargs["table_name"]
+        def register_mcp_server(self, **kwargs):
+            observed.update(kwargs)
+            if not kwargs["human_consent_confirmed"]:
+                raise api.ConnectorError("consent required")
+            return {"connector_id": "connector-1", "status": "PENDING_VERIFICATION",
+                    "server_url": kwargs["server_url"], "epistemic_status": "DECLARED"}
+    monkeypatch.setattr(api, "ConnectorHub", Hub)
+    event = participant_event(groups=["buyers"])
+    event["body"] = json.dumps({
+        "server_name": "supplier-mcp", "server_url": "https://mcp.example.test",
+        "scopes": ["catalog.read"], "human_consent_confirmed": True,
+    })
+    response = api.register_mcp_server_endpoint(event, dynamodb=object(), table_name="mesa")
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 201
+    assert body["protocol_handshake"] == "NOT_PERFORMED"
+    assert body["tool_execution_authorized"] is False
+    assert observed["owner_id"] == "buyer-123"
