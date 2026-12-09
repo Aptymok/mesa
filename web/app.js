@@ -270,7 +270,9 @@
     const formReady = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("confirm-offer").disabled = !formReady || !proposal.offer;
     byId("authorize-account").disabled = !formReady || Boolean(activeConsent);
-    byId("create-payment-qr").disabled = !formReady || !paymentProposal.buyer_authorization_id || !paymentProposal.merchant_account_consent_id;
+    const paymentConnectionStatus = data.merchant_payment_connection_status || "UNKNOWN";
+    const paymentConnectionReady = ["CONNECTED", "NOT_OBSERVED"].includes(paymentConnectionStatus);
+    byId("create-payment-qr").disabled = !formReady || !paymentProposal.buyer_authorization_id || !paymentProposal.merchant_account_consent_id || !paymentConnectionReady;
     if (paymentProposal.buyer_authorization_id) byId("qr-authorization-id").value = paymentProposal.buyer_authorization_id;
     if (paymentProposal.merchant_account_consent_id) byId("qr-consent-id").value = paymentProposal.merchant_account_consent_id;
     if (paymentProposal.payment_concept) byId("qr-concept").value = paymentProposal.payment_concept;
@@ -286,7 +288,8 @@
       ["FULFILLMENT STATUS", data.fulfillment_status || "Not supplied"],
       ["EPISTEMIC STATUS", data.epistemic_status || "Not supplied"],
       ["EVENT COUNT", Array.isArray(data.events) ? data.events.length : "Not supplied"],
-      ["CHAIN VALIDATION", data.chain_valid === true ? "Valid" : data.chain_valid === false ? "Contradicted" : "Not supplied"]
+      ["CHAIN VALIDATION", data.chain_valid === true ? "Valid" : data.chain_valid === false ? "Contradicted" : "Not supplied"],
+      ["MERCHANT PEY CONNECTION", data.merchant_payment_connection_status || "NOT_OBSERVED"]
     ];
     values.forEach(([label, value]) => {
       const cell = element("div", "passport-cell");
