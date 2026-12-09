@@ -140,6 +140,62 @@ class ConnectorHub:
         return {"connector_id": connector_id, "status": "PENDING_VERIFICATION",
                 "server_url": normalized, "epistemic_status": "DECLARED"}
 
+    def grant_tool_permission(self, *, owner_id: str, actor_id: str,
+                               connector_id: str, tool_name: str,
+                               principal_type: str, principal_id: str,
+                               scopes: tuple[str, ...],
+                               human_consent_confirmed: bool) -> dict[str, str]:
+        """Grant a narrow, explicit tool permission to one user, merchant or agent."""
+        if not owner_id or actor_id != owner_id or not human_consent_confirmed:
+            raise ConnectorError("Authenticated owner action and explicit human consent are required.")
+        if principal_type not in {"user", "merchant", "agent"} or not principal_id:
+            raise ConnectorError("Permission principal must be a named user, merchant or agent.")
+        if not scopes or not set(scopes).issubset(ALLOWED_SCOPES):
+            raise ConnectorError("Permission scopes are outside the MESA allowlist.")
+        partition = f"CONNECTOR#{owner_id}"
+        server = self.client.get_item(TableName=self.table_name, Key={
+            "operation_id": {"S": partition}, "record_key": {"S": f"MCP#{connector_id}"},
+        }, ConsistentRead=True).get("Item")
+        tool = self.client.get_item(TableName=self.table_name, Key={
+            "operation_id": {"S": partition},
+            "record_key": {"S": f"MCP_TOOL#{connector_id}#{tool_name}"},
+        }, ConsistentRead=True).get("Item")
+        if not server or server.get("owner_id", {}).get("S") != owner_id:
+            raise ConnectorError("MCP server is not registered to this owner.")
+        if server.get("status", {}).get("S") != "DISCOVERED" or not tool:
+            raise ConnectorError("Tool must be discovered before it can receive permissions.")
+        declared = set(json.loads(tool.get("declared_scopes_json", {}).get("S", "[]")))
+        if not set(scopes).issubset(declared):
+            raise ConnectorError("Granted permissions cannot exceed the tool's declared scopes.")
+        permission_id = f"{connector_id}:{tool_name}:{principal_type}:{principal_id}"
+        self.client.put_item(TableName=self.table_name, Item={
+            "operation_id": {"S": partition},
+            "record_key": {"S": f"MCP_PERMISSION#{permission_id}"},
+            "permission_id": {"S": permission_id},
+            "connector_id": {"S": connector_id}, "tool_name": {"S": tool_name},
+            "owner_id": {"S": owner_id}, "granted_by": {"S": actor_id},
+            "principal_type": {"S": principal_type}, "principal_id": {"S": principal_id},
+            "scopes_json": {"S": json.dumps(sorted(scopes))},
+            "status": {"S": "ACTIVE"}, "human_consent": {"BOOL": True},
+            "created_at": {"S": datetime.now(timezone.utc).isoformat()},
+            "epistemic_status": {"S": "DECLARED"},
+        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        return {"permission_id": permission_id, "status": "ACTIVE", "execution_authorized": True}
+
+    def tool_permission(self, *, owner_id: str, connector_id: str, tool_name: str,
+                        principal_type: str, principal_id: str,
+                        required_scopes: tuple[str, ...]) -> bool:
+        """Read back exact principal and scope authority; no implicit inheritance."""
+        permission_id = f"{connector_id}:{tool_name}:{principal_type}:{principal_id}"
+        item = self.client.get_item(TableName=self.table_name, Key={
+            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
+            "record_key": {"S": f"MCP_PERMISSION#{permission_id}"},
+        }, ConsistentRead=True).get("Item")
+        if not item or item.get("status", {}).get("S") != "ACTIVE":
+            return False
+        granted = set(json.loads(item.get("scopes_json", {}).get("S", "[]")))
+        return set(required_scopes).issubset(granted)
+
     def register_discovered_tools(self, *, owner_id: str, connector_id: str,
                                   tools: tuple[MCPTool, ...]) -> dict[str, Any]:
         key = {"operation_id": {"S": f"CONNECTOR#{owner_id}"},
