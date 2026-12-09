@@ -19,6 +19,7 @@ from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
 from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
 from mesa.operation_state import TransitionRejected, transition_operation_state
+from mesa.evidence_vault import EvidenceVault, EvidenceVaultError
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
@@ -833,6 +834,77 @@ def create_catalog_assessment_endpoint(
         return _response(502, {"error": "catalog_assessment_not_completed"})
 
 
+def store_operation_evidence_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, object_store: Any,
+    table_name: str, bucket_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    params = event.get("pathParameters")
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+    body = event.get("body")
+    try:
+        raw = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") else body.encode("utf-8")
+        payload = json.loads(raw)
+    except (TypeError, binascii.Error, UnicodeEncodeError, UnicodeDecodeError, json.JSONDecodeError):
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    encoded = payload.get("content_base64")
+    if not isinstance(encoded, str):
+        return _response(400, {"error": "content_base64_required"})
+    try:
+        content = base64.b64decode(encoded, validate=True)
+        result = EvidenceVault(
+            dynamodb=dynamodb, object_store=object_store, table_name=table_name,
+            bucket_name=bucket_name,
+        ).store(
+            operation_id=operation_id, actor=actor, content=content,
+            media_type=payload.get("media_type", ""),
+            file_name=payload.get("file_name", ""),
+            source_reference=payload.get("source_reference", ""),
+        )
+    except (binascii.Error, EvidenceVaultError, ValueError) as exc:
+        return _response(409, {"error": "evidence_store_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "evidence_store_not_durably_completed"})
+    return _response(201, {"operation_id": operation_id, **result})
+
+
+def get_operation_evidence_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, object_store: Any,
+    table_name: str, bucket_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    params = event.get("pathParameters")
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    evidence_id = params.get("evidenceId") if isinstance(params, dict) else None
+    if not all(isinstance(value, str) and value for value in (operation_id, evidence_id)):
+        return _response(400, {"error": "operation_and_evidence_ids_required"})
+    try:
+        content = EvidenceVault(
+            dynamodb=dynamodb, object_store=object_store, table_name=table_name,
+            bucket_name=bucket_name,
+        ).retrieve(operation_id=operation_id, evidence_id=evidence_id, actor=actor)
+        digest = __import__("hashlib").sha256(content).hexdigest()
+    except EvidenceVaultError as exc:
+        return _response(403, {"error": "evidence_retrieval_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "evidence_retrieval_failed"})
+    return _response(200, {
+        "operation_id": operation_id, "evidence_id": evidence_id,
+        "content_base64": base64.b64encode(content).decode("ascii"),
+        "sha256": digest, "integrity_status": "VERIFIED",
+    })
+
+
 def run_operation_agents_endpoint(
     event: Mapping[str, Any],
     *,
@@ -1162,6 +1234,40 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/evidence"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/evidence"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            bucket_name = os.environ["MESA_EVIDENCE_BUCKET"]
+            dynamodb = boto3.client("dynamodb")
+            object_store = boto3.client("s3")
+        except Exception:
+            return _response(503, {"error": "evidence_vault_not_configured"})
+        return store_operation_evidence_endpoint(
+            event, dynamodb=dynamodb, object_store=object_store,
+            table_name=table_name, bucket_name=bucket_name,
+        )
+
+    if method == "GET" and (
+        resource == "/operations/{operationId}/evidence/{evidenceId}"
+        or (isinstance(path, str) and "/operations/" in path and "/evidence/" in path)
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            bucket_name = os.environ["MESA_EVIDENCE_BUCKET"]
+            dynamodb = boto3.client("dynamodb")
+            object_store = boto3.client("s3")
+        except Exception:
+            return _response(503, {"error": "evidence_vault_not_configured"})
+        return get_operation_evidence_endpoint(
+            event, dynamodb=dynamodb, object_store=object_store,
+            table_name=table_name, bucket_name=bucket_name,
+        )
 
     if method == "POST" and (
         resource == "/operations/{operationId}/agent-runs"
