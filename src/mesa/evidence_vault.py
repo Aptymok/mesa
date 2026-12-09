@@ -48,10 +48,8 @@ class EvidenceVault:
         evidence_id = str(uuid4())
         digest = hashlib.sha256(content).hexdigest()
         created_at = datetime.now(timezone.utc)
-        retain_until = created_at + timedelta(days=self.retention_days)
         minimum_six_months_until = add_months(created_at, 6)
-        if retain_until < minimum_six_months_until:
-            raise EvidenceVaultError("Configured evidence retention does not cover six calendar months.")
+        retain_until = max(created_at + timedelta(days=self.retention_days), minimum_six_months_until)
         object_key = f"operations/{operation_id}/evidence/{evidence_id}"
         try:
             result = self.object_store.put_object(
