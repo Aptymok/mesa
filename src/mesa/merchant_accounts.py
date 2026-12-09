@@ -23,17 +23,17 @@ def authorize_merchant_payment_account(
     source_reference: str,
     authorized_at: datetime,
     now: datetime | None = None,
-    operation_id_scope: str,
-    offer_id_scope: str,
-    authorized_amount: str,
-    authorized_currency: str,
-    expires_at: datetime,
+    operation_id_scope: str = "",
+    offer_id_scope: str = "",
+    authorized_amount: str = "",
+    authorized_currency: str = "",
+    expires_at: datetime | None = None,
 ) -> None:
     """Persist immutable, offer-scoped merchant consent for one fixed payment."""
     instant = now or datetime.now(timezone.utc)
     if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
-    if authorized_at.utcoffset() is None or authorized_at > instant or expires_at.utcoffset() is None or not authorized_at < expires_at <= instant.replace(year=instant.year + 1):
+    if authorized_at.utcoffset() is None or authorized_at > instant or expires_at is None or expires_at.utcoffset() is None or not instant < expires_at:
         raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > authorized_at:
         raise MerchantAccountAuthorizationError("Merchant-owner identity must be verified before account consent is issued.")
