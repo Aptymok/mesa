@@ -80,6 +80,10 @@
         <div class="request-layout">
           <form class="form-panel" id="request-form" novalidate>
             <div class="panel-heading"><div><div class="eyebrow">NEW NEED</div><h2>What do you need?</h2></div><span class="step-label">HUMAN DECLARATION</span></div>
+            <div id="acting-as-wrap" hidden>
+              <label for="acting-as">Create this need as</label>
+              <select id="acting-as" name="acting_as"></select>
+            </div>
             <label for="item-query">Item or service <span class="required">*</span></label>
             <input id="item-query" name="item_query" maxlength="240" placeholder="e.g. 20 boxes of A4 paper" required>
             <div class="field-grid">
