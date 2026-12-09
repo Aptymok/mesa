@@ -17,6 +17,7 @@ from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
+from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
@@ -737,6 +738,99 @@ def create_catalog_assessment_endpoint(
         return _response(502, {"error": "catalog_assessment_not_completed"})
 
 
+def run_operation_agents_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    secrets_client: Any,
+    table_name: str,
+    model_gateway_secret_arn: str,
+) -> dict[str, Any]:
+    """Run registered agents against an authorized operation and persist full provenance."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    if not (actor.has_role("buyer") or actor.has_role("merchant_owner")):
+        return _response(403, {"error": "operation_participant_role_required"})
+    params = event.get("pathParameters")
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+    try:
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not state:
+            return _response(404, {"error": "operation_not_found"})
+        buyer_id = state.get("buyer_id", {}).get("S")
+        merchant_id = state.get("merchant_id", {}).get("S")
+        if not (
+            (actor.has_role("buyer") and actor.actor_id == buyer_id)
+            or (actor.has_role("merchant_owner") and actor.organization_id == merchant_id and merchant_id)
+        ):
+            return _response(403, {"error": "operation_participant_access_required"})
+        passport = build_operation_passport(
+            client=dynamodb, table_name=table_name, operation_id=operation_id
+        )
+        if passport.get("event_chain_status") != "VALID":
+            return _response(409, {"error": "operation_evidence_chain_not_valid"})
+        secret_text = _secret_value(secrets_client, model_gateway_secret_arn)
+        config = json.loads(secret_text)
+        if not isinstance(config, dict):
+            return _response(503, {"error": "model_gateway_secret_invalid"})
+        gateway = OpenAICompatibleGateway(
+            endpoint=config.get("endpoint"),
+            model=config.get("model"),
+            api_key=config.get("api_key"),
+        )
+        task = (
+            "Analyze this MESA operation and recommend the next evidence-backed coordination step. "
+            "Do not authorize spending, place orders, reserve inventory, or claim fulfillment."
+        )
+        run = AgentRuntime().run(
+            gateway=gateway,
+            task=task,
+            initial_agent="coordinator",
+            context={"operation_id": operation_id, "passport": passport},
+        )
+        event_hash = persist_agent_run(
+            client=dynamodb, table_name=table_name, operation_id=operation_id, run=run
+        )
+        return _response(200, {
+            "operation_id": operation_id,
+            "run_id": run.run_id,
+            "status": run.status,
+            "executions": [{
+                "execution_id": item.execution_id, "agent_id": item.agent_id,
+                "status": item.status, "attempt": item.attempt,
+                "provider": item.provider, "model": item.model,
+                "model_version": item.model_version,
+                "prompt_sha256": item.prompt_sha256,
+                "response_sha256": item.response_sha256,
+                "error_code": item.error_code,
+            } for item in run.executions],
+            "handoffs": [{
+                "from_agent": item.from_agent, "to_agent": item.to_agent,
+                "reason": item.reason, "created_at": item.created_at,
+            } for item in run.handoffs],
+            "final_output": dict(run.final_output),
+            "blockers": list(run.blockers),
+            "event_hash": event_hash,
+            "epistemic_status": "INFERRED",
+            "authority_granted": False,
+            "payment_authorized": False,
+            "inventory_reserved": False,
+            "fulfillment_executed": False,
+        })
+    except json.JSONDecodeError:
+        return _response(503, {"error": "model_gateway_secret_invalid_json"})
+    except Exception:
+        return _response(502, {"error": "agent_run_not_durably_completed"})
+
+
 def get_operation_passport(
     event: Mapping[str, Any],
     *,
@@ -973,6 +1067,23 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/agent-runs"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/agent-runs"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            model_secret_arn = os.environ["MESA_MODEL_GATEWAY_SECRET_ARN"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "agent_runtime_not_configured"})
+        return run_operation_agents_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client,
+            table_name=table_name, model_gateway_secret_arn=model_secret_arn,
+        )
 
     if method == "GET" and (
         resource == "/operations/{operationId}/passport"
