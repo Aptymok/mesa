@@ -255,6 +255,142 @@
     }
   });
 
+
+  function renderNeeds(needs) {
+    const root = byId("needs-list");
+    root.replaceChildren();
+    if (!needs.length) {
+      root.append(element("p", "empty-note", "No needs have been recorded for this account."));
+      return;
+    }
+    needs.forEach((need) => {
+      const card = element("article", "need-card");
+      const head = element("div", "need-card-head");
+      const identity = element("div", "");
+      identity.append(element("h3", "", need.description || "Undescribed need"));
+      identity.append(element("small", "", "NEED · " + need.need_id));
+      const state = element("div", "need-state");
+      state.append(element("span", "state-pill " + (need.criticality === "RED" ? "state-pill-red" : need.criticality === "ORANGE" ? "state-pill-amber" : "state-pill-muted"), need.criticality));
+      state.append(element("span", "state-pill state-pill-muted", need.need_status + " · SEARCH " + need.search_status));
+      head.append(identity, state);
+      card.append(head);
+      card.append(element("p", "need-meta", String(need.quantity) + " " + need.unit + (need.currency ? " · " + need.currency : "") + (need.maximum_unit_price ? " · max/unit " + need.maximum_unit_price : "")));
+      if (need.search_deadline_at) card.append(element("p", "need-deadline", "RED deadline: " + need.search_deadline_at + " · " + need.search_sla_status));
+      const actions = element("div", "need-actions");
+      const coordinate = element("button", "button button-primary", "Coordinate with agents");
+      coordinate.type = "button";
+      coordinate.addEventListener("click", async () => {
+        coordinate.disabled = true;
+        coordinate.textContent = "Coordinating…";
+        try {
+          const result = await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/coordinate", { method: "POST", body: "{}" });
+          const output = result.final_output || {};
+          feedback("needs-feedback", "Agent run " + result.run_status + " · " + (output.summary || "No summary returned") + (result.supplier_search_performed ? "" : " · No live supplier search was performed."), result.run_status === "COMPLETED" ? "is-success" : "is-error");
+        } catch (error) {
+          feedback("needs-feedback", error.message, "is-error");
+        } finally {
+          coordinate.disabled = false;
+          coordinate.textContent = "Coordinate with agents";
+        }
+      });
+      const priority = document.createElement("select");
+      priority.setAttribute("aria-label", "Change need priority");
+      ["RED", "ORANGE", "YELLOW"].forEach((value) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        option.selected = value === need.criticality;
+        priority.append(option);
+      });
+      const updatePriority = element("button", "button button-secondary", "Update priority");
+      updatePriority.type = "button";
+      updatePriority.addEventListener("click", async () => {
+        updatePriority.disabled = true;
+        try {
+          await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/criticality", { method: "PATCH", body: JSON.stringify({ criticality: priority.value }) });
+          await refreshNeeds();
+        } catch (error) {
+          feedback("needs-feedback", error.message, "is-error");
+        } finally {
+          updatePriority.disabled = false;
+        }
+      });
+      actions.append(coordinate, priority, updatePriority);
+      const searchResult = document.createElement("select");
+      searchResult.setAttribute("aria-label", "Search outcome");
+      [["FOUND", "Found"], ["NOT_FOUND", "Not found"], ["BLOCKED", "Blocked"]].forEach(([value, label]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        searchResult.append(option);
+      });
+      const searchEvidence = document.createElement("input");
+      searchEvidence.placeholder = "Search evidence reference";
+      searchEvidence.setAttribute("aria-label", "Search evidence reference");
+      const recordSearch = element("button", "button button-secondary", "Record search result");
+      recordSearch.type = "button";
+      recordSearch.addEventListener("click", async () => {
+        if (!searchEvidence.value.trim()) {
+          feedback("needs-feedback", "An evidence reference is required.", "is-error");
+          return;
+        }
+        recordSearch.disabled = true;
+        try {
+          await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/search-result", { method: "POST", body: JSON.stringify({ result: searchResult.value, evidence_reference: searchEvidence.value.trim() }) });
+          await refreshNeeds();
+        } catch (error) {
+          feedback("needs-feedback", error.message, "is-error");
+        } finally {
+          recordSearch.disabled = false;
+        }
+      });
+      actions.append(searchResult, searchEvidence, recordSearch);
+      const completionEvidence = document.createElement("input");
+      completionEvidence.placeholder = "Completion evidence reference";
+      completionEvidence.setAttribute("aria-label", "Completion evidence reference");
+      const complete = element("button", "button button-secondary", "Complete need");
+      complete.type = "button";
+      complete.addEventListener("click", async () => {
+        if (!completionEvidence.value.trim()) {
+          feedback("needs-feedback", "Completion evidence reference is required.", "is-error");
+          return;
+        }
+        complete.disabled = true;
+        try {
+          await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/completion", { method: "POST", body: JSON.stringify({ evidence_reference: completionEvidence.value.trim() }) });
+          await refreshNeeds();
+        } catch (error) {
+          feedback("needs-feedback", error.message, "is-error");
+        } finally {
+          complete.disabled = false;
+        }
+      });
+      actions.append(completionEvidence, complete);
+      card.append(actions);
+      root.append(card);
+    });
+  }
+
+  async function refreshNeeds() {
+    if (!apiBase() || !session) return;
+    const root = byId("needs-list");
+    root.setAttribute("aria-busy", "true");
+    try {
+      const result = await requestJson("/needs", { method: "GET" });
+      renderNeeds(Array.isArray(result.needs) ? result.needs : []);
+    } catch (error) {
+      root.replaceChildren(element("p", "empty-note is-error", error.message));
+    } finally {
+      root.removeAttribute("aria-busy");
+    }
+  }
+
+  byId("refresh-needs").addEventListener("click", refreshNeeds);
+  byId("sign-in").addEventListener("click", async () => {
+    try { await beginSignIn(); } catch (error) { toast(error.message); }
+  });
+  byId("sign-out").addEventListener("click", signOut);
+
   async function loadPassport(operationId) {
     feedback("passport-feedback", "Requesting the participant-authorized record…", "");
     byId("passport-result").hidden = true;
@@ -293,6 +429,17 @@
     }
   });
 
-  setConnection("unknown", "Connection not configured", "Waiting for a deployed API");
-  updateActionAvailability();
+  async function initialize() {
+    try {
+      await completeSignInCallback();
+    } catch (error) {
+      feedback("request-feedback", error.message, "is-error");
+    }
+    setConnection(apiBase() ? "unknown" : "error",
+      apiBase() ? "API not checked" : "API not configured",
+      apiBase() ? "Check the deployed API connection" : "Set apiBaseUrl in web/config.js");
+    updateActionAvailability();
+    if (session && apiBase()) await refreshNeeds();
+  }
+  initialize();
 })();
