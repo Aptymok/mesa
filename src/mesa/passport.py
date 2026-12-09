@@ -8,6 +8,7 @@ from typing import Any, Mapping
 from mesa.contracts import EpistemicStatus, OperationEvent
 from mesa.event_log import calculate_event_hash
 from mesa.reality_controls import completeness_diagnostics, sanitize_trace
+from mesa.agent_proposals import build_agent_proposal
 
 
 class OperationNotFound(LookupError):
@@ -456,6 +457,14 @@ def build_operation_passport(
         chain_status=chain_status,
     )
 
+    agent_proposal = build_agent_proposal(
+        operation_id=operation_id, state=state_fields, events=event_chain,
+        buyer_authorizations=buyer_authorizations,
+        buyer_authorization_revocations=buyer_authorization_revocations,
+        merchant_consent=merchant_consent,
+        merchant_consent_revocation=merchant_consent_revocation,
+    )
+
     return {
         "operation_id": operation_id,
         "reconstruction_status": "OBSERVED",
@@ -463,6 +472,7 @@ def build_operation_passport(
         "completeness_diagnostics": diagnostics,
         "access_audit": sorted(access_audit_records, key=lambda value: value["occurred_at"]),
         "store_observations": store_observations,
+        "agent_proposal": agent_proposal,
         "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
         "buyer_authorizations": buyer_authorizations,
