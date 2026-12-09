@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 PUBLIC_EVENT_TYPES = {
- "REQUEST_RECORDED": "Request recorded", "REQUEST_CREATED": "Request recorded", "AGENT_RUN_RECORDED": "Agent execution",
+ "REQUEST_RECORDED": "Request recorded", "REQUEST_CREATED": "Request recorded", "BUYER_PAYMENT_AUTHORIZATION": "Human authorization", "AGENT_RUN_RECORDED": "Agent execution",
  "MERCHANT_OFFER_CONFIRMED": "Offer confirmed", "BUYER_PAYMENT_AUTHORIZED": "Human authorization",
  "PAYMENT_PROVIDER_VERIFIED": "Payment observed", "PAYMENT_ACCEPTED": "Payment observed", "PEY_PAYMENT_CONFIRMED": "Payment observed",
  "FULFILLMENT_CONFIRMED": "Fulfillment returned", "FULFILLED": "Fulfillment returned", "IOT_TELEMETRY_RETURNED": "IoT returned"
@@ -38,7 +38,7 @@ def build_public_evidence_record(*, operation_id: str, reference: str, events: l
     canonical = json.dumps(timeline, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return {"reference": reference, "published_at": (published_at or datetime.now(timezone.utc)).isoformat(),
             "chain_integrity": chain_status,
-            "integrity_scope_warning": "VALID confirms consistency of the recorded hash chain only; it does not independently prove the truth of external events.",
+            "integrity_scope_warning": "VALID confirms consistency of the recorded hash chain only; separately stored authorization records and external evidence are not cryptographically covered by that chain, and no chain proves external truth.",
             "timeline": timeline, "timeline_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
             "publication_consent": {"authorized": True, "authorized_at": consent["authorized_at"],
                                     "scope": consent["scope"]},
