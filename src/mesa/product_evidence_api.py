@@ -24,10 +24,17 @@ def sval(item: Mapping[str, Any], key: str) -> str:
     return value.get("S","") if isinstance(value,Mapping) else ""
 
 def decode_event(item: Mapping[str, Any]) -> dict[str, Any] | None:
-    if not sval(item,"record_key").startswith("EVENT#"): return None
-    try: payload=json.loads(sval(item,"payload_json") or "{}")
-    except json.JSONDecodeError: payload={}
-    return {"operation_id":sval(item,"operation_id"),"event_type":sval(item,"event_type"),"occurred_at":sval(item,"occurred_at"),"event_hash":sval(item,"event_hash"),"payload":payload if isinstance(payload,dict) else {}}
+    key=sval(item,"record_key")
+    operation=sval(item,"operation_id")
+    if key.startswith("EVENT#"):
+        try: payload=json.loads(sval(item,"payload_json") or "{}")
+        except json.JSONDecodeError: payload={}
+        return {"operation_id":operation,"event_type":sval(item,"event_type"),"occurred_at":sval(item,"occurred_at"),"event_hash":sval(item,"event_hash"),"payload":payload if isinstance(payload,dict) else {}}
+    if key.startswith("PAYMENT#TX#") and sval(item,"classification")=="ACCEPTED" and sval(item,"status")=="PAID" and sval(item,"epistemic_status")=="OBSERVED":
+        return {"operation_id":operation,"event_type":"PAYMENT_PROVIDER_VERIFIED","occurred_at":sval(item,"observed_at"),"event_hash":None,"payload":{"provider_status":"SETTLED","signature_valid":True,"evidence_source":"signed Pey webhook plus direct Pey transaction read-back"}}
+    if key.startswith("AUTH_REVOCATION#"):
+        return {"operation_id":operation,"event_type":"AUTHORIZATION_REVOKED","occurred_at":sval(item,"revoked_at"),"event_hash":None,"payload":{"evidence_source":"persisted buyer authorization revocation record"}}
+    return None
 
 def observatory_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
     try: actor_from_apigateway_event(event)
