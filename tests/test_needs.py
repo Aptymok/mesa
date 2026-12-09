@@ -382,3 +382,42 @@ def test_need_price_ceiling_rejects_json_number_to_avoid_float_rounding():
             currency="MXN", maximum_unit_price=125.50,
         )
     assert db.transactions == []
+
+
+def test_buyer_need_atomically_creates_linked_operation_for_existing_commerce_lifecycle():
+    buyer = Actor(
+        actor_id="buyer-1", role="buyer",
+        verified_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+        contact_reference="buyer", identity_provider="cognito",
+    )
+    db = RecordingDynamo()
+    result = create_need(
+        client=db, table_name="mesa", actor=buyer,
+        description="20 cajas de papel", quantity=20, unit="cajas",
+        criticality="ORANGE", currency="MXN",
+        now=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+    )
+    assert result["operation_id"] == result["need_id"]
+    assert result["operation_link_status"] == "CREATED_ATOMICALLY"
+    assert result["coordination_lane"] == "EXPEDITED"
+    assert len(db.transactions[0]["TransactItems"]) == 6
+    puts = [item["Put"]["Item"] for item in db.transactions[0]["TransactItems"]]
+    operation_state = next(item for item in puts if item["record_key"]["S"] == "STATE")
+    assert operation_state["buyer_id"]["S"] == "buyer-1"
+    assert operation_state["need_id"]["S"] == result["need_id"]
+    need_state = next(item for item in puts if item["record_key"]["S"] == "NEED_STATE")
+    assert need_state["owner_actor_id"]["S"] == "buyer-1"
+    assert need_state["linked_operation_id"]["S"] == result["operation_id"]
+
+
+def test_merchant_owned_need_does_not_create_buyer_operation():
+    db = RecordingDynamo()
+    result = create_need(
+        client=db, table_name="mesa", actor=human(),
+        description="Falta jamón", quantity=15, unit="kg",
+        criticality="YELLOW", currency="MXN",
+        now=datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc),
+    )
+    assert result["operation_id"] is None
+    assert result["operation_link_status"] == "NOT_LINKED"
+    assert len(db.transactions[0]["TransactItems"]) == 3
