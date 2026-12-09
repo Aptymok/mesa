@@ -2,13 +2,79 @@
   "use strict";
 
   const config = window.MESA_CONFIG || {};
-  const session = window.MESA_SESSION || null;
+  let session = window.MESA_SESSION || null;
+  let idToken = null;
   const byId = (id) => document.getElementById(id);
   const views = ["overview", "requests", "merchant", "passport"];
   let healthState = "unknown";
 
   function apiBase() {
     return typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.replace(/\/$/, "") : "";
+  }
+
+
+  function authConfigReady() {
+    return Boolean(config.cognitoHostedUiUrl && config.userPoolClientId && config.redirectUri && config.logoutUri);
+  }
+  function base64Url(bytes) {
+    let binary = "";
+    bytes.forEach((value) => { binary += String.fromCharCode(value); });
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  async function sha256(value) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return base64Url(new Uint8Array(digest));
+  }
+  function randomVerifier() {
+    const bytes = new Uint8Array(48);
+    crypto.getRandomValues(bytes);
+    return base64Url(bytes);
+  }
+  async function beginSignIn() {
+    if (!authConfigReady()) throw new Error("Cognito Hosted UI settings are incomplete in web/config.js.");
+    const verifier = randomVerifier();
+    const state = randomVerifier();
+    sessionStorage.setItem("mesa.pkce.verifier", verifier);
+    sessionStorage.setItem("mesa.oauth.state", state);
+    const url = new URL("/oauth2/authorize", config.cognitoHostedUiUrl);
+    url.search = new URLSearchParams({
+      response_type: "code", client_id: config.userPoolClientId,
+      redirect_uri: config.redirectUri,
+      scope: (config.oauthScopes || ["openid", "email"]).join(" "),
+      code_challenge_method: "S256", code_challenge: await sha256(verifier), state
+    }).toString();
+    window.location.assign(url.toString());
+  }
+  async function completeSignInCallback() {
+    const query = new URLSearchParams(window.location.search);
+    const code = query.get("code");
+    if (!code) return;
+    const returnedState = query.get("state") || "";
+    const expectedState = sessionStorage.getItem("mesa.oauth.state") || "";
+    const verifier = sessionStorage.getItem("mesa.pkce.verifier") || "";
+    sessionStorage.removeItem("mesa.oauth.state");
+    sessionStorage.removeItem("mesa.pkce.verifier");
+    if (!expectedState || returnedState !== expectedState || !verifier) throw new Error("Cognito sign-in state validation failed. Start sign-in again.");
+    const response = await fetch(new URL("/oauth2/token", config.cognitoHostedUiUrl), {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code", client_id: config.userPoolClientId,
+        code, redirect_uri: config.redirectUri, code_verifier: verifier
+      })
+    });
+    const payload = await response.json();
+    if (!response.ok || typeof payload.id_token !== "string") throw new Error("Cognito could not complete the sign-in exchange.");
+    idToken = payload.id_token;
+    session = { getIdToken: async () => idToken };
+    window.MESA_SESSION = session;
+    window.history.replaceState({}, document.title, config.redirectUri);
+  }
+  async function signOut() {
+    idToken = null; session = null; window.MESA_SESSION = null;
+    if (!authConfigReady()) { updateActionAvailability(); return; }
+    const url = new URL("/logout", config.cognitoHostedUiUrl);
+    url.search = new URLSearchParams({ client_id: config.userPoolClientId, logout_uri: config.logoutUri }).toString();
+    window.location.assign(url.toString());
   }
 
   async function accessToken() {
