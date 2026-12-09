@@ -314,9 +314,10 @@ class GuardedCommerceFulfillmentAdapter:
     """Bridge commerce adapters into the existing paid/authorized FulfillmentExecutor."""
 
     def __init__(self, *, executor: CommerceWriteExecutor, provider_adapter: CommerceOrderAdapter,
-                 authorization_id: str, source_reference: str):
+                 operation_id: str, authorization_id: str, source_reference: str):
         self.executor = executor
         self.provider_adapter = provider_adapter
+        self.operation_id = operation_id
         self.authorization_id = authorization_id
         self.source_reference = source_reference
 
@@ -343,7 +344,7 @@ class GuardedCommerceFulfillmentAdapter:
         if not external_reference:
             raise CommerceWriteError("External order identity is required for independent reconciliation.")
         result = self.executor.reconcile(
-            operation_id=self._operation_for_key(idempotency_key),
+            operation_id=self.operation_id,
             idempotency_key=idempotency_key, adapter=self.provider_adapter,
         )
         return FulfillmentObservation(
@@ -353,11 +354,3 @@ class GuardedCommerceFulfillmentAdapter:
             observed_at=datetime.now(timezone.utc),
             details=result,
         )
-
-    def _operation_for_key(self, idempotency_key: str) -> str:
-        # The bridge is bound to one operation by its caller, preventing cross-operation lookup.
-        operation_id = getattr(self, "operation_id", None)
-        if not operation_id:
-            raise CommerceWriteError("Fulfillment adapter must be bound to an operation ID.")
-        return operation_id
-
