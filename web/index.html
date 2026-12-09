@@ -147,6 +147,23 @@
             <label for="offer-idempotency">Idempotency reference</label><input id="offer-idempotency" required>
             <button class="button button-primary" type="submit" id="confirm-offer">Confirm merchant offer</button>
           </form>
+          <form class="form-panel merchant-form" id="payment-consent-form">
+            <div class="panel-heading"><div><div class="eyebrow">PAYMENT DESTINATION AUTHORITY</div><h2>Authorize merchant account</h2></div></div>
+            <label for="consent-merchant-id">Merchant ID</label><input id="consent-merchant-id" required>
+            <label for="consent-id">Consent reference</label><input id="consent-id" required>
+            <label for="bank-account-id">Pey bank account ID</label><input id="bank-account-id" required>
+            <label for="declared-legal-name">Declared legal name</label><input id="declared-legal-name" required>
+            <button class="button button-secondary" type="submit" id="authorize-account">Record payment-account consent</button>
+          </form>
+          <form class="form-panel merchant-form" id="payment-qr-form">
+            <div class="panel-heading"><div><div class="eyebrow">AUTHORIZED PAYMENT REQUEST</div><h2>Create CoDi QR</h2></div></div>
+            <label for="qr-operation-id">Operation ID</label><input id="qr-operation-id" required>
+            <label for="qr-authorization-id">Buyer authorization ID</label><input id="qr-authorization-id" required>
+            <label for="qr-consent-id">Merchant account consent ID</label><input id="qr-consent-id" required>
+            <label for="qr-concept">Payment concept</label><input id="qr-concept" required>
+            <label for="qr-reference">Payment reference</label><input id="qr-reference" required>
+            <button class="button button-primary" type="submit" id="create-payment-qr">Create authorized CoDi QR</button>
+          </form>
         </div>
         <div class="form-feedback" id="merchant-feedback" role="status" aria-live="polite"></div>
         <div class="merchant-grid">
