@@ -2,6 +2,16 @@
 
 This document records the implemented contracts separately from live integrations.
 
+## Human-owned needs and coordination
+
+- `POST /v1/needs` records a human declaration. For a buyer with a declared currency, the same DynamoDB transaction creates the linked operation, its initial REQUEST_CREATED event, its RESEARCH_STARTED event, and both event-chain heads. The operation enters IN_RESEARCH; merchant catalog observations and offers can then use the existing operation lifecycle.
+- `GET /v1/needs` queries the authenticated owner through `NeedOwnerIndex`. It does not list other participants' needs.
+- `PATCH /v1/needs/{needId}/criticality` records the new priority and lane: RED = urgent ten-minute search window, ORANGE = expedited, YELLOW = scheduled. Only RED currently has a timed deadline monitor; no unconfigured ORANGE/YELLOW duration is invented.
+- `POST /v1/needs/{needId}/coordinate` runs the existing multi-agent runtime against the need and its linked operation passport. It supplies only persisted catalog observations, merchant offers, authorizations, payment observations and fulfillment receipts. Agent output is persisted against the need's existing `NEED_HEAD` chain. The runtime cannot create supplier facts, merchant offers, buyer authorizations, payments or fulfillment.
+- `POST /v1/needs/{needId}/search-result` and `POST /v1/needs/{needId}/completion` remain human-attested operations. A reference string is recorded as a declaration; it is not represented as independently verified evidence unless an evidence-vault record is separately present.
+
+**Live status:** needs can be created, listed by owner, reprioritized and coordinated through the existing agent runtime. Buyer needs with currency are atomically linked to the eight-state operation lifecycle. A real supplier search still requires an authorized merchant catalog connection and credential provisioning. The agent coordinator is not a marketplace crawler.
+
 ## Operation lifecycle
 
 The persisted operation state machine is linear and rejects skipped or reversed transitions:
