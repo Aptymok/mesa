@@ -207,16 +207,6 @@ def process_pey_webhook(
             actor=provider_actor, target_state="PAID",
             evidence={"transaction_id": transaction_id},
         )
-        fulfillment_actor = Actor(
-            actor_id="mesa-fulfillment-service", role="fulfillment_executor",
-            verified_at=now, contact_reference="internal-service",
-            identity_provider="internal:mesa", roles=frozenset({"fulfillment_executor"}),
-        )
-        _advance_operation_state(
-            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
-            actor=fulfillment_actor, target_state="IN_FULFILLMENT",
-            evidence={"transaction_id": transaction_id},
-        )
         persist_webhook_receipt(
             client=dynamodb,
             table_name=table_name,
