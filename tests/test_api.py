@@ -401,6 +401,7 @@ def test_store_connector_endpoint_rejects_buyer_before_registry_access(monkeypat
 
 
 def test_catalog_assessment_requires_registered_store_before_secret_access(monkeypatch):
+    import json
     import mesa.api as api
     class UnregisteredStoreDB(CatalogDynamo):
         def query(self, **kwargs): return {"Items": []}
