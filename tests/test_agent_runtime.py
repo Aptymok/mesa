@@ -153,3 +153,38 @@ def test_agent_run_persistence_can_extend_need_evidence_head_without_operation_h
     assert db.keys == ["NEED_HEAD"]
     update = next(item["Update"] for item in db.transaction if "Update" in item)
     assert update["Key"]["record_key"]["S"] == "NEED_HEAD"
+
+
+def test_runtime_exposes_mcp_tool_calls_under_agent_identity():
+    runtime = AgentRuntime()
+    class MCP:
+        def __init__(self): self.call = None
+        def call_tool(self, **kwargs):
+            self.call = kwargs
+            return {"content": []}
+    mcp = MCP()
+    runtime.execute_mcp_tool(mcp_runtime=mcp, owner_id="merchant-owner",
+        connector_id="connector-1", operation_id="operation-1",
+        agent_id="catalog_researcher", tool_name="search_catalog",
+        arguments={"query": "coffee"})
+    assert mcp.call["principal_type"] == "agent"
+    assert mcp.call["principal_id"] == "catalog_researcher"
+
+
+def test_only_fulfillment_and_exception_agents_can_request_iot_actuation():
+    runtime = AgentRuntime()
+    class Actuator:
+        def __init__(self): self.actor = None
+        def dispatch(self, **kwargs):
+            self.actor = kwargs["actor"]
+            return {"status": "RETURN_OBSERVED"}
+    actuator = Actuator()
+    result = runtime.dispatch_iot(actuator=actuator, operation_id="op",
+        authorization_id="auth", agent_id="exception_resolver", device_id="relay",
+        action="turn_on", payload={}, adapter=object(), device_secret="device-secret")
+    assert result["status"] == "RETURN_OBSERVED"
+    assert actuator.actor.has_role("exception_resolver")
+    with pytest.raises(AgentRuntimeError, match="not permitted"):
+        runtime.dispatch_iot(actuator=actuator, operation_id="op",
+            authorization_id="auth", agent_id="catalog_researcher", device_id="relay",
+            action="turn_on", payload={}, adapter=object(), device_secret="device-secret")
