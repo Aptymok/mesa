@@ -135,7 +135,6 @@
     byId("load-passport").disabled = !ready;
     byId("upload-evidence").disabled = !ready;
     byId("refresh-needs").disabled = !ready;
-    byId("register-store").disabled = !ready;
     byId("assess-catalog").disabled = !ready;
     byId("confirm-offer").disabled = !ready;
     byId("authorize-account").disabled = !ready;
@@ -653,24 +652,6 @@
     try { await beginSignIn(); } catch (error) { toast(error.message); }
   });
   byId("sign-out").addEventListener("click", signOut);
-
-  byId("store-registration-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const scopes = Array.from(event.currentTarget.querySelectorAll('input[name="store_scope"]:checked')).map((node) => node.value);
-    if (!byId("store-consent").checked || !scopes.length) {
-      feedback("merchant-feedback", "Owner consent and at least one read scope are required.", "is-error");
-      return;
-    }
-    const button = byId("register-store"); button.disabled = true;
-    try {
-      const result = await requestJson("/connectors/store", {
-        method: "POST",
-        body: JSON.stringify({ store_url: byId("store-url").value.trim(), scopes, human_consent_confirmed: true })
-      });
-      feedback("merchant-feedback", "Store registered · " + result.platform + " · " + result.status + ". Credentials are not yet verified; write execution remains disabled.", "is-success");
-    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
-    finally { button.disabled = false; }
-  });
 
   byId("catalog-assessment-form").addEventListener("submit", async (event) => {
     event.preventDefault();
