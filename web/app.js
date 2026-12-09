@@ -357,6 +357,28 @@
       root.append(provenance);
     }
 
+    if (Array.isArray(data.payments) && data.payments.length) {
+      root.append(element("h3", "passport-section-title", "Observed payment records"));
+      data.payments.forEach((payment) => {
+        const card = element("article", "need-card");
+        card.append(element("h3", "", payment.amount + " " + payment.currency + " · " + payment.status));
+        card.append(element("p", "need-meta", payment.payment_method + " · " + payment.classification + " · " + payment.observed_at + " · " + payment.epistemic_status));
+        root.append(card);
+      });
+    }
+
+    if (Array.isArray(data.financial_evidence) && data.financial_evidence.length) {
+      root.append(element("h3", "passport-section-title", "Financial evidence · three levels"));
+      data.financial_evidence.forEach((record) => {
+        const card = element("article", "need-card");
+        card.append(element("h3", "", "Level " + record.evidence_level + " · " + record.evidence_type));
+        card.append(element("p", "need-meta", record.evidence_status + " · recorded " + record.recorded_at));
+        const details = element("details", "agent-passport-card");
+        details.append(element("summary", "", "Inspect private evidence metadata"));
+        details.append(element("pre", "need-meta", JSON.stringify(record.evidence || {}, null, 2)));
+        card.append(details); root.append(card);
+      });
+    }
     if (Array.isArray(data.agent_executions) && data.agent_executions.length) {
       root.append(element("h3", "passport-section-title", "Agent passport inspector"));
       const grouped = new Map();
