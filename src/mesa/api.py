@@ -893,6 +893,44 @@ def register_mcp_server_endpoint(
     })
 
 
+def register_store_connector_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+) -> dict[str, Any]:
+    """Register a Shopify/WooCommerce store without granting write execution."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner") or not actor.organization_id:
+        return _response(403, {"error": "verified_merchant_owner_and_organization_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    scopes = payload.get("scopes")
+    if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
+        return _response(400, {"error": "connector_scopes_required"})
+    store_url = payload.get("store_url")
+    if not isinstance(store_url, str):
+        return _response(400, {"error": "store_url_required"})
+    secret_reference = f"secretsmanager:mesa/merchants/{actor.organization_id}/store-connection"
+    try:
+        result = ConnectorHub(client=dynamodb, table_name=table_name).register_store_connector(
+            owner_actor_id=actor.actor_id, merchant_id=actor.organization_id,
+            actor_id=actor.actor_id, store_url=store_url, scopes=tuple(scopes),
+            human_consent_confirmed=payload.get("human_consent_confirmed") is True,
+            secret_reference=secret_reference,
+        )
+    except ConnectorError as exc:
+        return _response(409, {"error": "store_connector_registration_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "store_connector_not_durably_registered"})
+    return _response(201, result)
+
+
 def confirm_operation_fulfillment_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
 ) -> dict[str, Any]:
@@ -1351,6 +1389,15 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
 
     if method == "POST" and (path == "/connectors/discover" or resource == "/connectors/discover"):
         return discover_connector_endpoint(event)
+
+    if method == "POST" and (path == "/connectors/store" or resource == "/connectors/store"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "store_connector_registry_not_configured"})
+        return register_store_connector_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (path == "/connectors/mcp" or resource == "/connectors/mcp"):
         try:
