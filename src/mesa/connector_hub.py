@@ -59,7 +59,7 @@ def validate_public_https_url(value: str) -> tuple[str, str]:
         address = None
     if address is not None:
         raise ConnectorError("Connector URLs must use a public DNS name, not an IP literal.")
-    if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)):
+    if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
         raise ConnectorError("Connector host is not a valid public DNS name.")
     try:
         port = parsed.port
