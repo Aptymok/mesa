@@ -226,6 +226,16 @@
     root.append(title);
     const id = data.operation_id || data.operationId || byId("operation-id").value.trim();
     root.append(element("div", "passport-meta", "OPERATION · " + id));
+    byId("catalog-operation-id").value = id;
+    byId("offer-operation-id").value = id;
+    byId("qr-operation-id").value = id;
+    const activeAuthorization = (data.buyer_authorizations || []).find((item) =>
+      !(data.buyer_authorization_revocations || []).some((revocation) => revocation.authorization_id === item.authorization_id)
+    );
+    if (activeAuthorization) byId("qr-authorization-id").value = activeAuthorization.authorization_id;
+    if (data.merchant_account_consent && data.merchant_account_consent.consent_id) {
+      byId("qr-consent-id").value = data.merchant_account_consent.consent_id;
+    }
 
     const grid = element("div", "passport-grid");
     const values = [
