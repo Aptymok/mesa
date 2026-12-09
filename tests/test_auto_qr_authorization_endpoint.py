@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
@@ -25,7 +26,7 @@ class EndpointDynamo:
                 "created_at": {"S": (now - timedelta(minutes=1)).isoformat()},
                 "expires_at": {"S": (now + timedelta(minutes=20)).isoformat()},
             },
-            ("op-1", "PAYMENT#INTENT"): {"intent_status": {"S": intent_status}} if intent_status else {},
+            ("op-1", "PAYMENT#INTENT"): {"intent_status": {"S": intent_status}, "authorization_id": {"S": str(uuid5(NAMESPACE_URL, "mesa:buyer-payment:op-1:offer-1:buyer-1"))}} if intent_status else {},
         }
         self.consents = []
         if consent:
@@ -110,3 +111,21 @@ def test_buyer_authorization_endpoint_preserves_unknown_provider_outcome_without
     assert response["statusCode"] == 201
     assert body["qr_issuance"]["status"] == "CREATION_UNKNOWN"
     assert captured["merchant_owner_actor_id"] == "owner-1"
+
+
+
+def test_buyer_authorization_endpoint_replays_existing_qr_without_second_provider_call(monkeypatch):
+    db = EndpointDynamo(intent_status="QR_CREATED")
+    db.items[("op-1", "PAYMENT#INTENT")].update({
+        "qr_id": {"S": "pey-qr-1"}, "qr_string": {"S": "codi://qr"},
+    })
+    event, captured = setup_endpoint(monkeypatch, db)
+    response = api.create_buyer_payment_authorization_endpoint(
+        event, dynamodb=db, table_name="mesa", pey=object()
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 201
+    assert body["qr_issuance"]["status"] == "QR_CREATED"
+    assert body["qr_issuance"]["idempotent_replay"] is True
+    assert body["qr_issuance"]["qr_id"] == "pey-qr-1"
+    assert captured == {}
