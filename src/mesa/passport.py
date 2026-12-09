@@ -292,6 +292,58 @@ def build_operation_passport(
             "details": details,
         })
 
+    evidence_records = []
+    agent_runs = []
+    agent_executions = []
+    agent_handoffs = []
+    for item in items:
+        key = _string(item, "record_key")
+        if key.startswith("EVIDENCE#"):
+            evidence_records.append({
+                "evidence_id": _string(item, "evidence_id"),
+                "sha256": _string(item, "sha256"),
+                "byte_length": _string(item, "byte_length"),
+                "media_type": _string(item, "media_type"),
+                "file_name": _string(item, "file_name"),
+                "source_reference": _string(item, "source_reference"),
+                "uploaded_by": _string(item, "uploaded_by"),
+                "retention_until": _string(item, "retention_until"),
+                "created_at": _string(item, "created_at"),
+                "epistemic_status": _string(item, "epistemic_status"),
+                "integrity_status": _string(item, "integrity_status"),
+                "object_version_id": _string(item, "object_version_id"),
+            })
+        elif key.startswith("AGENT_RUN#"):
+            agent_runs.append({
+                "run_id": _string(item, "run_id"),
+                "status": _string(item, "status"),
+                "started_at": _string(item, "started_at"),
+                "completed_at": _string(item, "completed_at"),
+                "event_hash": _string(item, "event_hash"),
+            })
+        elif key.startswith("AGENT_EXECUTION#"):
+            agent_executions.append({
+                "execution_id": _string(item, "execution_id"),
+                "run_id": _string(item, "run_id"),
+                "agent_id": _string(item, "agent_id"),
+                "status": _string(item, "status"),
+                "provider": _string(item, "provider"),
+                "model": _string(item, "model"),
+                "model_version": _string(item, "model_version"),
+                "prompt_sha256": _string(item, "prompt_sha256"),
+                "response_sha256": _string(item, "response_sha256"),
+                "executed_at": _string(item, "executed_at"),
+            })
+        elif key.startswith("AGENT_HANDOFF#"):
+            agent_handoffs.append({
+                "handoff_id": _string(item, "handoff_id"),
+                "run_id": _string(item, "run_id"),
+                "from_agent": _string(item, "from_agent"),
+                "to_agent": _string(item, "to_agent"),
+                "reason": _string(item, "reason"),
+                "created_at": _string(item, "created_at"),
+            })
+
     state_fields = {}
     if state:
         for field in (
@@ -337,10 +389,16 @@ def build_operation_passport(
         "events": event_chain,
         "payments": sorted(payments, key=lambda value: value["observed_at"]),
         "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
+        "evidence_records": sorted(evidence_records, key=lambda value: value["created_at"]),
+        "agent_runs": sorted(agent_runs, key=lambda value: value["started_at"]),
+        "agent_executions": sorted(agent_executions, key=lambda value: value["executed_at"]),
+        "agent_handoffs": sorted(agent_handoffs, key=lambda value: value["created_at"]),
         "limitations": [
             "This passport contains only records durably present in the MESA DynamoDB table.",
             "It does not infer missing buyer, merchant, offer, fulfillment, or payment events.",
             "A VALID event hash chain does not independently prove the truth of the event payloads.",
             "Fulfillment execution is not included until a merchant action and its outcome are recorded.",
+            "Evidence object digests establish byte integrity, not the truth or legal validity of the submitted content.",
+            "Agent execution records are included only when the runtime durably persists them for this operation.",
         ],
     }
