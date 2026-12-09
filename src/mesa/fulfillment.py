@@ -60,8 +60,19 @@ class FulfillmentExecutor:
         state = self._get(operation_id, "STATE")
         if not state or self._s(state, "operation_status") != "PAID":
             raise FulfillmentError("Operation must be durably paid before fulfillment begins.")
-        if self._s(state, "payment_status") != "PAID" or not self._s(state, "accepted_transaction_id"):
+        accepted_transaction_id = self._s(state, "accepted_transaction_id")
+        if self._s(state, "payment_status") != "PAID" or not accepted_transaction_id:
             raise FulfillmentError("A durably accepted payment is required.")
+        payment = self._get(operation_id, f"PAYMENT#TX#{accepted_transaction_id}")
+        if (
+            not payment
+            or self._s(payment, "classification") != "ACCEPTED"
+            or self._s(payment, "epistemic_status") != "OBSERVED"
+            or self._s(payment, "qr_id") != self._s(state, "expected_qr_id")
+            or self._s(payment, "amount") != self._s(state, "expected_amount")
+            or self._s(payment, "currency").upper() != self._s(state, "expected_currency").upper()
+        ):
+            raise FulfillmentError("Accepted payment does not match the persisted operation QR and amount.")
         auth = self._get(operation_id, f"AUTH#{authorization_id}")
         if not auth or self._s(auth, "buyer_id") != self._s(state, "buyer_id"):
             raise FulfillmentError("A persisted buyer authorization is required.")
@@ -79,6 +90,9 @@ class FulfillmentExecutor:
             merchant_id != self._s(auth, "merchant_id")
             or self._s(offer, "amount") != self._s(auth, "amount")
             or self._s(offer, "currency").upper() != self._s(auth, "currency").upper()
+            or self._s(state, "offer_id") != offer_id
+            or self._s(state, "expected_amount") != self._s(auth, "amount")
+            or self._s(state, "expected_currency").upper() != self._s(auth, "currency").upper()
         ):
             raise FulfillmentError("Offer and buyer authorization details do not match.")
         command = FulfillmentCommand(
