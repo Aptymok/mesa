@@ -146,6 +146,7 @@ def create_need(
         "quantity": {"N": str(quantity)},
         "unit": {"S": unit},
         "criticality": {"S": criticality},
+        "coordination_lane": {"S": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED"},
         "need_status": {"S": "OPEN"},
         "needed_by": {"S": needed_by or ""},
         "created_at": {"S": instant.isoformat()},
@@ -160,6 +161,59 @@ def create_need(
     if criticality == "RED":
         state["search_deadline_at"] = {"S": (instant + timedelta(minutes=10)).isoformat()}
         state["search_due_partition"] = {"S": "RED_ACTIVE"}
+    linked_operation_id = None
+    linked_operation_records = []
+    if actor.role == "buyer" and actor.has_role("buyer") and currency:
+        linked_operation_id = need_id
+        operation_event = OperationEvent(
+            operation_id=linked_operation_id,
+            event_type="REQUEST_CREATED",
+            epistemic_status=EpistemicStatus.DECLARED,
+            actor_id=actor.actor_id,
+            source_reference="cognito:sub",
+            occurred_at=instant,
+            payload={
+                "item_query": description,
+                "quantity": quantity,
+                "currency": currency,
+                "notes": "",
+                "need_id": need_id,
+                "criticality": criticality,
+            },
+        )
+        operation_hash = calculate_event_hash(operation_event, None)
+        operation_state = {
+            "operation_id": {"S": linked_operation_id},
+            "record_key": {"S": "STATE"},
+            "buyer_id": {"S": actor.actor_id},
+            "created_at": {"S": instant.isoformat()},
+            "request_item_query": {"S": description},
+            "request_quantity": {"N": str(quantity)},
+            "request_currency": {"S": currency},
+            "request_notes": {"S": ""},
+            "operation_status": {"S": "REQUESTED"},
+            "payment_status": {"S": "NOT_READY"},
+            "fulfillment_status": {"S": "HELD"},
+            "epistemic_status": {"S": "DECLARED"},
+            "need_id": {"S": need_id},
+            "criticality": {"S": criticality},
+        }
+        operation_head = {
+            "operation_id": {"S": linked_operation_id}, "record_key": {"S": "HEAD"},
+            "head_hash": {"S": operation_hash}, "last_event_id": {"S": operation_event.event_id},
+        }
+        linked_operation_records = [
+            {"Put": {"TableName": table_name, "Item": operation_state,
+                     "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+            {"Put": {"TableName": table_name, "Item": operation_head,
+                     "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+            {"Put": {"TableName": table_name, "Item": _event_item(operation_event, operation_hash),
+                     "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+        ]
+        state["linked_operation_id"] = {"S": linked_operation_id}
+        state["operation_link_status"] = {"S": "CREATED_ATOMICALLY"}
+    else:
+        state["operation_link_status"] = {"S": "NOT_LINKED"}
     head = {
         "operation_id": {"S": partition},
         "record_key": {"S": "NEED_HEAD"},
@@ -173,11 +227,14 @@ def create_need(
                  "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
         {"Put": {"TableName": table_name, "Item": _event_item(event, event_hash),
                  "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+        *linked_operation_records,
     ])
     return {"need_id": need_id, "criticality": criticality, "need_status": "OPEN",
             "created_at": instant.isoformat(), "search_started_at": instant.isoformat(),
             "search_deadline_at": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else None,
-            "search_status": "IN_PROGRESS", "event_hash": event_hash}
+            "search_status": "IN_PROGRESS", "event_hash": event_hash,
+            "operation_id": linked_operation_id,
+            "operation_link_status": "CREATED_ATOMICALLY" if linked_operation_id else "NOT_LINKED"}
 
 
 def record_search_result(
