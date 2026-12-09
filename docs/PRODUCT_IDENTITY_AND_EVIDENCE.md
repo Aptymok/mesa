@@ -26,7 +26,7 @@ Every metric includes its definition, source, period, denominator and evidence s
 ## Financial evidence levels
 
 - Level 1: provider webhook signature plus direct provider status evidence.
-- Level 2: SPEI/CEP metadata. Structural completeness is not cryptographic validation; without a trusted verifier, status remains `NOT_VERIFIED`. Some intrabank CoDi transfers may not generate a SPEI CEP.
+- Level 2: SPEI/CEP metadata. Structural completeness is not cryptographic validation; without a trusted verifier, status remains `NOT_VERIFIED`. Some intrabank CoDi transfers may not generate a SPEI CEP. Tiered evidence records persist privately under the operation and are exposed by the Reality Passport.
 - Level 3: extensible bank-originated evidence with an explicit authorization reference.
 
 ## Automation and authority
@@ -35,7 +35,7 @@ The deterministic QR gate requires a merchant-confirmed offer, active buyer auth
 
 ## Evidence status at this commit
 
-- Implemented in repository: public landing and explorer UI; participant observatory UI/API; consent-gated public receipt API; evidence-derived metric calculations; financial evidence data contracts; deterministic QR authority gate; tests for metric semantics, redaction, CEP status, provider signature gate and QR preconditions.
+- Implemented in repository: public landing and explorer UI; participant observatory UI/API; consent-gated public receipt API; evidence-derived metric calculations; private financial-evidence persistence and Passport rendering; deterministic QR authority gate; tests for metric semantics, redaction, CEP status, provider signature gate and QR preconditions.
 - Existing runtime: agent execution records persist agent identity/version/responsibility, provider/model, prompt/response snapshots and hashes, handoffs, and the run event when `persist_agent_run` is invoked. Existing tests exercise that persistence path and credential redaction.
 - Not empirically observed: real CoDi transaction, live Pey webhook/readback, Banxico CEP verification, direct bank-originated evidence, real IoT actuation/telemetry, or six-month retention exercise.
 - Not yet completed: invoke QR gate automatically from the persisted buyer-authorization flow; validate a real CEP cryptographic seal against an authoritative trust chain; operationally exercise public publication and revocation against deployed infrastructure.
