@@ -8,8 +8,13 @@ class DB:
         self.items = {
             ("op", "STATE"): {"buyer_id": {"S": "buyer"}, "operation_status": {"S": "PAID"},
                 "payment_status": {"S": "PAID"}, "accepted_transaction_id": {"S": "tx"},
+                "expected_qr_id": {"S": "qr-1"}, "expected_amount": {"S": "100"},
+                "expected_currency": {"S": "MXN"}, "offer_id": {"S": "offer"},
                 "fulfillment_status": {"S": "RELEASE_READY"}},
             ("op", "HEAD"): {"head_hash": {"S": "genesis-hash"}, "last_event_id": {"S": "initial"}},
+            ("op", "PAYMENT#TX#tx"): {"classification": {"S": "ACCEPTED"},
+                "epistemic_status": {"S": "OBSERVED"}, "qr_id": {"S": "qr-1"},
+                "amount": {"S": "100"}, "currency": {"S": "MXN"}},
             ("op", "AUTH#auth"): {"buyer_id": {"S": "buyer"}, "merchant_id": {"S": "merchant"}, "offer_id": {"S": "offer"},
                 "expires_at": {"S": "2027-01-01T00:00:00+00:00"}, "amount": {"S": "100"}, "currency": {"S": "MXN"}},
             ("op", "OFFER#offer"): {"merchant_id": {"S": "merchant"}, "offer_status": {"S": "CONFIRMED_BY_MERCHANT"},
