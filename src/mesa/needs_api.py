@@ -236,7 +236,8 @@ def get_need_passport_endpoint(
             cursor = page.get("LastEvaluatedKey")
             if not cursor:
                 break
-        ordered, chain_status = _reconstruct_chain(items, head)
+        event_records = [item for item in items if item.get("record_key", {}).get("S", "").startswith("EVENT#")]
+        ordered, chain_status = _reconstruct_chain(event_records, head)
         events = ordered
         def decode(item: Mapping[str, Any]) -> dict[str, Any]:
             return {key: next(iter(value.values())) for key, value in item.items()
