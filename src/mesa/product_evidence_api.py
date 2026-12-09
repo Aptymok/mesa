@@ -50,6 +50,10 @@ def publish_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str
         public_events=list(passport.get("events",[]))
         for authorization in passport.get("buyer_authorizations",[]):
             public_events.append({"event_type":"BUYER_PAYMENT_AUTHORIZATION","occurred_at":authorization.get("authorized_at"),"event_hash":None,"payload":{}})
+        for payment in passport.get("payments",[]):
+            public_events.append({"event_type":"PAYMENT_ACCEPTED","occurred_at":payment.get("observed_at"),"event_hash":None,"payload":{}})
+        for receipt in passport.get("fulfillment_receipts",[]):
+            public_events.append({"event_type":"FULFILLED","occurred_at":receipt.get("observed_at"),"event_hash":None,"payload":{}})
         record=build_public_evidence_record(operation_id=operation_id,reference=ref,events=public_events,chain_status=("VALID" if passport.get("event_chain_status") == "VALID" else "NOT VERIFIED"),consent=consent)
         if not validate_public_record(record): return response(500,{"error":"public_redaction_validation_failed"})
         dynamodb.put_item(TableName=table_name,Item={"operation_id":{"S":"PUBLIC_EVIDENCE"},"record_key":{"S":"PUBLIC#"+ref},"public_reference":{"S":ref},"record_json":{"S":json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=False)},"published_at":{"S":record["published_at"]},"publication_status":{"S":"PUBLISHED"}},ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
