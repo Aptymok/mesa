@@ -5,7 +5,7 @@
   let session = window.MESA_SESSION || null;
   let idToken = null;
   const byId = (id) => document.getElementById(id);
-  const views = ["overview", "requests", "merchant", "passport", "settings"];
+  const views = ["overview", "requests", "merchant", "passport", "observatory", "settings"];
   let healthState = "unknown";
 
   function apiBase() {
@@ -171,8 +171,9 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.view === name);
     });
-    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Operation passport", settings: "Settings / Connections" };
+    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Reality Passport", observatory: "Operational Observatory", settings: "Settings / Connections" };
     byId("breadcrumb-current").textContent = labels[name];
+    if (name === "observatory") loadObservatory();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -937,6 +938,19 @@
     }
   }
 
+  async function loadObservatory() {
+    const status = byId("observatory-status");
+    const output = byId("observatory-result");
+    if (!apiBase() || !session) { status.textContent = "Sign in and configure the MESA API to inspect persisted metrics."; output.textContent = ""; return; }
+    status.textContent = "Loading persisted event metrics…";
+    try {
+      const result = await requestJson("/observatory", { method: "GET" });
+      output.textContent = JSON.stringify(result, null, 2);
+      status.textContent = result.operation_count ? "Metrics returned from persisted event records." : "No persisted operation events were observed for this period.";
+    } catch (error) { status.textContent = error.message; output.textContent = ""; }
+  }
+
+  byId("refresh-observatory").addEventListener("click", loadObservatory);
   async function initialize() {
     try {
       await completeSignInCallback();
