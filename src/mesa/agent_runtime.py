@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Protocol
 from uuid import uuid4
 
+from mesa.contracts import Actor
+
 
 class AgentRuntimeError(RuntimeError):
     pass
@@ -58,7 +60,7 @@ AGENT_SPECS = (
               ("risk_assessor", "authority_guard", "coordinator")),
     AgentSpec("risk_assessor", "Risk Assessor", "Identify operational, fraud, privacy and evidence risks.",
               "Identify uncertainty, conflicts, policy risks and missing evidence. Return JSON.",
-              ("authority_guard", "evidence_auditor", "coordinator")),
+              ("authority_guard", "evidence_auditor", "exception_resolver", "coordinator")),
     AgentSpec("authority_guard", "Authority Guard", "Check whether required human approvals are evidenced.",
               "Check provided authority records only. You cannot grant authority. Return allow_recommendation and missing_controls in JSON.",
               ("coordinator", "evidence_auditor")),
@@ -71,6 +73,9 @@ AGENT_SPECS = (
     AgentSpec("fulfillment_executor", "Fulfillment Executor", "Request execution through separately authorized adapters.",
               "Never execute without deterministic authorization supplied by the host. Return JSON describing proposed action and prerequisites.",
               ("evidence_auditor", "coordinator")),
+    AgentSpec("exception_resolver", "Exception Resolution", "Resolve bounded fulfillment and device exceptions after authority checks.",
+              "Investigate only observed failure evidence. Never override payment, buyer authorization, merchant consent or device signature gates. Return JSON.",
+              ("fulfillment_executor", "evidence_auditor", "coordinator")),
     AgentSpec("evidence_auditor", "Evidence Auditor", "Check trace completeness and reconstruction sufficiency.",
               "Audit provenance, timestamps, source references, gaps and contradictions. Do not equate hashes with truth. Return JSON.",
               ("coordinator",)),
@@ -321,6 +326,36 @@ class AgentRuntime:
             current = next_agent
         blockers.append("maximum_handoff_limit_reached")
         return AgentRun(run_id, "BLOCKED", tuple(executions), tuple(handoffs), final_output, tuple(blockers))
+
+    def execute_mcp_tool(self, *, mcp_runtime: Any, owner_id: str,
+                         connector_id: str, operation_id: str, agent_id: str,
+                         tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Execute a discovered MCP tool only under the persisted grant for this agent."""
+        self.registry.get(agent_id)
+        return mcp_runtime.call_tool(
+            owner_id=owner_id, connector_id=connector_id, operation_id=operation_id,
+            tool_name=tool_name, principal_type="agent", principal_id=agent_id,
+            required_scopes=(), arguments=arguments,
+        )
+
+    def dispatch_iot(self, *, actuator: Any, operation_id: str, authorization_id: str,
+                     agent_id: str, device_id: str, action: str,
+                     payload: Mapping[str, Any], adapter: Any,
+                     device_secret: str) -> dict[str, Any]:
+        """Only fulfillment/exception agents may request physical action; IoTActuator rechecks payment."""
+        self.registry.get(agent_id)
+        if agent_id not in {"fulfillment_executor", "exception_resolver"}:
+            raise AgentRuntimeError("This agent is not permitted to request physical actuation.")
+        actor = Actor(
+            actor_id=agent_id, role=agent_id, verified_at=datetime.now(timezone.utc),
+            contact_reference="internal-agent-runtime", identity_provider="mesa-agent-runtime",
+            roles=frozenset({agent_id}),
+        )
+        return actuator.dispatch(
+            operation_id=operation_id, authorization_id=authorization_id, actor=actor,
+            device_id=device_id, action=action, payload=payload,
+            adapter=adapter, device_secret=device_secret,
+        )
 
 
 def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
