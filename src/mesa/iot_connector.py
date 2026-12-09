@@ -203,11 +203,18 @@ class IoTActuator:
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={":invalid": {"S": "TELEMETRY_SIGNATURE_INVALID"}})
             raise IoTError("Device telemetry signature is invalid; RETURN is not accepted.")
+        valid_ack = telemetry.get("event") in {
+            "ACTUATION_ACKNOWLEDGED", "BUTTON_CONFIRMED", "SENSOR_CONFIRMED", "RELAY_CONFIRMED"
+        }
+        has_physical_state = any(
+            telemetry.get(field) is not None for field in ("button_state", "sensor_state", "relay_state")
+        )
         if (telemetry.get("operation_id") != operation_id
                 or telemetry.get("command_id") != idempotency_key
                 or telemetry.get("device_id") != device_id
-                or not telemetry.get("nonce") or not telemetry.get("occurred_at")):
-            raise IoTError("Device telemetry does not match the dispatched command.")
+                or not telemetry.get("nonce") or not telemetry.get("occurred_at")
+                or not valid_ack or not has_physical_state):
+            raise IoTError("Device telemetry does not contain a matching physical acknowledgement.")
         try:
             occurred = datetime.fromisoformat(str(telemetry["occurred_at"]).replace("Z", "+00:00"))
         except ValueError as exc:
