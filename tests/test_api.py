@@ -206,3 +206,64 @@ def test_catalog_assessment_uses_authenticated_merchant_secret_and_never_authori
     assert body["offer_created"] is False
     assert body["inventory_reserved"] is False
     assert body["payment_authorized"] is False
+
+
+def test_agent_run_endpoint_rejects_unrelated_actor_before_secret_access():
+    from mesa.api import run_operation_agents_endpoint
+    response = run_operation_agents_endpoint(
+        {"requestContext": {"authorizer": {"claims": {
+            "sub": "intruder", "email": "intruder@example.test", "email_verified": "true",
+            "cognito:groups": ["buyers"],
+        }}}, "pathParameters": {"operationId": "op-1"}},
+        dynamodb=NoCall(), secrets_client=NoCall(), table_name="mesa",
+        model_gateway_secret_arn="secret-arn",
+    )
+    assert response["statusCode"] == 403
+
+
+def test_agent_run_endpoint_injects_gateway_secret_and_persists_provenance(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import mesa.api as api
+
+    class DB:
+        def get_item(self, **kwargs):
+            return {"Item": {"buyer_id": {"S": "buyer-123"}}}
+
+    class Secrets:
+        def get_secret_value(self, **kwargs):
+            assert kwargs["SecretId"] == "secret-arn"
+            return {"SecretString": json.dumps({
+                "endpoint": "https://gateway.example.test/v1",
+                "model": "model-test", "api_key": "secret-test",
+            })}
+
+    captured = {}
+    class Gateway:
+        def __init__(self, **kwargs):
+            captured["gateway"] = kwargs
+
+    class Runtime:
+        def run(self, **kwargs):
+            captured["run"] = kwargs
+            return SimpleNamespace(
+                run_id="run-1", status="COMPLETED", executions=(), handoffs=(),
+                final_output={"summary": "analyzed"}, blockers=(),
+            )
+
+    monkeypatch.setattr(api, "build_operation_passport", lambda **kwargs: {"event_chain_status": "VALID"})
+    monkeypatch.setattr(api, "OpenAICompatibleGateway", Gateway)
+    monkeypatch.setattr(api, "AgentRuntime", Runtime)
+    monkeypatch.setattr(api, "persist_agent_run", lambda **kwargs: "event-hash")
+    response = api.run_operation_agents_endpoint(
+        participant_event(groups=["buyers"]) | {"pathParameters": {"operationId": "op-1"}},
+        dynamodb=DB(), secrets_client=Secrets(), table_name="mesa",
+        model_gateway_secret_arn="secret-arn",
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert captured["gateway"]["api_key"] == "secret-test"
+    assert captured["run"]["initial_agent"] == "coordinator"
+    assert body["event_hash"] == "event-hash"
+    assert body["authority_granted"] is False
+    assert body["payment_authorized"] is False
