@@ -545,6 +545,21 @@ def create_authorized_qr_endpoint(
         return _response(409, {"error": "authorized_qr_creation_rejected", "detail": str(exc)})
     except Exception:
         return _response(500, {"error": "qr_creation_outcome_requires_reconciliation"})
+    now = datetime.now(timezone.utc)
+    execution_actor = Actor(
+        actor_id="mesa-api-execution", role="coordinator", verified_at=now,
+        contact_reference="internal-service", identity_provider="internal:mesa",
+        roles=frozenset({"coordinator"}),
+    )
+    try:
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+            actor=execution_actor, target_state="IN_EXECUTION",
+            evidence={"authorization_id": authorization_id},
+        )
+        state_transition = "OBSERVED"
+    except Exception:
+        state_transition = "PENDING_RECONCILIATION"
     return _response(201, {
         "operation_id": operation_id,
         "qr_id": qr.qr_id,
@@ -553,6 +568,7 @@ def create_authorized_qr_endpoint(
         "currency": offer.currency,
         "payment_status": "PENDING",
         "epistemic_status": "OBSERVED",
+        "state_transition": state_transition,
     })
 
 
