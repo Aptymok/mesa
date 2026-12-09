@@ -1,5 +1,54 @@
 # Estado operativo vigente — 9 de diciembre de 2026
 
+## Lote final de código pre-AWS — MCP, comercio e IoT
+
+Esta sección registra código y pruebas incorporados después del lote de conexiones. No representa despliegue ni validación con proveedores o dispositivos reales.
+
+### MCP Streamable HTTP
+- Cliente MCP implementa `initialize`, `notifications/initialized`, `tools/list` y `tools/call`; acepta respuestas JSON y SSE, negocia versión, persiste el identificador de sesión y aplica timeout, límite de respuesta, rechazo de redirecciones y validación de esquema de argumentos.
+- Los permisos se resuelven contra el principal exacto (usuario, comercio o agente), herramienta y scopes declarados. El permiso se comprueba antes de recuperar credenciales o abrir conexión de red.
+- Rutas autenticadas: `POST /connectors/mcp/handshake` y `POST /connectors/mcp/call`. Las llamadas de herramienta se registran en la cadena de eventos de la operación mediante el escritor común de Pasaporte.
+- El runtime de agentes expone `execute_mcp_tool`; el grant explícito por agente sigue siendo obligatorio.
+
+### Escritura comercial y read-back
+- `commerce_writes.py` incorpora adaptadores Shopify GraphQL, WooCommerce REST y webhook HTTPS genérico para crear órdenes y consultar independientemente su estado de cumplimiento.
+- `CommerceWriteExecutor` bloquea la escritura salvo pago observado, autorización de comprador activa, consentimiento comercial activo, conexión verificada y scope `orders.create`. Persiste la intención antes del efecto externo, aplica idempotencia y marca el resultado como desconocido ante timeout; no reintenta a ciegas.
+- `GuardedCommerceFulfillmentAdapter` conecta los adaptadores con el ciclo existente de `FulfillmentExecutor`.
+- No se han utilizado credenciales reales de tiendas ni se ha creado una orden real. Las pruebas de proveedores usan respuestas controladas, no se presentan como observación externa.
+
+### IoT Actuator & Telemetry RETURN
+- `iot_connector.py` incluye adaptador webhook HTTPS y simulador determinista. El agente debe ser `fulfillment_executor` o `exception_resolver`; el actuador vuelve a comprobar pago y autorización del comprador.
+- La intención idempotente se persiste antes de enviar. La respuesta física debe incluir operación, comando, dispositivo, nonce, timestamp y firma HMAC válida; la telemetría se rechaza si la firma, identidad o ventana temporal no coinciden.
+- Se registran `IOT_ACTUATION_DISPATCHED` e `IOT_TELEMETRY_RETURNED`. `passport_events.py` añade eventos a la cadena SHA-256 existente y falla cerrado si no encuentra HEAD.
+- Ajustes permite guardar endpoint, token y secreto de firma del puente IoT en Secrets Manager. El modo webhook/MQTT requiere un puente HTTP externo que devuelva telemetría firmada; no hay cliente MQTT nativo. El simulador no es evidencia de dispositivo físico.
+- El runtime de agentes expone `dispatch_iot` sólo a Fulfillment y Exception Resolution. La autorización y el pago se revalidan en el actuador.
+
+### Pruebas añadidas
+- MCP: handshake, descubrimiento, sesión, denegación por permiso, validación de argumentos y trazabilidad.
+- Comercio: bloqueo por falta de consentimiento, escritura idempotente, read-back independiente, timeout sin reintento, contratos Shopify/WooCommerce/genérico.
+- IoT: gate de pago/autorización, rol del agente, idempotencia, firma de telemetría y retorno simulado.
+- Configuración IoT: prueba de almacenamiento en Secrets Manager sin devolver secretos.
+- La suite no demuestra interoperabilidad live, DNS seguro frente a rebinding, operación física, ni aceptación de API de cada tienda. Esos puntos requieren prueba externa posterior.
+
+### Despliegue AWS: cuatro valores públicos de la aplicación
+Después del despliegue, copiar exactamente estos cuatro outputs de CDK a variables públicas del workflow GitHub Pages:
+
+1. `MesaApiUrl` → `MESA_API_BASE_URL`
+2. `MesaCognitoHostedUiUrl` → `MESA_COGNITO_HOSTED_UI_URL`
+3. `MesaUserPoolId` → `MESA_USER_POOL_ID`
+4. `MesaUserPoolClientId` → `MESA_USER_POOL_CLIENT_ID`
+
+El nombre de tabla `MesaEventsTableName` es un output operativo adicional para administración y diagnóstico; no es parte de la configuración pública del navegador.
+
+### Secretos fijos previos al primer uso
+Crear en AWS Secrets Manager, con los nombres exactos:
+- `mesa/pey/api-key`: valor de API key de Pey en texto plano como SecretString.
+- `mesa/pey/webhook-secret`: secreto compartido para verificar firma de webhooks Pey.
+- `mesa/model-gateway/credentials`: JSON con `endpoint`, `model` y `api_key` para el gateway OpenAI-compatible.
+
+Las credenciales de tienda, cuenta Pey por comerciante, MCP e IoT se guardan después desde Ajustes; son secretos por conexión y no se cargan en el repositorio. Para IoT, el comerciante debe proporcionar `endpoint_url`, `bearer_token` y `device_secret` de al menos 16 caracteres mediante el formulario de Ajustes.
+
+
 ## Actualización del Lote 4
 
 Los cambios siguientes están implementados en `main`. Son capacidades de producto y contratos de integración; no acreditan que AWS, Cognito, Pey o una tienda estén desplegados y verificados en vivo.
