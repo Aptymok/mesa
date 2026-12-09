@@ -6,7 +6,8 @@ from dataclasses import replace
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
-from mesa.needs import NeedError, change_criticality, complete_need, create_need, record_search_result
+from mesa.needs import NeedError, _assert_need_owner, change_criticality, complete_need, create_need, record_search_result
+from mesa.passport import _reconstruct_chain
 from mesa.needs_automation import NeedAutomationError, coordinate_need
 
 
@@ -189,3 +190,91 @@ def coordinate_need_endpoint(
     except Exception:
         return _response(503, {"error": "need_coordination_not_completed"})
     return _response(200, result)
+
+
+def get_need_passport_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+) -> dict[str, Any]:
+    """Reconstruct the need's own event chain and agent execution history for its owner."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_human_required"})
+    params = event.get("pathParameters")
+    need_id = params.get("needId") if isinstance(params, dict) else None
+    if not isinstance(need_id, str) or not need_id:
+        return _response(400, {"error": "need_id_required"})
+    partition = f"NEED#{need_id}"
+    try:
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
+            ConsistentRead=True,
+        ).get("Item")
+        head = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": partition}, "record_key": {"S": "NEED_HEAD"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not state or not head:
+            return _response(404, {"error": "need_not_found"})
+        _assert_need_owner(state, actor)
+        items = []
+        cursor = None
+        while True:
+            query = {
+                "TableName": table_name,
+                "KeyConditionExpression": "operation_id = :operation_id",
+                "ExpressionAttributeValues": {":operation_id": {"S": partition}},
+                "ConsistentRead": True,
+                "Limit": 100,
+            }
+            if cursor:
+                query["ExclusiveStartKey"] = cursor
+            page = dynamodb.query(**query)
+            items.extend(page.get("Items", []))
+            cursor = page.get("LastEvaluatedKey")
+            if not cursor:
+                break
+        ordered, chain_status = _reconstruct_chain(items, head)
+        events = []
+        for item in ordered:
+            try:
+                payload = json.loads(item.get("payload_json", "{}"))
+            except (TypeError, json.JSONDecodeError):
+                payload = {"parse_status": "CONTRADICTED"}
+            events.append({
+                "event_id": item.get("event_id", ""),
+                "event_type": item.get("event_type", ""),
+                "epistemic_status": item.get("epistemic_status", ""),
+                "actor_id": item.get("actor_id", ""),
+                "source_reference": item.get("source_reference", ""),
+                "occurred_at": item.get("occurred_at", ""),
+                "payload": payload,
+                "event_hash": item.get("event_hash", ""),
+            })
+        def decode(item: Mapping[str, Any]) -> dict[str, Any]:
+            return {key: next(iter(value.values())) for key, value in item.items()
+                    if isinstance(value, Mapping) and len(value) == 1}
+        runs = [decode(item) for item in items if item.get("record_key", {}).get("S", "").startswith("AGENT_RUN#")]
+        executions = [decode(item) for item in items if item.get("record_key", {}).get("S", "").startswith("AGENT_EXECUTION#")]
+        need = {
+            "need_id": state.get("need_id", {}).get("S", need_id),
+            "description": state.get("description", {}).get("S", ""),
+            "quantity": state.get("quantity", {}).get("N", ""),
+            "unit": state.get("unit", {}).get("S", ""),
+            "criticality": state.get("criticality", {}).get("S", ""),
+            "coordination_lane": state.get("coordination_lane", {}).get("S", ""),
+            "need_status": state.get("need_status", {}).get("S", ""),
+            "search_status": state.get("search_status", {}).get("S", ""),
+            "linked_operation_id": state.get("linked_operation_id", {}).get("S", ""),
+        }
+    except NeedError as exc:
+        return _response(403, {"error": "need_owner_access_required", "detail": str(exc)})
+    except Exception:
+        return _response(503, {"error": "need_passport_not_available"})
+    return _response(200, {
+        "need": need, "chain_status": chain_status, "events": events,
+        "agent_runs": runs, "agent_executions": executions,
+        "epistemic_status": "OBSERVED" if chain_status == "VALID" else chain_status,
+    })
