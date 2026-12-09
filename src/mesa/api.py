@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 import os
+import re
+from dataclasses import asdict
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
@@ -627,6 +629,114 @@ def create_merchant_offer_endpoint(
     return _response(201, result)
 
 
+def create_catalog_assessment_endpoint(
+    event: Mapping[str, Any],
+    *,
+    dynamodb: Any,
+    secrets_client: Any,
+    table_name: str,
+) -> dict[str, Any]:
+    """Run a read-only catalog assessment for an authenticated merchant owner."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner") or not actor.organization_id:
+        return _response(403, {"error": "merchant_owner_role_required"})
+
+    path_parameters = event.get("pathParameters")
+    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+    if not isinstance(operation_id, str) or not operation_id:
+        return _response(400, {"error": "operation_id_required"})
+    merchant_id = actor.organization_id
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", merchant_id):
+        return _response(403, {"error": "merchant_identity_not_eligible_for_store_lookup"})
+
+    try:
+        state = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
+            ConsistentRead=True,
+        ).get("Item")
+        if not state:
+            return _response(404, {"error": "operation_not_found"})
+        passport = build_operation_passport(
+            client=dynamodb, table_name=table_name, operation_id=operation_id
+        )
+        if passport.get("event_chain_status") != "VALID":
+            return _response(409, {"error": "operation_evidence_chain_not_valid"})
+        buyer_id = state.get("buyer_id", {}).get("S")
+        item_query = state.get("request_item_query", {}).get("S")
+        quantity_text = state.get("request_quantity", {}).get("N")
+        currency = state.get("request_currency", {}).get("S")
+        if not all(isinstance(value, str) and value for value in (buyer_id, item_query, quantity_text, currency)):
+            return _response(409, {"error": "persisted_buyer_request_incomplete"})
+
+        secret_response = secrets_client.get_secret_value(
+            SecretId=f"mesa/merchants/{merchant_id}/store-connection"
+        )
+        secret_text = secret_response.get("SecretString")
+        if not isinstance(secret_text, str) or not secret_text:
+            return _response(503, {"error": "merchant_store_connection_secret_missing"})
+        connection = json.loads(secret_text)
+        if not isinstance(connection, dict):
+            return _response(503, {"error": "merchant_store_connection_secret_invalid"})
+
+        from mesa.adapters.shopify import ShopifyAdminClient
+        from mesa.adapters.woocommerce import WooCommerceClient
+        from mesa.catalog_workflow import BuyerRequest, run_catalog_assessment
+
+        provider = connection.get("provider")
+        if provider == "shopify":
+            provider_client = ShopifyAdminClient(
+                shop_domain=connection.get("shop_domain"),
+                access_token=connection.get("access_token"),
+            )
+        elif provider == "woocommerce":
+            provider_client = WooCommerceClient(
+                store_url=connection.get("store_url"),
+                consumer_key=connection.get("consumer_key"),
+                consumer_secret=connection.get("consumer_secret"),
+            )
+        else:
+            return _response(422, {"error": "unsupported_merchant_store_provider"})
+
+        request = BuyerRequest(
+            operation_id=operation_id,
+            buyer_id=buyer_id,
+            item_query=item_query,
+            quantity=int(quantity_text),
+            currency=currency,
+        )
+        assessment = run_catalog_assessment(
+            request=request,
+            merchant_id=merchant_id,
+            provider_client=provider_client,
+            dynamodb=dynamodb,
+            table_name=table_name,
+            initiated_by=actor.actor_id,
+        )
+        return _response(200, {
+            "operation_id": assessment.operation_id,
+            "workflow_run_id": assessment.workflow_run_id,
+            "status": assessment.status,
+            "selected_source_reference": assessment.selected_source_reference,
+            "evaluations": [asdict(item) for item in assessment.evaluations],
+            "agent_executions": [asdict(item) for item in assessment.executions],
+            "agent_handoffs": [asdict(item) for item in assessment.handoffs],
+            "event_hashes": list(assessment.event_hashes),
+            "epistemic_status": assessment.epistemic_status,
+            "merchant_confirmation_required": True,
+            "offer_created": False,
+            "inventory_reserved": False,
+            "payment_authorized": False,
+        })
+    except json.JSONDecodeError:
+        return _response(503, {"error": "merchant_store_connection_secret_invalid_json"})
+    except Exception:
+        return _response(502, {"error": "catalog_assessment_not_completed"})
+
+
 def get_operation_passport(
     event: Mapping[str, Any],
     *,
@@ -836,6 +946,21 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_buyer_payment_authorization_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/catalog-assessments"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/catalog-assessments"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "catalog_integration_not_configured"})
+        return create_catalog_assessment_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name
+        )
 
     if method == "POST" and (
         resource == "/operations/{operationId}/offers"
