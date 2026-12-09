@@ -145,7 +145,8 @@ class MCPRuntime:
         self.server_loader = server_loader
         self.trace_writer = trace_writer
 
-    def handshake_and_discover(self, *, owner_id: str, connector_id: str) -> dict[str, Any]:
+    def handshake_and_discover(self, *, owner_id: str, connector_id: str,
+                              operation_id: str | None = None) -> dict[str, Any]:
         server = self.server_loader(owner_id, connector_id)
         if server.get("status") not in {"PENDING_VERIFICATION", "DISCOVERED"}:
             raise MCPProtocolError("MCP server is not eligible for handshake.")
@@ -198,7 +199,7 @@ class MCPRuntime:
             ExpressionAttributeNames={"#status": "status"},
         )
         self.trace_writer(owner_id=owner_id, connector_id=connector_id,
-                          event_type="MCP_HANDSHAKE_COMPLETED",
+                          operation_id=operation_id, event_type="MCP_HANDSHAKE_COMPLETED",
                           payload={"protocol_version": protocol, "server_info": server_info,
                                    "tools": [tool.name for tool in tools]})
         return {**discovered, "protocol_version": protocol, "server_info": server_info}
@@ -216,18 +217,19 @@ class MCPRuntime:
         }, ConsistentRead=True).get("Item")
         if not stored_server or stored_server.get("status", {}).get("S") != "DISCOVERED":
             raise ConnectorError("MCP server is not in the discovered state.")
-        if not self.hub.tool_permission(
-            owner_id=owner_id, connector_id=connector_id, tool_name=tool_name,
-            principal_type=principal_type, principal_id=principal_id,
-            required_scopes=required_scopes,
-        ):
-            raise ConnectorError("MCP tool execution is not authorized for this principal and scope.")
         tool = self.hub.client.get_item(TableName=self.hub.table_name, Key={
             "operation_id": {"S": f"CONNECTOR#{owner_id}"},
             "record_key": {"S": f"MCP_TOOL#{connector_id}#{tool_name}"},
         }, ConsistentRead=True).get("Item")
         if not tool:
             raise ConnectorError("MCP tool is not registered for this server.")
+        required_scopes = tuple(json.loads(tool.get("declared_scopes_json", {}).get("S", "[]")))
+        if not required_scopes or not self.hub.tool_permission(
+            owner_id=owner_id, connector_id=connector_id, tool_name=tool_name,
+            principal_type=principal_type, principal_id=principal_id,
+            required_scopes=required_scopes,
+        ):
+            raise ConnectorError("MCP tool execution is not authorized for this principal and scope.")
         schema = json.loads(tool["input_schema_json"]["S"])
         _validate_arguments(schema, arguments)
         response = self.transport.post(str(server["server_url"]), {
@@ -240,7 +242,9 @@ class MCPRuntime:
         safe_result = {"isError": result.get("isError") is True,
                        "content": result.get("content", [])}
         self.trace_writer(owner_id=owner_id, operation_id=operation_id,
-                          connector_id=connector_id, event_type="MCP_TOOL_CALL",
+                          connector_id=connector_id, server_version=stored_server.get("server_version", {}).get("S", "NOT_REPORTED"),
+                          protocol_version=stored_server.get("negotiated_protocol", {}).get("S", "NOT_REPORTED"),
+                          event_type="MCP_TOOL_CALL",
                           payload={"tool_name": tool_name, "principal_type": principal_type,
                                    "principal_id": principal_id, "arguments": dict(arguments),
                                    "result": safe_result})
