@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import hashlib
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -470,6 +471,11 @@ def create_merchant_account_consent_endpoint(
         "consent_id": consent_id,
         "merchant_id": merchant_id,
         "bank_account_id": bank_account_id,
+        "operation_id": operation_id_scope,
+        "offer_id": offer_id_scope,
+        "amount": str(amount_scope),
+        "currency": currency_scope.upper(),
+        "expires_at": expires_at.astimezone(timezone.utc).isoformat(),
         "authorized_at": now.isoformat(),
         "epistemic_status": "DECLARED",
     })
@@ -602,6 +608,7 @@ def create_buyer_payment_authorization_endpoint(
     *,
     dynamodb: Any,
     table_name: str,
+    pey: PeyClient | None = None,
 ) -> dict[str, Any]:
     """Persist buyer approval for the exact, currently confirmed merchant offer."""
     try:
@@ -677,6 +684,67 @@ def create_buyer_payment_authorization_endpoint(
         return _response(400, {"error": "payment_authorization_rejected", "detail": str(exc)})
     except Exception:
         return _response(500, {"error": "payment_authorization_not_durably_completed"})
+    qr_issuance: dict[str, Any] = {"status": "BLOCKED_PROVIDER_NOT_CONFIGURED" if pey is None else "BLOCKED_MERCHANT_CONSENT_NOT_FOUND"}
+    if pey is not None:
+        try:
+            consent_partition = "MERCHANT#" + authorization.merchant_id
+            candidates = dynamodb.query(
+                TableName=table_name,
+                KeyConditionExpression="operation_id = :partition AND begins_with(record_key, :prefix)",
+                ExpressionAttributeValues={":partition": {"S": consent_partition}, ":prefix": {"S": "ACCOUNT_AUTH#"}},
+                ConsistentRead=True,
+            ).get("Items", [])
+            selected = next((item for item in candidates if
+                item.get("operation_id_scope", {}).get("S") == operation_id
+                and item.get("offer_id_scope", {}).get("S") == offer_id
+                and item.get("authorized_amount", {}).get("S") == format(authorization.amount, "f")
+                and item.get("authorized_currency", {}).get("S", "").upper() == authorization.currency.upper()
+                and item.get("expires_at", {}).get("S", "") > now.isoformat()
+            ), None)
+            if selected:
+                consent_id = selected.get("consent_id", {}).get("S", "")
+                owner_id = selected.get("owner_actor_id", {}).get("S", "")
+                owner_verified = selected.get("owner_verified_at", {}).get("S", "")
+                if consent_id and owner_id and owner_verified:
+                    remaining = min(
+                        (authorization.expires_at - now).total_seconds(),
+                        (offer_expiry.astimezone(timezone.utc) - now).total_seconds(),
+                        (datetime.fromisoformat(selected["expires_at"]["S"]).astimezone(timezone.utc) - now).total_seconds(),
+                    )
+                    qr_expiry = min(600, int(remaining))
+                    if qr_expiry >= 360:
+                        buyer = actor
+                        offer_contract = Offer(
+                            offer_id=offer_id, operation_id=operation_id,
+                            merchant_id=authorization.merchant_id, amount=authorization.amount,
+                            currency=authorization.currency, description=offer["description"]["S"],
+                            source_reference=offer["source_reference"]["S"],
+                            observed_at=datetime.fromisoformat(offer["created_at"]["S"]),
+                            expires_at=offer_expiry,
+                        )
+                        qr = create_authorized_qr(
+                            dynamodb=dynamodb, table_name=table_name, pey=pey,
+                            actor=buyer, offer=offer_contract, authorization=authorization,
+                            merchant_owner_actor_id=owner_id, merchant_account_consent_id=consent_id,
+                            concept=purpose.strip()[:40],
+                            num_ref=str(int(hashlib.sha256(authorization.authorization_id.encode()).hexdigest()[:12], 16) % 9999999 + 1).zfill(7),
+                            expiration_seconds=qr_expiry, now=now,
+                        )
+                        qr_issuance = {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string}
+                    else:
+                        qr_issuance = {"status": "BLOCKED_INSUFFICIENT_VALIDITY"}
+                else:
+                    qr_issuance = {"status": "BLOCKED_INCOMPLETE_MERCHANT_CONSENT"}
+            else:
+                qr_issuance = {"status": "BLOCKED_MERCHANT_CONSENT_NOT_FOUND"}
+        except QrCreationConflict as exc:
+            intent = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": operation_id}, "record_key": {"S": "PAYMENT#INTENT"}
+            }, ConsistentRead=True).get("Item") or {}
+            intent_status = intent.get("intent_status", {}).get("S", "")
+            qr_issuance = {"status": intent_status if intent_status in {"CREATION_UNKNOWN", "CREATION_FAILED", "CREATING"} else "BLOCKED_OR_RECONCILIATION_REQUIRED"}
+        except Exception:
+            qr_issuance = {"status": "OUTCOME_REQUIRES_RECONCILIATION"}
     try:
         _advance_operation_state(
             dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
@@ -697,6 +765,7 @@ def create_buyer_payment_authorization_endpoint(
         "expires_at": authorization.expires_at.isoformat(),
         "epistemic_status": "DECLARED",
         "state_transition": state_transition,
+        "qr_issuance": qr_issuance,
     })
 
 
