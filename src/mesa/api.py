@@ -966,8 +966,22 @@ def mcp_handshake_endpoint(event: Mapping[str, Any], *, dynamodb: Any,
         return _response(400, {"error": "invalid_json_body"})
     if not isinstance(payload, dict) or not all(isinstance(payload.get(k), str) for k in ("connector_id", "operation_id")):
         return _response(400, {"error": "connector_and_operation_identity_required"})
+    if not actor.has_role("merchant_owner"):
+        return _response(403, {"error": "merchant_owner_must_initiate_mcp_handshake"})
     if not _mcp_operation_access(actor, dynamodb, table_name, payload["operation_id"]):
         return _response(404, {"error": "operation_not_found_for_participant"})
+    operation_state = dynamodb.get_item(TableName=table_name, Key={
+        "operation_id": {"S": payload["operation_id"]}, "record_key": {"S": "STATE"},
+    }, ConsistentRead=True).get("Item") or {}
+    offer_id = operation_state.get("offer_id", {}).get("S")
+    offer = dynamodb.get_item(TableName=table_name, Key={
+        "operation_id": {"S": payload["operation_id"]}, "record_key": {"S": f"OFFER#{offer_id}"},
+    }, ConsistentRead=True).get("Item") if offer_id else None
+    connector_owner_id = offer.get("merchant_owner_actor_id", {}).get("S") if offer else None
+    if not connector_owner_id:
+        return _response(409, {"error": "merchant_mcp_owner_not_resolved_from_confirmed_offer"})
+    principal_type = "merchant" if actor.has_role("merchant_owner") else "user"
+    principal_id = actor.organization_id if principal_type == "merchant" else actor.actor_id
     from mesa.connector_hub import ConnectorHub
     from mesa.mcp_runtime import MCPHttpTransport, MCPRuntime
     from mesa.passport_events import append_operation_event
@@ -1053,9 +1067,9 @@ def mcp_tool_call_endpoint(event: Mapping[str, Any], *, dynamodb: Any,
             transport=MCPHttpTransport(timeout_seconds=12), server_loader=server_loader,
             trace_writer=trace_writer)
         result = runtime.call_tool(
-            owner_id=actor.actor_id, connector_id=payload["connector_id"],
+            owner_id=connector_owner_id, connector_id=payload["connector_id"],
             operation_id=payload["operation_id"], tool_name=payload["tool_name"],
-            principal_type="user", principal_id=actor.actor_id,
+            principal_type=principal_type, principal_id=principal_id,
             required_scopes=(), arguments=payload["arguments"])
     except Exception:
         return _response(409, {"error": "mcp_tool_call_rejected_or_unavailable"})
