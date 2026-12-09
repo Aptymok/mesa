@@ -69,3 +69,86 @@ def test_completion_requires_verified_receipt_and_authority():
     with pytest.raises(TransitionRejected):
         validate_transition(current_state="IN_FULFILLMENT", target_state="COMPLETED", actor=actor("merchant_owner"),
                             persisted_state={}, evidence={"fulfillment_receipt_id": "r1", "fulfillment_verified": False})
+
+
+class DynamoState:
+    def __init__(self, items):
+        self.items = dict(items)
+        self.transactions = []
+    def get_item(self, **kwargs):
+        key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
+        return {"Item": self.items.get(key)}
+    def transact_write_items(self, **kwargs):
+        actions = kwargs["TransactItems"]
+        self.transactions.append(actions)
+        for action in actions:
+            if "Update" in action:
+                update = action["Update"]
+                key = (update["Key"]["operation_id"]["S"], update["Key"]["record_key"]["S"])
+                item = self.items[key]
+                values = update["ExpressionAttributeValues"]
+                if ":target" in values: item["operation_status"] = values[":target"]
+                if ":new_hash" in values:
+                    item["head_hash"] = values[":new_hash"]
+                    item["last_event_id"] = values[":event_id"]
+            elif "Put" in action:
+                item = action["Put"]["Item"]
+                key = (item["operation_id"]["S"], item["record_key"]["S"])
+                self.items[key] = item
+
+def test_persisted_transition_commits_state_event_and_head_atomically():
+    from mesa.operation_state import transition_operation_state
+    db = DynamoState({
+        ("op", "STATE"): {"buyer_id": {"S": "buyer-1"}, "operation_status": {"S": "REQUESTED"}},
+        ("op", "HEAD"): {"head_hash": {"S": "genesis"}},
+    })
+    result = transition_operation_state(
+        client=db, table_name="mesa", operation_id="op", actor=actor("buyer", actor_id="buyer-1"),
+        target_state="IN_RESEARCH", now=datetime(2026, 12, 9, tzinfo=timezone.utc),
+    )
+    assert result["current_state"] == "IN_RESEARCH"
+    assert db.items[("op", "STATE")]["operation_status"]["S"] == "IN_RESEARCH"
+    assert db.items[("op", "HEAD")]["head_hash"]["S"] == result["event_hash"]
+    event = db.items[("op", f"EVENT#{result['event_id']}")]
+    assert event["event_type"]["S"] == "OPERATION_STATE_CHANGED"
+    assert len(db.transactions[0]) == 3
+
+def test_paid_transition_requires_exact_observed_payment_record():
+    from mesa.operation_state import transition_operation_state
+    db = DynamoState({
+        ("op", "STATE"): {"buyer_id": {"S": "buyer-1"}, "operation_status": {"S": "IN_EXECUTION"},
+            "expected_qr_id": {"S": "qr-1"}, "expected_amount": {"S": "100"},
+            "expected_currency": {"S": "MXN"}},
+        ("op", "HEAD"): {"head_hash": {"S": "genesis"}},
+        ("op", "PAYMENT#TX#tx-1"): {"classification": {"S": "ACCEPTED"},
+            "epistemic_status": {"S": "OBSERVED"}, "qr_id": {"S": "qr-1"},
+            "amount": {"S": "100"}, "currency": {"S": "MXN"}},
+    })
+    result = transition_operation_state(
+        client=db, table_name="mesa", operation_id="op", actor=actor("payment_provider"),
+        target_state="PAID", evidence={"transaction_id": "tx-1"},
+    )
+    assert result["current_state"] == "PAID"
+
+def test_fulfillment_and_completion_require_provider_and_buyer_evidence():
+    from mesa.operation_state import transition_operation_state
+    db = DynamoState({
+        ("op", "STATE"): {"buyer_id": {"S": "buyer-1"}, "operation_status": {"S": "PAID"},
+            "accepted_transaction_id": {"S": "tx-1"}},
+        ("op", "HEAD"): {"head_hash": {"S": "genesis"}},
+        ("op", "PAYMENT#TX#tx-1"): {"classification": {"S": "ACCEPTED"},
+            "epistemic_status": {"S": "OBSERVED"}},
+    })
+    started = transition_operation_state(
+        client=db, table_name="mesa", operation_id="op", actor=actor("fulfillment_executor"),
+        target_state="IN_FULFILLMENT",
+    )
+    assert started["current_state"] == "IN_FULFILLMENT"
+    db.items[("op", "FULFILLMENT#receipt-1")] = {
+        "verification_status": {"S": "VERIFIED"}, "merchant_id": {"S": "merchant-1"}}
+    completed = transition_operation_state(
+        client=db, table_name="mesa", operation_id="op", actor=actor("fulfillment_executor"),
+        target_state="COMPLETED",
+        evidence={"fulfillment_receipt_id": "receipt-1", "fulfillment_verified": True},
+    )
+    assert completed["current_state"] == "COMPLETED"
