@@ -354,6 +354,8 @@ def build_operation_passport(
                 "execution_id": _string(item, "execution_id"),
                 "run_id": _string(item, "run_id"),
                 "agent_id": _string(item, "agent_id"),
+                "agent_version": _string(item, "agent_version") or "NOT_REPORTED",
+                "agent_responsibility": _string(item, "agent_responsibility") or "NOT_REPORTED",
                 "status": _string(item, "status"),
                 "provider": _string(item, "provider"),
                 "model": _string(item, "model"),
