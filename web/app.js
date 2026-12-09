@@ -391,6 +391,67 @@
   });
   byId("sign-out").addEventListener("click", signOut);
 
+  byId("store-registration-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const scopes = Array.from(event.currentTarget.querySelectorAll('input[name="store_scope"]:checked')).map((node) => node.value);
+    if (!byId("store-consent").checked || !scopes.length) {
+      feedback("merchant-feedback", "Owner consent and at least one read scope are required.", "is-error");
+      return;
+    }
+    const button = byId("register-store"); button.disabled = true;
+    try {
+      const result = await requestJson("/connectors/store", {
+        method: "POST",
+        body: JSON.stringify({ store_url: byId("store-url").value.trim(), scopes, human_consent_confirmed: true })
+      });
+      feedback("merchant-feedback", "Store registered · " + result.platform + " · " + result.status + ". Credentials are not yet verified; write execution remains disabled.", "is-success");
+    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+
+  byId("catalog-assessment-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const operationId = byId("catalog-operation-id").value.trim();
+    if (!operationId) return;
+    const button = byId("assess-catalog"); button.disabled = true;
+    try {
+      const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/catalog-assessments", { method: "POST", body: "{}" });
+      feedback("merchant-feedback", "Catalog assessment returned · " + (result.status || "status not reported") + " · " + (result.observation_count ?? "observation count not reported") + " observations. No offer, reservation or payment was created.", "is-success");
+    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+
+  byId("merchant-offer-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const operationId = byId("offer-operation-id").value.trim();
+    const expiresValue = byId("offer-expires").value;
+    if (!operationId || !expiresValue) return;
+    const expiresAt = new Date(expiresValue);
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
+      feedback("merchant-feedback", "Offer expiry must be a valid future date and time.", "is-error");
+      return;
+    }
+    const payload = {
+      source_reference: byId("offer-source-reference").value.trim(),
+      description: byId("offer-description").value.trim(),
+      quantity: Number(byId("offer-quantity").value),
+      amount: byId("offer-amount").value.trim(),
+      currency: byId("offer-currency").value,
+      expires_at: expiresAt.toISOString(),
+      idempotency_key: byId("offer-idempotency").value.trim()
+    };
+    if (!Number.isInteger(payload.quantity) || payload.quantity < 1 || !payload.source_reference || !payload.description || !payload.amount || !payload.idempotency_key) {
+      feedback("merchant-feedback", "Complete all offer fields with a valid positive quantity.", "is-error");
+      return;
+    }
+    const button = byId("confirm-offer"); button.disabled = true;
+    try {
+      const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/offers", { method: "POST", body: JSON.stringify(payload) });
+      feedback("merchant-feedback", "Merchant offer durably recorded · " + result.status + " · " + result.amount + " " + result.currency + ". Buyer authorization is still required.", "is-success");
+    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+
   async function loadPassport(operationId) {
     feedback("passport-feedback", "Requesting the participant-authorized record…", "");
     byId("passport-result").hidden = true;
