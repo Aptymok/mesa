@@ -244,7 +244,7 @@
       if (!result.need_id) throw new Error("The API response did not include a need ID.");
       feedback("request-feedback", "Need durably recorded · " + result.criticality + " · DECLARED.", "is-success");
       toast("Need recorded: " + result.need_id);
-      event.currentTarget.reset();
+      byId("request-form").reset();
       await refreshNeeds();
       showView("overview");
     } catch (error) {
