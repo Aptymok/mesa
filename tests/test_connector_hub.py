@@ -82,3 +82,49 @@ def test_woocommerce_rest_path_is_detected_without_assuming_the_store_domain():
     candidate = discover_connector_url("https://merchant.example.com/wp-json/wc/v3")
     assert candidate.provider_hint == "woocommerce"
     assert candidate.discovery_status == "METADATA_ONLY"
+
+
+def test_mcp_tool_permissions_are_scoped_to_one_principal_and_declared_scopes():
+    db = MemoryDynamo()
+    hub = ConnectorHub(client=db, table_name="mesa")
+    registered = hub.register_mcp_server(owner_id="owner", actor_id="owner", server_name="supplier",
+        server_url="https://mcp.example.com", scopes=("catalog.read", "inventory.read"),
+        human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/supplier")
+    tool = MCPTool("search_catalog", "Search catalog", {"type": "object"},
+                   ("catalog.read", "inventory.read"))
+    hub.register_discovered_tools(owner_id="owner", connector_id=registered["connector_id"], tools=(tool,))
+    grant = hub.grant_tool_permission(
+        owner_id="owner", actor_id="owner", connector_id=registered["connector_id"],
+        tool_name="search_catalog", principal_type="agent", principal_id="catalog_researcher",
+        scopes=("catalog.read",), human_consent_confirmed=True,
+    )
+    assert grant["execution_authorized"] is True
+    assert hub.tool_permission(owner_id="owner", connector_id=registered["connector_id"],
+        tool_name="search_catalog", principal_type="agent", principal_id="catalog_researcher",
+        required_scopes=("catalog.read",))
+    assert not hub.tool_permission(owner_id="owner", connector_id=registered["connector_id"],
+        tool_name="search_catalog", principal_type="agent", principal_id="supplier_discovery",
+        required_scopes=("catalog.read",))
+    assert not hub.tool_permission(owner_id="owner", connector_id=registered["connector_id"],
+        tool_name="search_catalog", principal_type="agent", principal_id="catalog_researcher",
+        required_scopes=("inventory.read",))
+
+
+def test_mcp_permission_cannot_be_granted_without_owner_consent_or_expanded_scope():
+    db = MemoryDynamo()
+    hub = ConnectorHub(client=db, table_name="mesa")
+    registered = hub.register_mcp_server(owner_id="owner", actor_id="owner", server_name="supplier",
+        server_url="https://mcp.example.com", scopes=("catalog.read",),
+        human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/supplier")
+    tool = MCPTool("search_catalog", "Search catalog", {"type": "object"}, ("catalog.read",))
+    hub.register_discovered_tools(owner_id="owner", connector_id=registered["connector_id"], tools=(tool,))
+    with pytest.raises(ConnectorError):
+        hub.grant_tool_permission(owner_id="owner", actor_id="intruder",
+            connector_id=registered["connector_id"], tool_name="search_catalog",
+            principal_type="user", principal_id="buyer-1", scopes=("catalog.read",),
+            human_consent_confirmed=True)
+    with pytest.raises(ConnectorError):
+        hub.grant_tool_permission(owner_id="owner", actor_id="owner",
+            connector_id=registered["connector_id"], tool_name="search_catalog",
+            principal_type="user", principal_id="buyer-1", scopes=("orders.create",),
+            human_consent_confirmed=True)
