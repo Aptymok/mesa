@@ -448,7 +448,7 @@ def test_save_connection_credentials_persists_secret_and_never_returns_plaintext
     )
     secrets, db = Secrets(), DB()
     monkeypatch_discovery = api.discover_connector_url
-    api.discover_connector_url = lambda url: type("Discovery", (), {"provider_hint": "shopify"})()
+    api.discover_connector_url = lambda url: type("Discovery", (), {"provider_hint": "shopify", "host": "example.myshopify.com", "normalized_url": "https://example.myshopify.com"})()
     try:
         response = api.save_connection_credentials_endpoint(
             event, dynamodb=db, secrets_client=secrets, table_name="mesa",
