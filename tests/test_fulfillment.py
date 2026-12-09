@@ -95,6 +95,7 @@ def test_buyer_confirmation_is_independent_and_required_for_verified_completion(
     with pytest.raises(FulfillmentError, match="not found"):
         service.confirm_buyer_delivery(operation_id="op", fulfillment_id="missing",
             buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
+    db.items[("op", "EVIDENCE#buyer-confirmation")] = {"uploaded_by": {"S": "buyer"}}
     confirmed = service.confirm_buyer_delivery(operation_id="op", fulfillment_id=result["fulfillment_id"],
         buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
     assert confirmed["verification_status"] == "VERIFIED"
