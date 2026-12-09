@@ -133,6 +133,7 @@
     const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
     byId("load-passport").disabled = !ready;
+    byId("upload-evidence").disabled = !ready;
     byId("refresh-needs").disabled = !ready;
     byId("register-store").disabled = !ready;
     byId("assess-catalog").disabled = !ready;
@@ -286,6 +287,45 @@
           offerCard.append(authForm);
         }
         root.append(offerCard);
+      });
+    }
+
+    if (Array.isArray(data.evidence_records) && data.evidence_records.length) {
+      root.append(element("h3", "passport-section-title", "Uploaded evidence"));
+      data.evidence_records.forEach((record) => {
+        root.append(element("p", "need-meta", record.evidence_id + " · " + record.media_type + " · " + record.sha256));
+      });
+    }
+
+    if (Array.isArray(data.fulfillment_receipts) && data.fulfillment_receipts.length) {
+      root.append(element("h3", "passport-section-title", "Fulfillment and buyer verification"));
+      data.fulfillment_receipts.forEach((receipt) => {
+        const card = element("article", "need-card");
+        card.append(element("h3", "", "Fulfillment · " + receipt.fulfillment_id));
+        card.append(element("p", "need-meta", "Provider status · " + receipt.provider_status + " · Verification · " + receipt.verification_status));
+        if (receipt.provider_status === "FULFILLED" && receipt.verification_status !== "VERIFIED") {
+          const form = element("form", "need-actions");
+          const evidenceId = document.createElement("input");
+          evidenceId.placeholder = "Evidence ID uploaded by this buyer";
+          evidenceId.required = true;
+          const confirm = element("button", "button button-primary", "Confirm delivery with evidence");
+          confirm.type = "submit";
+          form.append(evidenceId, confirm);
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            confirm.disabled = true;
+            try {
+              await requestJson("/operations/" + encodeURIComponent(id) + "/fulfillment/" + encodeURIComponent(receipt.fulfillment_id) + "/confirm", {
+                method: "POST", body: JSON.stringify({ evidence_reference: evidenceId.value.trim() })
+              });
+              feedback("passport-feedback", "Buyer delivery confirmation persisted against the provider's fulfillment report and uploaded evidence.", "is-success");
+              await loadPassport(id);
+            } catch (error) { feedback("passport-feedback", error.message, "is-error"); }
+            finally { confirm.disabled = false; }
+          });
+          card.append(form);
+        }
+        root.append(card);
       });
     }
 
@@ -615,6 +655,39 @@
       feedback("passport-feedback", error.message, "is-error");
     }
   }
+
+  byId("evidence-upload-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const operationId = byId("operation-id").value.trim();
+    const file = byId("evidence-file").files[0];
+    if (!operationId || !file) {
+      feedback("evidence-feedback", "Open an operation passport and select an evidence file.", "is-error");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      feedback("evidence-feedback", "Evidence uploads are limited to 5 MB per file from this interface.", "is-error");
+      return;
+    }
+    const button = byId("upload-evidence"); button.disabled = true;
+    try {
+      const encoded = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = () => reject(new Error("The selected file could not be read."));
+        reader.readAsDataURL(file);
+      });
+      const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/evidence", {
+        method: "POST",
+        body: JSON.stringify({
+          content_base64: encoded, media_type: file.type || "application/octet-stream",
+          file_name: file.name, source_reference: byId("evidence-source").value.trim()
+        })
+      });
+      feedback("evidence-feedback", "Evidence durably uploaded · " + result.evidence_id + " · SHA-256 " + result.sha256, "is-success");
+      await loadPassport(operationId);
+    } catch (error) { feedback("evidence-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
 
   byId("passport-form").addEventListener("submit", async (event) => {
     event.preventDefault();
