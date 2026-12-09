@@ -250,24 +250,28 @@
       byId("consent-merchant-id").value = data.state.merchant_id;
       if (!byId("consent-id").value) byId("consent-id").value = "mesa-consent-" + id.slice(0, 24);
     }
-    const catalogEvent = (data.events || []).slice().reverse().find((entry) => entry.event_type === "CATALOG_OBSERVATIONS");
-    const catalogItems = catalogEvent && catalogEvent.payload && Array.isArray(catalogEvent.payload.items) ? catalogEvent.payload.items : [];
-    const candidate = catalogItems.find((item) => item.merchant_id === (data.state || {}).merchant_id && item.source_reference && item.price_amount);
-    if (candidate) {
-      const quantity = Number((data.state || {}).request_quantity || 1);
-      byId("offer-source-reference").value = candidate.source_reference;
-      byId("offer-description").value = candidate.title || candidate.name || candidate.product_name || (data.state || {}).request_item_query || "Observed catalog item";
-      byId("offer-quantity").value = String(quantity);
-      byId("offer-currency").value = (candidate.currency || (data.state || {}).request_currency || "MXN").toUpperCase();
-      byId("offer-amount").value = (Number(candidate.price_amount) * quantity).toFixed(2);
-      const expiry = new Date(Date.now() + 30 * 60 * 1000);
-      byId("offer-expires").value = new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-      byId("offer-idempotency").value = "mesa-" + id.slice(0, 16) + "-" + String(candidate.source_reference).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
-      byId("qr-concept").value = byId("offer-description").value.slice(0, 100);
+    const proposal = data.agent_proposal || {};
+    if (proposal.offer) {
+      const offer = proposal.offer;
+      byId("offer-operation-id").value = offer.operation_id || id;
+      byId("offer-source-reference").value = offer.source_reference || "";
+      byId("offer-description").value = offer.description || "";
+      byId("offer-quantity").value = String(offer.quantity || "");
+      byId("offer-amount").value = offer.amount || "";
+      byId("offer-currency").value = offer.currency || "MXN";
+      const expiry = new Date(offer.expires_at);
+      if (!Number.isNaN(expiry.getTime())) byId("offer-expires").value = new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      byId("offer-idempotency").value = offer.idempotency_reference || "";
+      byId("qr-concept").value = (offer.description || "").slice(0, 100);
     }
-    if (activeAuthorization) {
-      byId("qr-reference").value = id.replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
-    }
+    const paymentProposal = proposal.payment || {};
+    if (paymentProposal.buyer_authorization_id) byId("qr-authorization-id").value = paymentProposal.buyer_authorization_id;
+    if (paymentProposal.merchant_account_consent_id) byId("qr-consent-id").value = paymentProposal.merchant_account_consent_id;
+    if (paymentProposal.payment_concept) byId("qr-concept").value = paymentProposal.payment_concept;
+    if (paymentProposal.payment_reference) byId("qr-reference").value = paymentProposal.payment_reference;
+    if (paymentProposal.merchant_id) byId("consent-merchant-id").value = paymentProposal.merchant_id;
+    if (paymentProposal.bank_account_id) byId("bank-account-id").value = paymentProposal.bank_account_id;
+    if (paymentProposal.merchant_legal_name) byId("declared-legal-name").value = paymentProposal.merchant_legal_name;
 
     const grid = element("div", "passport-grid");
     const values = [
@@ -330,6 +334,16 @@
         }
         root.append(offerCard);
       });
+    }
+
+    if (proposal.field_provenance) {
+      const provenance = element("details", "agent-passport-card");
+      provenance.append(element("summary", "", "Agent-prepared form fields · inspect provenance"));
+      Object.entries(proposal.field_provenance).forEach(([field, source]) => {
+        provenance.append(element("p", "need-meta", field + " ← " + source));
+      });
+      provenance.append(element("p", "need-meta", proposal.human_confirmation_required ? "Human confirmation required · no action executed" : "Authority state not reported"));
+      root.append(provenance);
     }
 
     if (Array.isArray(data.agent_executions) && data.agent_executions.length) {
