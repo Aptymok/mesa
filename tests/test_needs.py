@@ -406,7 +406,7 @@ def test_buyer_need_atomically_creates_linked_operation_for_existing_commerce_li
     assert operation_state["buyer_id"]["S"] == "buyer-1"
     assert operation_state["operation_status"]["S"] == "IN_RESEARCH"
     assert operation_state["need_id"]["S"] == result["need_id"]
-    operation_events = [item for item in puts if item["event_type"]["S"] in {"REQUEST_CREATED", "RESEARCH_STARTED"}]
+    operation_events = [item for item in puts if item.get("event_type", {}).get("S") in {"REQUEST_CREATED", "RESEARCH_STARTED"}]
     assert len(operation_events) == 2
     assert operation_events[-1]["previous_event_hash"]["S"] == operation_events[0]["event_hash"]["S"]
     need_state = next(item for item in puts if item["record_key"]["S"] == "NEED_STATE")
