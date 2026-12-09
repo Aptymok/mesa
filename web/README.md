@@ -13,11 +13,12 @@ This is the first responsive web interface for MESA. It uses the product directi
 
 ## Current integration boundary
 
-The frontend calls only endpoints already present in the backend:
+The frontend currently calls these endpoints:
 
 - `GET /health` — public API health/readiness.
 - `POST /operations` — create a buyer-declared request.
 - `GET /operations/{operationId}/passport` — read a passport for an authenticated participant.
+- `POST /operations/{operationId}/catalog-assessments` — backend-only, authenticated merchant-owner catalog read; not yet surfaced in this frontend.
 
 The API is Cognito-protected for participant operations. A Hosted UI domain, deployed API URL, deployment, and a Cognito session bridge are not yet configured in this repository. Therefore the request and passport actions remain disabled unless a deployment supplies the public API URL and a trusted authentication bridge.
 
@@ -37,7 +38,7 @@ The API Gateway currently has no configured browser CORS policy. Before hosting 
 The interface intentionally does not show fake lists or enable controls for:
 - Listing/searching a participant's operations.
 - Listing offers and catalog observations.
-- Merchant connector onboarding and catalog observation.
+- User-facing merchant connector onboarding and credential management. A backend catalog-assessment endpoint now exists, but requires a manually provisioned merchant secret in AWS Secrets Manager.
 - Merchant account-consent management.
 - Payment QR creation and provider settlement view.
 - Fulfillment execution and independent verification.
