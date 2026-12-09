@@ -135,6 +135,7 @@
     byId("load-passport").disabled = !ready;
     byId("upload-evidence").disabled = !ready;
     byId("refresh-needs").disabled = !ready;
+    byId("publish-public-button").disabled = !ready;
     byId("assess-catalog").disabled = !ready;
     byId("confirm-offer").disabled = !ready;
     byId("authorize-account").disabled = !ready;
