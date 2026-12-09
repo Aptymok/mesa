@@ -491,7 +491,7 @@
         searchResult.append(option);
       });
       const searchEvidence = document.createElement("input");
-      searchEvidence.placeholder = "Search evidence reference";
+      searchEvidence.placeholder = "Human search attestation reference";
       searchEvidence.disabled = !needIsOpen || need.search_status !== "IN_PROGRESS";
       searchEvidence.setAttribute("aria-label", "Search evidence reference");
       const recordSearch = element("button", "button button-secondary", "Record search result");
@@ -514,10 +514,10 @@
       });
       actions.append(searchResult, searchEvidence, recordSearch);
       const completionEvidence = document.createElement("input");
-      completionEvidence.placeholder = "Completion evidence reference";
+      completionEvidence.placeholder = "Human closure evidence reference";
       completionEvidence.disabled = !needIsOpen;
       completionEvidence.setAttribute("aria-label", "Completion evidence reference");
-      const complete = element("button", "button button-secondary", "Complete need");
+      const complete = element("button", "button button-secondary", "Close need with reference");
       complete.type = "button";
       complete.disabled = !needIsOpen;
       complete.addEventListener("click", async () => {
