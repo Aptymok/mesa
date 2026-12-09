@@ -110,7 +110,8 @@ def test_buyer_authorization_endpoint_preserves_unknown_provider_outcome_without
     body = json.loads(response["body"])
     assert response["statusCode"] == 201
     assert body["qr_issuance"]["status"] == "CREATION_UNKNOWN"
-    assert captured["merchant_owner_actor_id"] == "owner-1"
+    assert body["qr_issuance"]["idempotent_replay"] is True
+    assert captured == {}
 
 
 
