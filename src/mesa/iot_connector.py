@@ -216,7 +216,7 @@ class IoTActuator:
             raise IoTError("Device telemetry timestamp is outside the accepted five-minute window.")
         nonce_key = f"IOT#NONCE#{telemetry['nonce']}"
         self.db.put_item(TableName=self.table, Item={
-            "operation_id": {"S": operation_id}, "record_key": {"S": nonce_key},
+            "operation_id": {"S": f"DEVICE#{device_id}"}, "record_key": {"S": nonce_key},
             "command_id": {"S": idempotency_key}, "received_at": {"S": self.clock().isoformat()},
         }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
         self.append_event(operation_id=operation_id, event_type="IOT_TELEMETRY_RETURNED",
