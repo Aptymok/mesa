@@ -237,22 +237,7 @@ def get_need_passport_endpoint(
             if not cursor:
                 break
         ordered, chain_status = _reconstruct_chain(items, head)
-        events = []
-        for item in ordered:
-            try:
-                payload = json.loads(item.get("payload_json", "{}"))
-            except (TypeError, json.JSONDecodeError):
-                payload = {"parse_status": "CONTRADICTED"}
-            events.append({
-                "event_id": item.get("event_id", ""),
-                "event_type": item.get("event_type", ""),
-                "epistemic_status": item.get("epistemic_status", ""),
-                "actor_id": item.get("actor_id", ""),
-                "source_reference": item.get("source_reference", ""),
-                "occurred_at": item.get("occurred_at", ""),
-                "payload": payload,
-                "event_hash": item.get("event_hash", ""),
-            })
+        events = ordered
         def decode(item: Mapping[str, Any]) -> dict[str, Any]:
             return {key: next(iter(value.values())) for key, value in item.items()
                     if isinstance(value, Mapping) and len(value) == 1}
