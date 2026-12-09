@@ -321,6 +321,12 @@ class MesaStack(Stack):
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
+        connectors.add_method(
+            "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
         connectors.add_resource("credentials").add_method(
             "POST",
             integration,
