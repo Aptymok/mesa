@@ -10,6 +10,7 @@ from typing import Any
 
 from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
 from mesa.needs import _assert_need_owner
+from mesa.passport import build_operation_passport
 
 
 class NeedAutomationError(RuntimeError):
@@ -47,10 +48,36 @@ def coordinate_need(
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise NeedAutomationError("Model gateway configuration is invalid.") from exc
 
+    linked_operation_id = state.get("linked_operation_id", {}).get("S", "")
+    operation_evidence = {
+        "event_chain_status": "NOT_LINKED",
+        "catalog_observations": [],
+        "merchant_offers": [],
+        "buyer_authorizations": [],
+        "payments": [],
+        "fulfillment_receipts": [],
+    }
+    if linked_operation_id:
+        passport = build_operation_passport(
+            client=client, table_name=table_name, operation_id=linked_operation_id
+        )
+        operation_evidence = {
+            "event_chain_status": passport.get("event_chain_status", "NOT_REPORTED"),
+            "catalog_observations": [
+                event for event in passport.get("events", [])
+                if event.get("event_type") == "CATALOG_OBSERVATIONS"
+            ],
+            "merchant_offers": passport.get("offers", []),
+            "buyer_authorizations": passport.get("buyer_authorizations", []),
+            "payments": passport.get("payments", []),
+            "fulfillment_receipts": passport.get("fulfillment_receipts", []),
+        }
+
     criticality = state.get("criticality", {}).get("S", "NOT_REPORTED")
     context = {
         "need": {
             "need_id": need_id,
+            "linked_operation_id": linked_operation_id or "NOT_LINKED",
             "description": state.get("description", {}).get("S", ""),
             "quantity": state.get("quantity", {}).get("N", ""),
             "unit": state.get("unit", {}).get("S", ""),
@@ -62,14 +89,18 @@ def coordinate_need(
             "search_deadline_at": state.get("search_deadline_at", {}).get("S", "NOT_APPLICABLE"),
         },
         "available_evidence": {
-            "registered_supplier_catalogs": [],
-            "observed_offers": [],
+            "registered_supplier_catalogs": operation_evidence["catalog_observations"],
+            "observed_offers": operation_evidence["merchant_offers"],
+            "operation_evidence_chain_status": operation_evidence["event_chain_status"],
+            "buyer_authorizations": operation_evidence["buyer_authorizations"],
+            "payments": operation_evidence["payments"],
+            "fulfillment_receipts": operation_evidence["fulfillment_receipts"],
             "payment_authorization": "NOT_GRANTED",
             "payment": "NOT_OBSERVED",
             "fulfillment": "NOT_STARTED",
         },
         "constraints": [
-            "No supplier catalog or offer has been supplied to this run.",
+            "Use the linked operation passport when present. Catalog and offer records are evidence only if present in that passport.",
             "Do not claim supplier discovery, price, stock, payment, or fulfillment occurred.",
             "Return a prioritized plan and exact missing evidence.",
             "RED means a ten-minute search window; ORANGE means expedited human coordination; YELLOW means scheduled coordination.",
