@@ -125,6 +125,8 @@ class CatalogDynamo:
             "connector_type": {"S": "MERCHANT_STORE"},
             "merchant_id": {"S": "merchant-1"},
             "platform": {"S": "shopify"},
+            "record_key": {"S": "STORE#connector-1"},
+            "secret_reference": {"S": "secretsmanager:mesa/merchants/merchant-1/store-connection"},
             "status": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
         }]}
 
@@ -534,6 +536,7 @@ def test_operation_passport_denies_nonparticipant_before_reconstruction(monkeypa
 
 
 def test_agent_passport_trace_redacts_secrets_and_contact_values():
+    import json
     from mesa.reality_controls import sanitize_trace
     trace = sanitize_trace({
         "agent_id": "offer_evaluator",
