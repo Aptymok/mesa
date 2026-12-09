@@ -114,3 +114,13 @@ def test_agent_persistence_redacts_credentials_before_hashing_snapshots():
     assert "abcdefghijklmnop" not in execution["response_snapshot"]["S"]
     assert "[REDACTED]" in execution["prompt_snapshot"]["S"]
     assert "[REDACTED]" in execution["response_snapshot"]["S"]
+
+
+def test_agent_execution_persists_registry_version_and_responsibility():
+    from mesa.agent_runtime import AgentExecution, AgentSpec
+    spec = AgentSpec("agent-x", "Agent X", "read-only catalog analysis", "Return JSON.", ())
+    execution = AgentExecution("exec-1", "agent-x", "SUCCEEDED", 1, "provider", "model", "v1",
+                               {}, None, "2026-12-09T00:00:00+00:00", "p", "r", "prompt", "response",
+                               spec.version, spec.purpose)
+    assert execution.agent_version == "1.0.0"
+    assert execution.agent_responsibility == "read-only catalog analysis"
