@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
+from mesa.needs import _assert_need_owner
 
 
 class NeedAutomationError(RuntimeError):
@@ -27,8 +28,10 @@ def coordinate_need(
     ).get("Item")
     if not state:
         raise NeedAutomationError("Need was not found.")
-    if state.get("created_by", {}).get("S") != actor.actor_id:
-        raise NeedAutomationError("Only the authenticated need owner may coordinate it.")
+    try:
+        _assert_need_owner(state, actor)
+    except ValueError as exc:
+        raise NeedAutomationError("Only the authenticated owner with the original role and organization may coordinate this need.") from exc
     if state.get("need_status", {}).get("S") != "OPEN":
         raise NeedAutomationError("Only an open need can be coordinated.")
     if not model_gateway_secret_arn:
