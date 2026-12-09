@@ -126,6 +126,7 @@ def create_need(
             "quantity": quantity,
             "unit": unit,
             "criticality": criticality,
+            "coordination_lane": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED",
             "needed_by": needed_by,
             "currency": currency,
             "maximum_unit_price": maximum_unit_price,
@@ -399,7 +400,8 @@ def change_criticality(
         actor_id=actor.actor_id,
         source_reference="cognito:sub",
         occurred_at=instant,
-        payload={"previous_criticality": previous_priority, "criticality": criticality},
+        payload={"previous_criticality": previous_priority, "criticality": criticality,
+                 "coordination_lane": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED"},
         previous_event_hash=previous_hash,
     )
     event_hash = calculate_event_hash(event, previous_hash)
