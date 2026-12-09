@@ -457,7 +457,7 @@ def test_save_connection_credentials_persists_secret_and_never_returns_plaintext
         api.discover_connector_url = monkeypatch_discovery
     body = json.loads(response["body"])
     assert response["statusCode"] == 201
-    assert secrets.saved["SecretString"] == '{"access_token":"sensitive-token"}'
+    assert secrets.saved["SecretString"] == '{"provider":"shopify","shop_domain":"example.myshopify.com","access_token":"sensitive-token"}'
     assert "sensitive-token" not in response["body"]
     assert body["secret_returned"] is False
     assert body["connection_status"] == "PENDING_VERIFICATION"
