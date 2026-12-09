@@ -738,7 +738,23 @@ def create_buyer_payment_authorization_endpoint(
                     )
                     qr_expiry = min(600, int(remaining))
                     if qr_expiry >= 360:
-                        buyer = actor
+                        existing_intent = dynamodb.get_item(TableName=table_name, Key={
+                            "operation_id": {"S": operation_id}, "record_key": {"S": "PAYMENT#INTENT"}
+                        }, ConsistentRead=True).get("Item")
+                        if existing_intent:
+                            existing_auth_id = existing_intent.get("authorization_id", {}).get("S")
+                            existing_status = existing_intent.get("intent_status", {}).get("S", "CREATION_UNKNOWN")
+                            if existing_auth_id != authorization.authorization_id:
+                                qr_issuance = {"status": "BLOCKED_EXISTING_PAYMENT_INTENT"}
+                            elif existing_status == "QR_CREATED":
+                                qr_issuance = {"status": "QR_CREATED", "qr_id": existing_intent.get("qr_id", {}).get("S", ""),
+                                               "qr_string": existing_intent.get("qr_string", {}).get("S", ""),
+                                               "idempotent_replay": True}
+                            else:
+                                qr_issuance = {"status": existing_status, "idempotent_replay": True}
+                            buyer = None
+                        else:
+                            buyer = actor
                         offer_contract = Offer(
                             offer_id=offer_id, operation_id=operation_id,
                             merchant_id=authorization.merchant_id, amount=authorization.amount,
@@ -747,15 +763,16 @@ def create_buyer_payment_authorization_endpoint(
                             observed_at=datetime.fromisoformat(offer["created_at"]["S"]),
                             expires_at=offer_expiry,
                         )
-                        qr = create_authorized_qr(
-                            dynamodb=dynamodb, table_name=table_name, pey=pey,
-                            actor=buyer, offer=offer_contract, authorization=authorization,
-                            merchant_owner_actor_id=owner_id, merchant_account_consent_id=consent_id,
-                            concept=purpose.strip()[:40],
-                            num_ref=str(int(hashlib.sha256(authorization.authorization_id.encode()).hexdigest()[:12], 16) % 9999999 + 1).zfill(7),
-                            expiration_seconds=qr_expiry, now=now,
-                        )
-                        qr_issuance = {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string}
+                        if buyer is not None:
+                            qr = create_authorized_qr(
+                                dynamodb=dynamodb, table_name=table_name, pey=pey,
+                                actor=buyer, offer=offer_contract, authorization=authorization,
+                                merchant_owner_actor_id=owner_id, merchant_account_consent_id=consent_id,
+                                concept=purpose.strip()[:40],
+                                num_ref=str(int(hashlib.sha256(authorization.authorization_id.encode()).hexdigest()[:12], 16) % 9999999 + 1).zfill(7),
+                                expiration_seconds=qr_expiry, now=now,
+                            )
+                            qr_issuance = {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string}
                     else:
                         qr_issuance = {"status": "BLOCKED_INSUFFICIENT_VALIDITY"}
                 else:
