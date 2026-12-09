@@ -343,6 +343,34 @@ def build_operation_passport(
                 "created_at": _string(item, "created_at"),
             })
 
+    fulfillment_intents = []
+    fulfillment_receipts = []
+    for item in items:
+        key = _string(item, "record_key")
+        if key.startswith("FULFILLMENT#INTENT#"):
+            fulfillment_intents.append({
+                "idempotency_key": _string(item, "idempotency_key"),
+                "authorization_id": _string(item, "authorization_id"),
+                "merchant_id": _string(item, "merchant_id"),
+                "status": _string(item, "status"),
+                "external_reference": _string(item, "external_reference"),
+                "created_at": _string(item, "created_at"),
+                "epistemic_status": _string(item, "epistemic_status"),
+            })
+        elif key.startswith("FULFILLMENT#"):
+            fulfillment_receipts.append({
+                "fulfillment_id": _string(item, "fulfillment_id"),
+                "idempotency_key": _string(item, "idempotency_key"),
+                "external_reference": _string(item, "external_reference"),
+                "provider_status": _string(item, "provider_status"),
+                "source_reference": _string(item, "source_reference"),
+                "observed_at": _string(item, "observed_at"),
+                "verification_status": _string(item, "verification_status"),
+                "buyer_confirmation_reference": _string(item, "buyer_confirmation_reference"),
+                "buyer_confirmed_at": _string(item, "buyer_confirmed_at"),
+                "epistemic_status": _string(item, "epistemic_status"),
+            })
+
     state_fields = {}
     if state:
         for field in (
@@ -392,11 +420,13 @@ def build_operation_passport(
         "agent_runs": sorted(agent_runs, key=lambda value: value["recorded_at"]),
         "agent_executions": sorted(agent_executions, key=lambda value: value["executed_at"]),
         "agent_handoffs": sorted(agent_handoffs, key=lambda value: value["created_at"]),
+        "fulfillment_intents": sorted(fulfillment_intents, key=lambda value: value["created_at"]),
+        "fulfillment_receipts": sorted(fulfillment_receipts, key=lambda value: value["observed_at"]),
         "limitations": [
             "This passport contains only records durably present in the MESA DynamoDB table.",
             "It does not infer missing buyer, merchant, offer, fulfillment, or payment events.",
             "A VALID event hash chain does not independently prove the truth of the event payloads.",
-            "Fulfillment execution is not included until a merchant action and its outcome are recorded.",
+            "Fulfillment intent, provider observations, and buyer verification are reconstructed from separate persisted records.",
             "Evidence object digests establish byte integrity, not the truth or legal validity of the submitted content.",
             "Agent execution records are included only when the runtime durably persists them for this operation.",
         ],
