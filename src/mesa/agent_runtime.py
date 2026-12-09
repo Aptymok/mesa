@@ -325,7 +325,7 @@ class AgentRuntime:
 
 def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
                       run: AgentRun, initiated_by: Mapping[str, str] | None = None,
-                      recorded_at: datetime | None = None) -> str:
+                      recorded_at: datetime | None = None, head_record_key: str = "HEAD") -> str:
     """Persist run, executions, handoffs and chain event in one DynamoDB transaction."""
     from mesa.contracts import EpistemicStatus, OperationEvent
     from mesa.event_log import calculate_event_hash
@@ -335,7 +335,7 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
     if len(run.executions) > 12 or len(run.handoffs) > 8:
         raise AgentRuntimeError("Agent run exceeds the bounded persistence contract.")
     head = client.get_item(TableName=table_name, Key={
-        "operation_id": {"S": operation_id}, "record_key": {"S": "HEAD"},
+        "operation_id": {"S": operation_id}, "record_key": {"S": head_record_key},
     }, ConsistentRead=True).get("Item")
     previous_hash = head.get("head_hash", {}).get("S") if head else None
     if not previous_hash:
@@ -390,7 +390,7 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
     }
     transactions = [
         {"Update": {"TableName": table_name,
-         "Key": {"operation_id": {"S": operation_id}, "record_key": {"S": "HEAD"}},
+         "Key": {"operation_id": {"S": operation_id}, "record_key": {"S": head_record_key}},
          "UpdateExpression": "SET head_hash = :new_hash, last_event_id = :event_id",
          "ConditionExpression": "head_hash = :previous",
          "ExpressionAttributeValues": {":new_hash": {"S": event_hash},
