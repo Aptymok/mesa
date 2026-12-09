@@ -77,12 +77,13 @@ def build_agent_proposal(
         merchant_consent and merchant_consent.get("consent_id")
         and not merchant_consent_revocation
     )
+    payment_reference = str(int(hashlib.sha256(operation_id.encode("utf-8")).hexdigest()[:12], 16) % 9999999 + 1).zfill(7)
     payment = {
         "operation_id": operation_id,
         "buyer_authorization_id": active_authorization.get("authorization_id") if active_authorization else None,
         "merchant_account_consent_id": merchant_consent.get("consent_id") if consent_active else None,
-        "payment_concept": (offer or {}).get("description") or state.get("request_item_query"),
-        "payment_reference": operation_id[:20] if active_authorization and consent_active else None,
+        "payment_concept": ((offer or {}).get("description") or state.get("request_item_query") or "")[:40],
+        "payment_reference": payment_reference if active_authorization and consent_active else None,
         "merchant_id": merchant_consent.get("merchant_id") if consent_active else merchant_id,
         "bank_account_id": merchant_consent.get("bank_account_id") if consent_active else None,
         "merchant_legal_name": merchant_consent.get("declared_legal_name") if consent_active else None,
