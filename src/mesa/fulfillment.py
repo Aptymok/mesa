@@ -54,6 +54,12 @@ class FulfillmentExecutor:
             raise FulfillmentError("A trusted fulfillment executor identity is required.")
         if human_authorized is not True:
             raise FulfillmentError("Explicit human authorization is required before fulfillment execution.")
+        idempotency_key = hashlib.sha256(
+            f"mesa:fulfillment:{operation_id}:{authorization_id}".encode("utf-8")
+        ).hexdigest()
+        intent_key = f"FULFILLMENT#INTENT#{idempotency_key}"
+        if self._get(operation_id, intent_key):
+            raise FulfillmentError("A fulfillment intent already exists; reconcile it instead of retrying creation.")
         state = self._get(operation_id, "STATE")
         if not state or self._s(state, "operation_status") != "PAID":
             raise FulfillmentError("Operation must be durably paid before fulfillment begins.")
@@ -71,13 +77,6 @@ class FulfillmentExecutor:
         merchant_id = self._s(offer, "merchant_id")
         if merchant_id != self._s(auth, "merchant_id"):
             raise FulfillmentError("Offer and buyer authorization merchant identities do not match.")
-        idempotency_key = hashlib.sha256(
-            f"mesa:fulfillment:{operation_id}:{authorization_id}".encode("utf-8")
-        ).hexdigest()
-        intent_key = f"FULFILLMENT#INTENT#{idempotency_key}"
-        existing = self._get(operation_id, intent_key)
-        if existing:
-            raise FulfillmentError("A fulfillment intent already exists; reconcile it instead of retrying creation.")
         command = FulfillmentCommand(
             operation_id=operation_id, merchant_id=merchant_id,
             offer_id=offer_id, buyer_id=self._s(state, "buyer_id"),
