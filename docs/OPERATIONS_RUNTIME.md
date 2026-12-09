@@ -33,7 +33,7 @@ Each run stores model/provider/version, exact prompt and response snapshots, has
 
 ## Connector hub and MCP
 
-- `POST /v1/connectors/discover` parses a submitted HTTPS URL and returns a provider hint and required setup. It does not fetch the URL, crawl a site, or bypass access controls.
+- `POST /v1/connectors/discover` parses a submitted HTTPS URL and returns a provider hint and required setup. It rejects IP literals, private/local hosts, query parameters, non-HTTPS URLs, and nonstandard ports. It does not fetch the URL, crawl a site, or bypass access controls.
 - `POST /v1/connectors/mcp` registers an owner-approved MCP server as `PENDING_VERIFICATION`.
 - MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists.
 
@@ -53,7 +53,7 @@ The operation passport reconstructs the event chain, offers, authorizations, pay
 
 `FulfillmentExecutor` requires a trusted executor identity, explicit human authorization, an accepted payment, a persisted active buyer authorization, and a merchant-confirmed offer. It persists a deterministic idempotency intent before contacting a provider. Unknown outcomes are marked `OUTCOME_UNKNOWN` and must be reconciled by idempotency key; the create call is not blindly retried.
 
-A provider adapter must implement `create_fulfillment` and `reconcile_fulfillment`. Provider status is recorded separately from buyer confirmation. Completion requires an evidence record uploaded by the buyer on that operation and a verified receipt.
+A provider adapter must implement `create_fulfillment` and `reconcile_fulfillment`. The executor checks the active persisted buyer authorization, its expiry/revocation, and the exact accepted QR transaction, amount, currency, and merchant before starting. Provider status is recorded separately from buyer confirmation. Completion requires an evidence record uploaded by the buyer on that operation and a verified receipt. Authenticated buyer route: `POST /v1/operations/{operationId}/fulfillment/{fulfillmentId}/confirm`.
 
 **Live status:** executor/reconciliation contracts and deterministic tests are implemented. A production Shopify/WooCommerce order/fulfillment adapter, its credentials, and a live provider reconciliation have not been implemented or observed.
 
