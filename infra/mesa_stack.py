@@ -241,6 +241,12 @@ class MesaStack(Stack):
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
+        need.add_resource("passport").add_method(
+            "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
         need.add_resource("coordinate").add_method(
             "POST",
             integration,
