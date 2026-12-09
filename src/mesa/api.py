@@ -1610,8 +1610,31 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             import boto3
             table_name = os.environ["MESA_EVENTS_TABLE"]
             secrets_client = boto3.client("secretsmanager")
-            api_key = _secret_value(secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"])
             dynamodb = boto3.client("dynamodb")
+            params = event.get("pathParameters") or {}
+            operation_id = params.get("operationId")
+            operation_state = dynamodb.get_item(
+                TableName=table_name,
+                Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
+                ConsistentRead=True,
+            ).get("Item") if operation_id else None
+            merchant_id = operation_state.get("merchant_id", {}).get("S") if operation_state else None
+            api_key = None
+            if merchant_id:
+                try:
+                    merchant_secret = secrets_client.get_secret_value(
+                        SecretId=f"mesa/merchants/{merchant_id}/pey/primary"
+                    )
+                    merchant_credentials = json.loads(merchant_secret.get("SecretString") or "{}")
+                    api_key = merchant_credentials.get("api_key") or merchant_credentials.get("access_token")
+                except Exception as secret_error:
+                    error_code = getattr(secret_error, "response", {}).get("Error", {}).get("Code")
+                    if error_code != "ResourceNotFoundException":
+                        raise
+            if not api_key:
+                api_key = _secret_value(secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"])
+            if not isinstance(api_key, str) or not api_key:
+                raise RuntimeError("Merchant Pey credentials are not available.")
             pey = PeyClient(api_key)
         except Exception:
             return _response(503, {"error": "payment_integration_not_configured"})
