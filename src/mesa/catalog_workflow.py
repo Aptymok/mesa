@@ -183,6 +183,7 @@ def run_catalog_assessment(
     provider_client: ShopifyAdminClient | WooCommerceClient,
     dynamodb: Any,
     table_name: str,
+    initiated_by: str | None = None,
 ) -> CatalogAssessment:
     """Execute Request, Supplier, Offer Evaluation, and Coordinator role agents."""
     _validate_request(request)
@@ -226,7 +227,7 @@ def run_catalog_assessment(
             operation_id=request.operation_id,
             event_type=event_type,
             epistemic_status=epistemic,
-            actor_id=request.buyer_id,
+            actor_id=initiated_by or request.buyer_id,
             source_reference=source,
             payload={**payload, "workflow_run_id": workflow_run_id},
             previous_hash=previous,
