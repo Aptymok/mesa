@@ -1053,8 +1053,19 @@ def save_connection_credentials_endpoint(
                 return _response(400, {"error": "woocommerce_consumer_key_and_secret_required"})
             stored_credentials = {"provider": "woocommerce", "store_url": discovered.normalized_url,
                                   "consumer_key": consumer_key, "consumer_secret": consumer_secret}
-    if provider == "mcp" and not isinstance(payload.get("server_url"), str):
-        return _response(400, {"error": "mcp_server_url_required"})
+    scopes = payload.get("scopes", ["catalog.read"] if provider in {"shopify", "woocommerce"} else ["catalog.read"])
+    if provider in {"shopify", "woocommerce", "mcp"}:
+        from mesa.connector_hub import ALLOWED_SCOPES
+        if not isinstance(scopes, list) or not scopes or any(not isinstance(scope, str) for scope in scopes) or not set(scopes).issubset(ALLOWED_SCOPES):
+            return _response(400, {"error": "connector_scopes_invalid"})
+    if provider == "mcp":
+        if not isinstance(payload.get("server_url"), str):
+            return _response(400, {"error": "mcp_server_url_required"})
+        try:
+            from mesa.connector_hub import validate_public_https_url
+            validate_public_https_url(payload["server_url"])
+        except ConnectorError as exc:
+            return _response(400, {"error": "mcp_server_url_rejected", "detail": str(exc)})
     secret_text = json.dumps(stored_credentials, separators=(",", ":"), ensure_ascii=False)
     if len(secret_text.encode("utf-8")) > 64000:
         return _response(413, {"error": "credentials_payload_too_large"})
@@ -1078,9 +1089,6 @@ def save_connection_credentials_endpoint(
             raise RuntimeError("Secrets Manager did not return a secure reference.")
         secret_reference = f"secretsmanager:{secret_name}"
         if provider in {"shopify", "woocommerce"}:
-            scopes = payload.get("scopes", ["catalog.read"])
-            if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
-                raise ValueError("Store scopes must be a list of strings.")
             ConnectorHub(client=dynamodb, table_name=table_name).register_store_connector(
                 owner_actor_id=actor.actor_id, merchant_id=actor.organization_id,
                 actor_id=actor.actor_id, store_url=discovered.normalized_url,
@@ -1088,7 +1096,6 @@ def save_connection_credentials_endpoint(
                 secret_reference=secret_reference,
             )
         elif provider == "mcp":
-            scopes = payload.get("scopes", [])
             ConnectorHub(client=dynamodb, table_name=table_name).register_mcp_server(
                 owner_id=actor.actor_id, actor_id=actor.actor_id,
                 server_name=connection_id, server_url=payload["server_url"],
