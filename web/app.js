@@ -105,6 +105,8 @@
     byId("register-store").disabled = !ready;
     byId("assess-catalog").disabled = !ready;
     byId("confirm-offer").disabled = !ready;
+    byId("authorize-account").disabled = !ready;
+    byId("create-payment-qr").disabled = !ready;
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
     byId("sign-out").hidden = !session;
@@ -508,6 +510,47 @@
     try {
       const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/offers", { method: "POST", body: JSON.stringify(payload) });
       feedback("merchant-feedback", "Merchant offer durably recorded · " + result.status + " · " + result.amount + " " + result.currency + ". Buyer authorization is still required.", "is-success");
+    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+
+  byId("payment-consent-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const merchantId = byId("consent-merchant-id").value.trim();
+    const payload = {
+      consent_id: byId("consent-id").value.trim(),
+      bank_account_id: byId("bank-account-id").value.trim(),
+      declared_legal_name: byId("declared-legal-name").value.trim()
+    };
+    if (!merchantId || !payload.consent_id || !payload.bank_account_id || !payload.declared_legal_name) {
+      feedback("merchant-feedback", "Complete all payment-account consent fields.", "is-error");
+      return;
+    }
+    const button = byId("authorize-account"); button.disabled = true;
+    try {
+      const result = await requestJson("/merchants/" + encodeURIComponent(merchantId) + "/payment-account-consents", { method: "POST", body: JSON.stringify(payload) });
+      feedback("merchant-feedback", "Payment-account consent recorded · " + result.consent_id + ". Pey account preflight and subsequent QR checks remain mandatory.", "is-success");
+    } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+
+  byId("payment-qr-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const operationId = byId("qr-operation-id").value.trim();
+    const payload = {
+      authorization_id: byId("qr-authorization-id").value.trim(),
+      merchant_account_consent_id: byId("qr-consent-id").value.trim(),
+      concept: byId("qr-concept").value.trim(),
+      num_ref: byId("qr-reference").value.trim()
+    };
+    if (!operationId || Object.values(payload).some((value) => !value)) {
+      feedback("merchant-feedback", "Complete the operation, buyer authorization, account consent, concept and reference.", "is-error");
+      return;
+    }
+    const button = byId("create-payment-qr"); button.disabled = true;
+    try {
+      const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/payment-qr", { method: "POST", body: JSON.stringify(payload) });
+      feedback("merchant-feedback", "Authorized CoDi QR request returned from Pey. " + JSON.stringify(result), "is-success");
     } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
     finally { button.disabled = false; }
   });
