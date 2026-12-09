@@ -190,6 +190,13 @@
           <button class="button button-primary" type="submit" id="load-passport" disabled>Open passport <span>→</span></button>
         </form>
         <div class="passport-feedback" id="passport-feedback" role="status" aria-live="polite">Enter an operation ID to request its passport. Access is limited to authenticated participants.</div>
+        <form class="lookup-bar evidence-upload" id="evidence-upload-form">
+          <label for="evidence-file">Upload buyer evidence</label>
+          <input id="evidence-file" type="file" accept="image/*,.pdf,.txt" required>
+          <input id="evidence-source" placeholder="Evidence source / context" required>
+          <button class="button button-secondary" type="submit" id="upload-evidence" disabled>Upload evidence</button>
+        </form>
+        <div class="form-feedback" id="evidence-feedback" role="status" aria-live="polite"></div>
         <div id="passport-result" class="passport-result" hidden></div>
       </section>
 
