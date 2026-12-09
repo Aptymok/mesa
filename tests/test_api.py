@@ -421,3 +421,69 @@ def test_api_responses_include_cors_headers_for_browser_clients():
     assert response["headers"]["access-control-allow-origin"] == "*"
     assert response["headers"]["vary"] == "Origin"
     assert response["headers"]["cache-control"] == "no-store"
+
+
+def test_save_connection_credentials_persists_secret_and_never_returns_plaintext():
+    import json
+    import mesa.api as api
+
+    class Secrets:
+        def __init__(self): self.saved = None
+        def create_secret(self, **kwargs):
+            self.saved = kwargs
+            return {"ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:mesa/merchants/merchant-1/shopify/primary"}
+
+    class DB:
+        def __init__(self): self.item = None
+        def put_item(self, **kwargs): self.item = kwargs["Item"]
+
+    event = participant_event(
+        groups=["merchant_owners"],
+        body=json.dumps({
+            "provider": "shopify", "connection_id": "primary",
+            "store_url": "https://example.myshopify.com",
+            "credentials": {"access_token": "sensitive-token"},
+            "human_consent_confirmed": True,
+        }),
+    )
+    secrets, db = Secrets(), DB()
+    monkeypatch_discovery = api.discover_connector_url
+    api.discover_connector_url = lambda url: type("Discovery", (), {"provider_hint": "shopify"})()
+    try:
+        response = api.save_connection_credentials_endpoint(
+            event, dynamodb=db, secrets_client=secrets, table_name="mesa",
+        )
+    finally:
+        api.discover_connector_url = monkeypatch_discovery
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 201
+    assert secrets.saved["SecretString"] == '{"access_token":"sensitive-token"}'
+    assert "sensitive-token" not in response["body"]
+    assert body["secret_returned"] is False
+    assert body["connection_status"] == "PENDING_VERIFICATION"
+    assert db.item["secret_reference"]["S"] == body["secret_reference"]
+
+
+def test_save_connection_credentials_rejects_missing_human_consent_before_secret_write():
+    import mesa.api as api
+    class NoSecrets:
+        def create_secret(self, **kwargs):
+            raise AssertionError("No secret may be written without explicit human consent.")
+    response = api.save_connection_credentials_endpoint(
+        participant_event(groups=["merchant_owners"], body='{"provider":"pey","credentials":{"api_key":"x"}}'),
+        dynamodb=NoCall(), secrets_client=NoSecrets(), table_name="mesa",
+    )
+    assert response["statusCode"] == 400
+    assert "explicit_human_consent_required" in response["body"]
+
+
+def test_save_connection_credentials_rejects_non_merchant_before_secret_write():
+    import mesa.api as api
+    class NoSecrets:
+        def create_secret(self, **kwargs):
+            raise AssertionError("Buyers cannot store merchant integration credentials.")
+    response = api.save_connection_credentials_endpoint(
+        participant_event(groups=["buyers"], body='{"provider":"pey","credentials":{"api_key":"x"},"human_consent_confirmed":true}'),
+        dynamodb=NoCall(), secrets_client=NoSecrets(), table_name="mesa",
+    )
+    assert response["statusCode"] == 403
