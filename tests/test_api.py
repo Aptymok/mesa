@@ -348,3 +348,44 @@ def test_mcp_registration_requires_explicit_consent_and_records_pending_state(mo
     assert body["protocol_handshake"] == "NOT_PERFORMED"
     assert body["tool_execution_authorized"] is False
     assert observed["owner_id"] == "buyer-123"
+
+
+def test_store_connector_endpoint_requires_merchant_owner_and_never_grants_writes(monkeypatch):
+    import json
+    import mesa.api as api
+    observed = {}
+    class Hub:
+        def __init__(self, **kwargs):
+            observed["table_name"] = kwargs["table_name"]
+        def register_store_connector(self, **kwargs):
+            observed.update(kwargs)
+            return {
+                "connector_id": "store-1", "merchant_id": kwargs["merchant_id"],
+                "platform": "shopify", "status": "PENDING_CREDENTIAL_VERIFICATION",
+                "write_execution_authorized": False,
+            }
+    monkeypatch.setattr(api, "ConnectorHub", Hub)
+    event = participant_event(groups=["merchant_owners"])
+    event["body"] = json.dumps({
+        "store_url": "https://merchant-one.myshopify.com",
+        "scopes": ["catalog.read", "orders.create"],
+        "human_consent_confirmed": True,
+    })
+    response = api.register_store_connector_endpoint(event, dynamodb=object(), table_name="mesa")
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 201
+    assert observed["merchant_id"] == "merchant-1"
+    assert observed["secret_reference"] == "secretsmanager:mesa/merchants/merchant-1/store-connection"
+    assert body["write_execution_authorized"] is False
+
+
+def test_store_connector_endpoint_rejects_buyer_before_registry_access(monkeypatch):
+    import mesa.api as api
+    class NoInstantiate:
+        def __init__(self, **kwargs):
+            raise AssertionError("Buyers cannot register merchant store connectors.")
+    monkeypatch.setattr(api, "ConnectorHub", NoInstantiate)
+    response = api.register_store_connector_endpoint(
+        participant_event(groups=["buyers"]), dynamodb=object(), table_name="mesa"
+    )
+    assert response["statusCode"] == 403
