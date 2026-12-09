@@ -1,5 +1,17 @@
 # Estado operativo vigente — 9 de diciembre de 2026
 
+## Identidad de producto — Pasaporte de Realidad
+
+MESA es una plataforma para reconstruir verificablemente operaciones ejecutadas por personas, agentes y sistemas externos. No es una pasarela de pagos ni un marketplace. El Pasaporte de Realidad es el núcleo; CoDi, SPEI/CEP, proveedores, MCP e IoT son canales intercambiables de evidencia.
+
+- **Public Home:** `web/index.html` — identidad pública, entrada para participantes y observadores, referencia pública.
+- **Operations:** `web/operations.html` — espacio privado para necesidades, ofertas, autorizaciones y conexiones.
+- **Reality Passport:** vista privada de reconstrucción dentro de Operations.
+- **Public Evidence Explorer:** `web/evidence.html` — consulta pública de recibos selectivamente divulgados.
+- **Operational Observatory:** métricas autenticadas calculadas desde registros persistidos; cada indicador declara definición, fuente, periodo, denominador y estado de evidencia.
+
+El contrato de publicación, límites de integridad, niveles de evidencia financiera y capacidades aún no ejercitadas están documentados en `docs/PRODUCT_IDENTITY_AND_EVIDENCE.md`. La implementación del gate de QR está probada como función determinista, pero su invocación automática desde el flujo real de autorización y la aceptación live con Pey siguen pendientes. No se afirma integración Banxico ni validación CEP live.
+
 ## Lote final de código pre-AWS — MCP, comercio e IoT
 
 Esta sección registra código y pruebas incorporados después del lote de conexiones. No representa despliegue ni validación con proveedores o dispositivos reales.
