@@ -345,6 +345,8 @@ def build_operation_passport(
         elif key.startswith("AGENT_RUN#"):
             agent_runs.append({
                 "run_id": _string(item, "run_id"),
+                "initiated_by_id": _string(item, "initiated_by_id") or "NOT_REPORTED",
+                "initiated_by_role": _string(item, "initiated_by_role") or "NOT_REPORTED",
                 "status": _string(item, "status"),
                 "recorded_at": _string(item, "recorded_at"),
                 "event_hash": _string(item, "event_hash"),
