@@ -122,6 +122,8 @@ def test_mcp_tool_call_records_arguments_and_result_after_explicit_grant():
     assert trace["event_type"] == "MCP_TOOL_CALL"
     assert trace["payload"]["arguments"] == {"query": "coffee"}
     assert trace["payload"]["result"] == result
+    assert len(trace["payload"]["arguments_sha256"]) == 64
+    assert len(trace["payload"]["result_sha256"]) == 64
 
 
 def test_mcp_schema_rejects_undeclared_arguments_before_network():
