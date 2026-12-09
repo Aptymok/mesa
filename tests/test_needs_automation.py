@@ -1,0 +1,99 @@
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+import mesa.needs_automation as automation
+from mesa.contracts import Actor
+from mesa.needs_automation import NeedAutomationError, coordinate_need
+
+
+def actor():
+    return Actor(
+        actor_id="buyer-1", role="buyer",
+        verified_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+        contact_reference="buyer", identity_provider="cognito",
+    )
+
+
+class NeedDB:
+    def __init__(self, owner="buyer-1"):
+        self.owner = owner
+    def get_item(self, **kwargs):
+        return {"Item": {
+            "created_by": {"S": self.owner}, "need_status": {"S": "OPEN"},
+            "criticality": {"S": "RED"}, "description": {"S": "20 cajas de papel"},
+            "quantity": {"N": "20"}, "unit": {"S": "cajas"},
+            "currency": {"S": "MXN"}, "search_status": {"S": "IN_PROGRESS"},
+            "search_deadline_at": {"S": "2026-12-09T10:10:00+00:00"},
+        }}
+
+
+def test_need_coordination_uses_registered_runtime_and_need_head(monkeypatch):
+    captured = {}
+    class Gateway:
+        def __init__(self, **kwargs):
+            captured["gateway"] = kwargs
+    class Runtime:
+        def __init__(self, **kwargs):
+            captured["runtime"] = kwargs
+        def run(self, **kwargs):
+            captured["run"] = kwargs
+            return SimpleNamespace(
+                run_id="run-1", status="COMPLETED",
+                final_output={"summary": "Plan prepared", "findings": [],
+                              "next_agent_id": None, "blockers": []},
+                blockers=(), executions=(), handoffs=(),
+            )
+    def persist(**kwargs):
+        captured["persist"] = kwargs
+        return "event-hash"
+    monkeypatch.setattr(automation, "OpenAICompatibleGateway", Gateway)
+    monkeypatch.setattr(automation, "AgentRuntime", Runtime)
+    monkeypatch.setattr(automation, "persist_agent_run", persist)
+    result = coordinate_need(
+        client=NeedDB(), table_name="mesa",
+        secrets_client=SimpleNamespace(get_secret_value=lambda **kwargs: {
+            "SecretString": json.dumps({
+                "endpoint": "https://models.example.test/v1",
+                "model": "model-1", "api_key": "secret",
+            })
+        }),
+        model_gateway_secret_arn="model-secret", need_id="need-1", actor=actor(),
+    )
+    assert captured["run"]["initial_agent"] == "coordinator"
+    assert captured["persist"]["operation_id"] == "NEED#need-1"
+    assert captured["persist"]["head_record_key"] == "NEED_HEAD"
+    assert result["event_hash"] == "event-hash"
+    assert result["supplier_search_performed"] is False
+    assert result["payment_authorized"] is False
+    assert result["fulfillment_started"] is False
+
+
+def test_need_coordination_rejects_non_owner_before_secret_or_model_call(monkeypatch):
+    class NoSecret:
+        def get_secret_value(self, **kwargs):
+            raise AssertionError("Non-owner must be rejected before secret access.")
+    with pytest.raises(NeedAutomationError, match="owner"):
+        coordinate_need(
+            client=NeedDB(owner="someone-else"), table_name="mesa",
+            secrets_client=NoSecret(), model_gateway_secret_arn="secret",
+            need_id="need-1", actor=actor(),
+        )
+
+
+def test_need_coordination_rejects_closed_need():
+    db = NeedDB()
+    original = db.get_item
+    def closed(**kwargs):
+        result = original(**kwargs)
+        result["Item"]["need_status"] = {"S": "COMPLETED"}
+        return result
+    db.get_item = closed
+    with pytest.raises(NeedAutomationError, match="open"):
+        coordinate_need(
+            client=db, table_name="mesa",
+            secrets_client=SimpleNamespace(get_secret_value=lambda **kwargs: {}),
+            model_gateway_secret_arn="secret", need_id="need-1", actor=actor(),
+        )
