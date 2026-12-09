@@ -118,8 +118,13 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
         offer = client.get_item(TableName=table_name, Key={
             "operation_id": {"S": operation_id}, "record_key": {"S": f"OFFER#{offer_id}"},
         }, ConsistentRead=True).get("Item")
-        if not offer or _s(offer, "offer_status") != "CONFIRMED_BY_MERCHANT" or _s(offer, "merchant_id") != (actor.organization_id or ""):
-            raise TransitionRejected("The offer must be active and belong to the authenticated merchant.")
+        if (
+            not offer
+            or _s(offer, "offer_status") != "CONFIRMED_BY_MERCHANT"
+            or _s(offer, "merchant_id") != (actor.organization_id or "")
+            or _s(offer, "merchant_owner_actor_id") != actor.actor_id
+        ):
+            raise TransitionRejected("The confirmed offer must belong to the authenticated merchant owner.")
     elif target_state == "AUTHORIZED":
         auth_id = str(evidence["authorization_id"])
         auth = client.get_item(TableName=table_name, Key={
@@ -135,8 +140,26 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
         payment = client.get_item(TableName=table_name, Key={
             "operation_id": {"S": operation_id}, "record_key": {"S": f"PAYMENT#TX#{tx_id}"},
         }, ConsistentRead=True).get("Item")
-        if not payment or _s(payment, "classification") != "ACCEPTED" or _s(payment, "epistemic_status") != EpistemicStatus.OBSERVED.value:
-            raise TransitionRejected("The provider transaction is not durably accepted as observed payment.")
+        if (
+            not payment
+            or _s(payment, "classification") != "ACCEPTED"
+            or _s(payment, "epistemic_status") != EpistemicStatus.OBSERVED.value
+            or _s(payment, "qr_id") != _s(state, "expected_qr_id")
+            or _s(payment, "amount") != _s(state, "expected_amount")
+            or _s(payment, "currency").upper() != _s(state, "expected_currency").upper()
+        ):
+            raise TransitionRejected("The provider transaction does not match the expected observed payment.")
+    elif target_state == "IN_FULFILLMENT":
+        transaction_id = _s(state, "accepted_transaction_id")
+        payment = client.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"PAYMENT#TX#{transaction_id}"},
+        }, ConsistentRead=True).get("Item") if transaction_id else None
+        if (
+            not payment
+            or _s(payment, "classification") != "ACCEPTED"
+            or _s(payment, "epistemic_status") != EpistemicStatus.OBSERVED.value
+        ):
+            raise TransitionRejected("A durably accepted provider payment is required to begin fulfillment.")
     elif target_state == "COMPLETED":
         receipt_id = str(evidence["fulfillment_receipt_id"])
         receipt = client.get_item(TableName=table_name, Key={
