@@ -1,0 +1,309 @@
+"""Guarded commerce order creation and independent fulfillment reconciliation adapters."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import socket
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping
+
+from mesa.connector_hub import validate_public_https_url
+
+
+class CommerceWriteError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class OrderCommand:
+    operation_id: str
+    merchant_id: str
+    buyer_id: str
+    authorization_id: str
+    offer_id: str
+    source_reference: str
+    quantity: int
+    amount: str
+    currency: str
+    description: str
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class OrderObservation:
+    external_order_id: str
+    provider_status: str
+    fulfillment_status: str
+    source_reference: str
+    observed_at: str
+
+
+class CommerceOrderAdapter:
+    def create_order(self, command: OrderCommand) -> OrderObservation:
+        raise NotImplementedError
+    def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
+        raise NotImplementedError
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _JsonHttp:
+    def __init__(self, *, timeout_seconds: float = 15, opener: Any = None):
+        if timeout_seconds <= 0 or timeout_seconds > 45:
+            raise ValueError("Commerce API timeout must be between 0 and 45 seconds.")
+        self.timeout = timeout_seconds
+        self.opener = opener or urllib.request.build_opener(_NoRedirect())
+
+    def request(self, url: str, *, method: str, headers: Mapping[str, str],
+                body: Mapping[str, Any] | None = None) -> Any:
+        normalized, _ = validate_public_https_url(url)
+        data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        request = urllib.request.Request(normalized, data=data, headers=dict(headers), method=method)
+        try:
+            response = self.opener.open(request, timeout=self.timeout)
+            raw = response.read(1_000_001)
+        except urllib.error.HTTPError as exc:
+            raise CommerceWriteError(f"Commerce provider returned HTTP {exc.code}.") from exc
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ssl.SSLError) as exc:
+            raise CommerceWriteError("Commerce provider outcome is unknown; reconcile before retrying.") from exc
+        if len(raw) > 1_000_000:
+            raise CommerceWriteError("Commerce provider response exceeds 1 MB.")
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise CommerceWriteError("Commerce provider returned invalid JSON.") from exc
+
+
+class ShopifyOrderAdapter(CommerceOrderAdapter):
+    def __init__(self, *, shop_domain: str, access_token: str, api_version: str = "2026-10",
+                 http: _JsonHttp | None = None):
+        if not shop_domain.endswith(".myshopify.com") or not access_token:
+            raise ValueError("Verified Shopify shop domain and access token are required.")
+        self.shop = shop_domain
+        self.token = access_token
+        self.version = api_version
+        self.http = http or _JsonHttp()
+        self.endpoint = f"https://{shop_domain}/admin/api/{api_version}/graphql.json"
+
+    def _graphql(self, query: str, variables: Mapping[str, Any]) -> Mapping[str, Any]:
+        result = self.http.request(self.endpoint, method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "X-Shopify-Access-Token": self.token},
+            body={"query": query, "variables": dict(variables)})
+        if not isinstance(result, dict) or result.get("errors"):
+            raise CommerceWriteError("Shopify GraphQL request was not accepted.")
+        return result.get("data", {})
+
+    def create_order(self, command: OrderCommand) -> OrderObservation:
+        query = """mutation MesaOrderCreate($order: OrderCreateOrderInput!) {
+          orderCreate(order: $order) {
+            order { id name displayFinancialStatus displayFulfillmentStatus }
+            userErrors { field message }
+          }
+        }"""
+        data = self._graphql(query, {"order": {
+            "currency": command.currency,
+            "lineItems": [{"variantId": command.source_reference, "quantity": command.quantity}],
+            "note": "MESA operation " + command.operation_id,
+            "tags": ["MESA", "mesa-idempotency-" + command.idempotency_key[:24]],
+        }})
+        payload = data.get("orderCreate", {}) if isinstance(data, dict) else {}
+        if payload.get("userErrors"):
+            raise CommerceWriteError("Shopify rejected the authorized order request.")
+        order = payload.get("order")
+        if not isinstance(order, dict) or not order.get("id"):
+            raise CommerceWriteError("Shopify did not return an order identity; outcome requires reconciliation.")
+        return OrderObservation(str(order["id"]), str(order.get("displayFinancialStatus", "NOT_REPORTED")),
+            str(order.get("displayFulfillmentStatus", "NOT_REPORTED")), "shopify:orderCreate",
+            datetime.now(timezone.utc).isoformat())
+
+    def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
+        query = """query MesaOrderStatus($id: ID!) {
+          order(id: $id) { id displayFinancialStatus displayFulfillmentStatus }
+        }"""
+        data = self._graphql(query, {"id": external_order_id})
+        order = data.get("order") if isinstance(data, dict) else None
+        if not isinstance(order, dict) or not order.get("id"):
+            raise CommerceWriteError("Shopify order status was not independently observable.")
+        return OrderObservation(str(order["id"]), str(order.get("displayFinancialStatus", "NOT_REPORTED")),
+            str(order.get("displayFulfillmentStatus", "NOT_REPORTED")), "shopify:order-query",
+            datetime.now(timezone.utc).isoformat())
+
+
+class WooCommerceOrderAdapter(CommerceOrderAdapter):
+    def __init__(self, *, store_url: str, consumer_key: str, consumer_secret: str,
+                 http: _JsonHttp | None = None):
+        normalized, _ = validate_public_https_url(store_url)
+        self.base = normalized.rstrip("/")
+        self.auth = "Basic " + base64.b64encode(f"{consumer_key}:{consumer_secret}".encode()).decode()
+        self.http = http or _JsonHttp()
+
+    def _request(self, path: str, method: str, body: Mapping[str, Any] | None = None) -> Any:
+        url = self.base + "/wp-json/wc/v3/" + path
+        return self.http.request(url, method=method,
+            headers={"Authorization": self.auth, "Content-Type": "application/json",
+                     "Accept": "application/json"}, body=body)
+
+    def create_order(self, command: OrderCommand) -> OrderObservation:
+        try:
+            product_id = int(command.source_reference)
+        except (TypeError, ValueError) as exc:
+            raise CommerceWriteError("WooCommerce order requires a numeric observed product ID.") from exc
+        result = self._request("orders", "POST", {
+            "status": "pending", "currency": command.currency,
+            "customer_note": "MESA operation " + command.operation_id,
+            "line_items": [{"product_id": product_id, "quantity": command.quantity}],
+            "meta_data": [{"key": "_mesa_idempotency_key", "value": command.idempotency_key}],
+        })
+        if not isinstance(result, dict) or not result.get("id"):
+            raise CommerceWriteError("WooCommerce did not return an order identity; reconcile before retrying.")
+        return OrderObservation(str(result["id"]), str(result.get("status", "NOT_REPORTED")),
+            str(result.get("status", "NOT_REPORTED")), "woocommerce:orders",
+            datetime.now(timezone.utc).isoformat())
+
+    def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
+        if not str(external_order_id).isdigit():
+            raise CommerceWriteError("WooCommerce order ID must be numeric.")
+        result = self._request("orders/" + str(external_order_id), "GET")
+        if not isinstance(result, dict) or not result.get("id"):
+            raise CommerceWriteError("WooCommerce order status was not independently observable.")
+        return OrderObservation(str(result["id"]), str(result.get("status", "NOT_REPORTED")),
+            str(result.get("status", "NOT_REPORTED")), "woocommerce:order-readback",
+            datetime.now(timezone.utc).isoformat())
+
+
+class GenericOrderWebhookAdapter(CommerceOrderAdapter):
+    def __init__(self, *, create_endpoint: str, status_endpoint_template: str,
+                 bearer_token: str, http: _JsonHttp | None = None):
+        self.create_endpoint, _ = validate_public_https_url(create_endpoint)
+        if "{order_id}" not in status_endpoint_template:
+            raise ValueError("Generic status endpoint must contain {order_id}.")
+        self.status_template = status_endpoint_template
+        self.token = bearer_token
+        self.http = http or _JsonHttp()
+
+    def create_order(self, command: OrderCommand) -> OrderObservation:
+        result = self.http.request(self.create_endpoint, method="POST",
+            headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json",
+                     "Idempotency-Key": command.idempotency_key},
+            body={"operation_id": command.operation_id, "merchant_id": command.merchant_id,
+                  "buyer_id": command.buyer_id, "authorization_id": command.authorization_id,
+                  "offer_id": command.offer_id, "source_reference": command.source_reference,
+                  "quantity": command.quantity, "amount": command.amount,
+                  "currency": command.currency, "description": command.description})
+        if not isinstance(result, dict) or not result.get("order_id"):
+            raise CommerceWriteError("Generic provider did not return an order identity.")
+        return OrderObservation(str(result["order_id"]), str(result.get("status", "NOT_REPORTED")),
+            str(result.get("fulfillment_status", "NOT_REPORTED")), "generic:create-webhook",
+            datetime.now(timezone.utc).isoformat())
+
+    def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
+        url = self.status_template.replace("{order_id}", urllib.parse.quote(str(external_order_id), safe=""))
+        normalized, _ = validate_public_https_url(url)
+        result = self.http.request(normalized, method="GET",
+            headers={"Authorization": "Bearer " + self.token, "Accept": "application/json"})
+        if not isinstance(result, dict) or str(result.get("order_id")) != str(external_order_id):
+            raise CommerceWriteError("Generic provider read-back did not match the requested order.")
+        return OrderObservation(str(external_order_id), str(result.get("status", "NOT_REPORTED")),
+            str(result.get("fulfillment_status", "NOT_REPORTED")), "generic:independent-status-read",
+            datetime.now(timezone.utc).isoformat())
+
+
+class CommerceWriteExecutor:
+    """Fail-closed order write gate; intent is persisted before external side effects."""
+
+    def __init__(self, *, dynamodb: Any, table_name: str,
+                 authority_loader: Callable[[str, str], Mapping[str, Any]],
+                 append_event: Callable[..., Any]):
+        self.db, self.table = dynamodb, table_name
+        self.authority_loader, self.append_event = authority_loader, append_event
+
+    def create_order(self, *, command: OrderCommand, adapter: CommerceOrderAdapter) -> dict[str, Any]:
+        authority = self.authority_loader(command.operation_id, command.authorization_id)
+        if (authority.get("operation_status") != "PAID"
+            or authority.get("payment_status") != "PAID"
+            or authority.get("authorization_active") is not True
+            or authority.get("merchant_consent_active") is not True
+            or authority.get("store_connection_status") != "CONNECTED"
+            or "orders.create" not in authority.get("verified_scopes", [])
+            or authority.get("merchant_id") != command.merchant_id
+            or authority.get("buyer_id") != command.buyer_id):
+            raise CommerceWriteError("Order write blocked: paid operation, active buyer authorization, verified merchant consent and store scope are all required.")
+        key = "COMMERCE#ORDER#" + command.idempotency_key
+        try:
+            self.db.put_item(TableName=self.table, Item={
+                "operation_id": {"S": command.operation_id}, "record_key": {"S": key},
+                "idempotency_key": {"S": command.idempotency_key},
+                "authorization_id": {"S": command.authorization_id},
+                "merchant_id": {"S": command.merchant_id}, "buyer_id": {"S": command.buyer_id},
+                "status": {"S": "CREATE_PENDING"},
+                "created_at": {"S": datetime.now(timezone.utc).isoformat()},
+            }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        except Exception as exc:
+            raise CommerceWriteError("Order intent already exists or persistence is uncertain; reconcile instead of retrying.") from exc
+        self.append_event(operation_id=command.operation_id, event_type="COMMERCE_ORDER_CREATE_REQUESTED",
+            actor_id="agent:fulfillment_executor", payload={
+                "merchant_id": command.merchant_id, "buyer_id": command.buyer_id,
+                "authorization_id": command.authorization_id, "offer_id": command.offer_id,
+                "source_reference": command.source_reference, "quantity": command.quantity,
+                "amount": command.amount, "currency": command.currency,
+                "idempotency_key": command.idempotency_key,
+            })
+        try:
+            observation = adapter.create_order(command)
+        except Exception as exc:
+            self.db.update_item(TableName=self.table,
+                Key={"operation_id": {"S": command.operation_id}, "record_key": {"S": key}},
+                UpdateExpression="SET #status = :unknown",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":unknown": {"S": "OUTCOME_UNKNOWN"}})
+            raise CommerceWriteError("Order creation outcome unknown; perform independent provider read-back before retrying.") from exc
+        self.db.update_item(TableName=self.table,
+            Key={"operation_id": {"S": command.operation_id}, "record_key": {"S": key}},
+            UpdateExpression="SET #status = :created, external_order_id = :external",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":created": {"S": "CREATED"},
+                                       ":external": {"S": observation.external_order_id}})
+        self.append_event(operation_id=command.operation_id, event_type="COMMERCE_ORDER_CREATED",
+            actor_id="provider:" + observation.source_reference, payload={
+                "external_order_id": observation.external_order_id,
+                "provider_status": observation.provider_status,
+                "source_reference": observation.source_reference,
+                "observed_at": observation.observed_at,
+            })
+        return {"status": "CREATED", "external_order_id": observation.external_order_id,
+                "provider_status": observation.provider_status}
+
+    def reconcile(self, *, operation_id: str, idempotency_key: str,
+                  adapter: CommerceOrderAdapter) -> dict[str, Any]:
+        key = "COMMERCE#ORDER#" + idempotency_key
+        item = self.db.get_item(TableName=self.table, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": key},
+        }, ConsistentRead=True).get("Item")
+        if not item:
+            raise CommerceWriteError("No persisted order intent exists to reconcile.")
+        external = item.get("external_order_id", {}).get("S")
+        if not external:
+            raise CommerceWriteError("Order identity is unknown; provider-specific idempotency lookup is required.")
+        observation = adapter.get_fulfillment_status(external)
+        self.append_event(operation_id=operation_id, event_type="COMMERCE_FULFILLMENT_STATUS_OBSERVED",
+            actor_id="provider:" + observation.source_reference, payload={
+                "external_order_id": observation.external_order_id,
+                "provider_status": observation.provider_status,
+                "fulfillment_status": observation.fulfillment_status,
+                "source_reference": observation.source_reference,
+                "observed_at": observation.observed_at,
+            })
+        return {"external_order_id": observation.external_order_id,
+                "provider_status": observation.provider_status,
+                "fulfillment_status": observation.fulfillment_status,
+                "epistemic_status": "OBSERVED"}
