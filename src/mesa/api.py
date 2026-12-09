@@ -45,6 +45,8 @@ def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         "headers": {
             "content-type": "application/json",
             "cache-control": "no-store",
+            "access-control-allow-origin": "*",
+            "vary": "Origin",
         },
         "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
     }
