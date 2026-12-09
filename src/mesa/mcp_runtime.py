@@ -67,7 +67,9 @@ class MCPHttpTransport:
             raise MCPProtocolError(f"MCP server returned HTTP {exc.code}.") from exc
         except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ssl.SSLError) as exc:
             raise MCPProtocolError("MCP server did not return a confirmed response.") from exc
-        if content_type == "application/json":
+        if not raw and payload.get("method") == "notifications/initialized":
+            decoded = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        elif content_type == "application/json":
             try:
                 decoded = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -160,8 +162,6 @@ class MCPRuntime:
         server_info = init_result.get("serverInfo", {})
         if protocol not in {"2025-03-26", "2025-06-18"} or not isinstance(server_info, dict):
             raise MCPProtocolError("MCP server negotiated an unsupported protocol version.")
-        if initialized.session_id is None:
-            raise MCPProtocolError("MCP server did not establish a session identifier.")
         self.transport.post(url, {
             "jsonrpc": "2.0", "method": "notifications/initialized", "params": {},
         }, bearer_token=token, session_id=initialized.session_id, protocol_version=protocol)
@@ -184,16 +184,38 @@ class MCPRuntime:
         discovered = self.hub.register_discovered_tools(
             owner_id=owner_id, connector_id=connector_id, tools=tuple(tools),
         )
+        self.hub.client.update_item(
+            TableName=self.hub.table_name,
+            Key={"operation_id": {"S": f"CONNECTOR#{owner_id}"},
+                 "record_key": {"S": f"MCP#{connector_id}"}},
+            UpdateExpression="SET negotiated_protocol = :protocol, session_id = :session, server_version = :version",
+            ExpressionAttributeValues={
+                ":protocol": {"S": protocol},
+                ":session": {"S": initialized.session_id or ""},
+                ":version": {"S": str(server_info.get("version", "NOT_REPORTED"))},
+            },
+            ConditionExpression="#status = :discovered",
+            ExpressionAttributeNames={"#status": "status"},
+        )
         self.trace_writer(owner_id=owner_id, connector_id=connector_id,
                           event_type="MCP_HANDSHAKE_COMPLETED",
                           payload={"protocol_version": protocol, "server_info": server_info,
                                    "tools": [tool.name for tool in tools]})
         return {**discovered, "protocol_version": protocol, "server_info": server_info}
 
-    def call_tool(self, *, owner_id: str, connector_id: str, server_url: str,
-                  bearer_token: str, operation_id: str, tool_name: str,
+    def call_tool(self, *, owner_id: str, connector_id: str,
+                  operation_id: str, tool_name: str,
                   principal_type: str, principal_id: str, required_scopes: tuple[str, ...],
                   arguments: Mapping[str, Any]) -> dict[str, Any]:
+        server = self.server_loader(owner_id, connector_id)
+        if server.get("status") != "DISCOVERED":
+            raise ConnectorError("MCP server must complete handshake and discovery before tool execution.")
+        stored_server = self.hub.client.get_item(TableName=self.hub.table_name, Key={
+            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
+            "record_key": {"S": f"MCP#{connector_id}"},
+        }, ConsistentRead=True).get("Item")
+        if not stored_server or stored_server.get("status", {}).get("S") != "DISCOVERED":
+            raise ConnectorError("MCP server is not in the discovered state.")
         if not self.hub.tool_permission(
             owner_id=owner_id, connector_id=connector_id, tool_name=tool_name,
             principal_type=principal_type, principal_id=principal_id,
@@ -208,10 +230,12 @@ class MCPRuntime:
             raise ConnectorError("MCP tool is not registered for this server.")
         schema = json.loads(tool["input_schema_json"]["S"])
         _validate_arguments(schema, arguments)
-        response = self.transport.post(server_url, {
+        response = self.transport.post(str(server["server_url"]), {
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": tool_name, "arguments": dict(arguments)},
-        }, bearer_token=bearer_token, protocol_version="2025-03-26")
+        }, bearer_token=str(server["bearer_token"]),
+           session_id=stored_server.get("session_id", {}).get("S") or None,
+           protocol_version=stored_server.get("negotiated_protocol", {}).get("S") or "2025-03-26")
         result = _rpc_result(response, 3)
         safe_result = {"isError": result.get("isError") is True,
                        "content": result.get("content", [])}
