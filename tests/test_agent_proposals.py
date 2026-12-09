@@ -46,6 +46,9 @@ def test_agent_proposal_uses_observed_catalog_and_existing_authority_without_exe
     assert proposal["payment"]["buyer_authorization_id"] == "auth-1"
     assert proposal["payment"]["merchant_account_consent_id"] == "consent-1"
     assert proposal["payment"]["merchant_id"] == "merchant-1"
+    assert len(proposal["payment"]["payment_reference"]) == 7
+    assert proposal["payment"]["payment_reference"].isdigit()
+    assert len(proposal["payment"]["payment_concept"]) <= 40
     assert proposal["payment"]["bank_account_id"] == "pey-account-1"
     assert proposal["human_confirmation_required"] is True
     assert proposal["execution_performed"] is False
