@@ -41,3 +41,21 @@ def bank_originated_evidence(*, bank_reference: str, authorization_reference: st
     return {"level": 3, "type": "BANK_ORIGINATED", "bank_reference": bank_reference,
             "authorization_reference": authorization_reference,
             "evidence_status": "OBSERVED" if verified is True else "NOT_VERIFIED"}
+
+
+def persist_financial_evidence(*, client: Any, table_name: str, operation_id: str,
+                               evidence_id: str, evidence: Mapping[str, Any]) -> None:
+    """Persist a private tiered evidence record for inclusion in the Reality Passport."""
+    if not operation_id or not evidence_id or evidence.get("level") not in {1, 2, 3}:
+        raise FinancialEvidenceError("Operation, evidence identity and supported evidence level are required.")
+    encoded = json.dumps(dict(evidence), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    client.put_item(TableName=table_name, Item={
+        "operation_id": {"S": operation_id},
+        "record_key": {"S": "FINANCIAL_EVIDENCE#" + evidence_id},
+        "evidence_id": {"S": evidence_id},
+        "evidence_level": {"N": str(evidence["level"])},
+        "evidence_type": {"S": str(evidence.get("type", "UNKNOWN"))},
+        "evidence_status": {"S": str(evidence.get("evidence_status", "NOT_VERIFIED"))},
+        "evidence_json": {"S": encoded},
+        "recorded_at": {"S": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()},
+    }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
