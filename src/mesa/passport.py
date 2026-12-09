@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 from mesa.contracts import EpistemicStatus, OperationEvent
 from mesa.event_log import calculate_event_hash
-from mesa.reality_controls import completeness_diagnostics
+from mesa.reality_controls import completeness_diagnostics, sanitize_trace
 
 
 class OperationNotFound(LookupError):
@@ -148,6 +148,32 @@ def build_operation_passport(
 
     if not items:
         raise OperationNotFound(operation_id)
+
+    access_audit_records: list[dict[str, str]] = []
+    audit_cursor = None
+    while True:
+        audit_args: dict[str, Any] = {
+            "TableName": table_name,
+            "KeyConditionExpression": "operation_id = :operation_id",
+            "ExpressionAttributeValues": {":operation_id": {"S": f"ACCESS_AUDIT#{operation_id}"}},
+            "ConsistentRead": True,
+        }
+        if audit_cursor:
+            audit_args["ExclusiveStartKey"] = audit_cursor
+        audit_response = client.query(**audit_args)
+        for audit_item in audit_response.get("Items", []):
+            access_audit_records.append({
+                "audit_id": _string(audit_item, "audit_id"),
+                "actor_id": _string(audit_item, "actor_id"),
+                "roles_json": _string(audit_item, "roles_json"),
+                "decision": _string(audit_item, "decision"),
+                "occurred_at": _string(audit_item, "occurred_at"),
+                "event_type": _string(audit_item, "event_type"),
+                "epistemic_status": _string(audit_item, "epistemic_status"),
+            })
+        audit_cursor = audit_response.get("LastEvaluatedKey")
+        if not audit_cursor:
+            break
 
     state = next((item for item in items if _string(item, "record_key") == "STATE"), None)
     head = next((item for item in items if _string(item, "record_key") == "HEAD"), None)
@@ -309,6 +335,8 @@ def build_operation_passport(
                 "source_reference": _string(item, "source_reference"),
                 "uploaded_by": _string(item, "uploaded_by"),
                 "retention_until": _string(item, "retention_until"),
+                "retention_minimum_until": _string(item, "retention_minimum_until"),
+                "retention_policy": _string(item, "retention_policy"),
                 "created_at": _string(item, "created_at"),
                 "epistemic_status": _string(item, "epistemic_status"),
                 "integrity_status": _string(item, "integrity_status"),
@@ -418,6 +446,7 @@ def build_operation_passport(
         "reconstruction_status": "OBSERVED",
         "event_chain_status": chain_status,
         "completeness_diagnostics": diagnostics,
+        "access_audit": sorted(access_audit_records, key=lambda value: value["occurred_at"]),
         "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
         "buyer_authorizations": buyer_authorizations,
@@ -425,12 +454,12 @@ def build_operation_passport(
         "offers": sorted(offers, key=lambda value: value["created_at"]),
         "merchant_account_consent": merchant_consent or {"epistemic_status": "NOT_OBSERVED"},
         "merchant_account_consent_revocation": merchant_consent_revocation or {"epistemic_status": "NOT_OBSERVED"},
-        "events": event_chain,
+        "events": sanitize_trace(event_chain),
         "payments": sorted(payments, key=lambda value: value["observed_at"]),
         "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
         "evidence_records": sorted(evidence_records, key=lambda value: value["created_at"]),
         "agent_runs": sorted(agent_runs, key=lambda value: value["recorded_at"]),
-        "agent_executions": sorted(agent_executions, key=lambda value: value["executed_at"]),
+        "agent_executions": sanitize_trace(sorted(agent_executions, key=lambda value: value["executed_at"])),
         "agent_handoffs": sorted(agent_handoffs, key=lambda value: value["created_at"]),
         "fulfillment_intents": sorted(fulfillment_intents, key=lambda value: value["created_at"]),
         "fulfillment_receipts": sorted(fulfillment_receipts, key=lambda value: value["observed_at"]),
