@@ -109,7 +109,7 @@ class ConnectorHub:
             raise ConnectorError("Only the authenticated connector owner may register this server.")
         if not human_consent_confirmed:
             raise ConnectorError("Explicit human consent is required before registration.")
-        if not server_name.strip() or len(server_name) > 120:
+        if not isinstance(server_name, str) or not server_name.strip() or len(server_name) > 120:
             raise ConnectorError("MCP server name is invalid.")
         normalized, host = validate_public_https_url(server_url)
         if not scopes or not set(scopes).issubset(ALLOWED_SCOPES):
