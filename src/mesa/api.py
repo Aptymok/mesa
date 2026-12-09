@@ -32,6 +32,7 @@ from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
 from mesa.webhook_receipts import get_webhook_receipt_classification, persist_webhook_receipt
 from mesa.needs_api import (create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint,
                             record_need_search_result_endpoint, list_needs_endpoint, coordinate_need_endpoint, get_need_passport_endpoint)
+from mesa.product_evidence_api import observatory_endpoint, publish_endpoint, public_endpoint
 from mesa.webhooks import (
     WebhookVerificationError,
     api_gateway_raw_body,
@@ -1714,6 +1715,33 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     path = event.get("path")
     resource = event.get("resource")
 
+    if method == "GET" and (path == "/observatory" or resource == "/observatory"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "observatory_store_not_configured"})
+        return observatory_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and isinstance(path, str) and path.endswith("/public-evidence") and "/operations/" in path:
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "public_evidence_store_not_configured"})
+        return publish_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "GET" and isinstance(path, str) and path.startswith("/public/evidence/"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "public_evidence_store_not_configured"})
+        reference = path.rsplit("/", 1)[-1]
+        return public_endpoint(event, dynamodb=dynamodb, table_name=table_name, reference=reference)
     if method == "GET" and (path == "/health" or resource == "/health"):
         return _response(200, {
             "service": "mesa-api",
