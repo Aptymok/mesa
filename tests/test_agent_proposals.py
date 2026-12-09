@@ -59,3 +59,18 @@ def test_agent_proposal_does_not_invent_offer_without_persisted_catalog_observat
     )
     assert proposal["offer"] is None
     assert proposal["payment"]["buyer_authorization_id"] is None
+
+
+def test_agent_proposal_does_not_prefill_expired_or_revoked_authorization():
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    proposal = build_agent_proposal(
+        operation_id="op-expired", state={"request_quantity": "1", "request_currency": "MXN"},
+        events=[], buyer_authorizations=[
+            {"authorization_id": "expired", "expires_at": "2026-12-09T11:59:00+00:00"},
+            {"authorization_id": "revoked", "expires_at": "2026-12-09T13:00:00+00:00"},
+        ],
+        buyer_authorization_revocations=[{"authorization_id": "revoked"}],
+        merchant_consent={}, merchant_consent_revocation=None, now=now,
+    )
+    assert proposal["payment"]["buyer_authorization_id"] is None
+    assert proposal["payment"]["payment_reference"] is None
