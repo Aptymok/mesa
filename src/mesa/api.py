@@ -1538,6 +1538,22 @@ def get_operation_passport(
         return _response(404, {"error": "operation_not_found"})
     except Exception:
         return _response(500, {"error": "passport_reconstruction_failed"})
+    if merchant_owner_id:
+        try:
+            payment_connection = dynamodb.get_item(
+                TableName=table_name,
+                Key={"operation_id": {"S": f"CONNECTOR#{merchant_owner_id}"},
+                     "record_key": {"S": "CONNECTION#pey#primary"}},
+                ConsistentRead=True,
+            ).get("Item")
+            passport["merchant_payment_connection_status"] = (
+                payment_connection.get("connection_status", {}).get("S", "NOT_REPORTED")
+                if payment_connection else "NOT_OBSERVED"
+            )
+        except Exception:
+            passport["merchant_payment_connection_status"] = "UNKNOWN"
+    else:
+        passport["merchant_payment_connection_status"] = "NOT_OBSERVED"
     return _response(200, passport)
 
 
