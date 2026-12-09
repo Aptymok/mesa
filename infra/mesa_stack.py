@@ -254,6 +254,20 @@ class MesaStack(Stack):
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 
+        evidence = operation.add_resource("evidence")
+        evidence.add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        evidence.add_resource("{evidenceId}").add_method(
+            "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         operation.add_resource("agent-runs").add_method(
             "POST",
             integration,
