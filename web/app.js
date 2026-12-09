@@ -102,6 +102,9 @@
     byId("submit-request").disabled = !ready;
     byId("load-passport").disabled = !ready;
     byId("refresh-needs").disabled = !ready;
+    byId("register-store").disabled = !ready;
+    byId("assess-catalog").disabled = !ready;
+    byId("confirm-offer").disabled = !ready;
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
     byId("sign-out").hidden = !session;
@@ -274,7 +277,17 @@
       state.append(element("span", "state-pill state-pill-muted", need.need_status + " · SEARCH " + need.search_status));
       head.append(identity, state);
       card.append(head);
-      card.append(element("p", "need-meta", String(need.quantity) + " " + need.unit + (need.currency ? " · " + need.currency : "") + (need.maximum_unit_price ? " · max/unit " + need.maximum_unit_price : "")));
+      card.append(element("p", "need-meta", String(need.quantity) + " " + need.unit + (need.currency ? " · " + need.currency : "") + (need.maximum_unit_price ? " · max/unit " + need.maximum_unit_price : "") + " · " + (need.coordination_lane || "LANE NOT REPORTED")));
+      if (need.operation_id) {
+        const linked = element("button", "text-button", "Open linked operation · " + need.operation_id);
+        linked.type = "button";
+        linked.addEventListener("click", async () => {
+          byId("operation-id").value = need.operation_id;
+          showView("passport");
+          await loadPassport(need.operation_id);
+        });
+        card.append(linked);
+      }
       if (need.search_deadline_at) card.append(element("p", "need-deadline", "RED deadline: " + need.search_deadline_at + " · " + need.search_sla_status));
       const actions = element("div", "need-actions");
       const coordinate = element("button", "button button-primary", "Coordinate with agents");
