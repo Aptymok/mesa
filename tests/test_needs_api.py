@@ -86,7 +86,7 @@ def test_need_passport_reconstructs_verified_chain_for_owner():
         "event_id": {"S": event.event_id}, "event_type": {"S": event.event_type},
         "epistemic_status": {"S": "DECLARED"}, "actor_id": {"S": "buyer-1"},
         "source_reference": {"S": "cognito:sub"}, "occurred_at": {"S": event.occurred_at.isoformat()},
-        "payload_json": {"S": json.dumps(event.payload)}, "previous_event_hash": {"S": ""},
+        "payload_json": {"S": json.dumps(event.payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)}, "previous_event_hash": {"S": ""},
         "event_hash": {"S": digest},
     }
     state = {
