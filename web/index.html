@@ -83,13 +83,15 @@
             <label for="item-query">Item or service <span class="required">*</span></label>
             <input id="item-query" name="item_query" maxlength="240" placeholder="e.g. 20 boxes of A4 paper" required>
             <div class="field-grid">
-              <div><label for="quantity">Quantity <span class="required">*</span></label><input id="quantity" name="quantity" type="number" min="1" max="10000" value="1" required></div>
-              <div><label for="currency">Currency <span class="required">*</span></label><select id="currency" name="currency"><option value="MXN">MXN — Mexican peso</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option></select></div>
+              <div><label for="quantity">Quantity <span class="required">*</span></label><input id="quantity" name="quantity" type="number" min="1" max="100000" value="1" required></div>
+              <div><label for="unit">Unit <span class="required">*</span></label><input id="unit" name="unit" maxlength="40" value="units" required></div>
+              <div><label for="currency">Currency</label><select id="currency" name="currency"><option value="MXN">MXN — Mexican peso</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option></select></div>
+              <div><label for="criticality">Priority <span class="required">*</span></label><select id="criticality" name="criticality"><option value="YELLOW">YELLOW — Scheduled</option><option value="ORANGE">ORANGE — Expedited</option><option value="RED">RED — 10-minute window</option></select></div>
             </div>
-            <label for="notes">Additional details <span class="optional">OPTIONAL</span></label>
-            <textarea id="notes" name="notes" rows="4" maxlength="1000" placeholder="Specifications, preferred brand, delivery constraints…"></textarea>
+            <label for="maximum-unit-price">Maximum unit price <span class="optional">OPTIONAL · DECIMAL</span></label>
+            <input id="maximum-unit-price" name="maximum_unit_price" inputmode="decimal" placeholder="e.g. 125.50">
             <div class="form-footnote"><span class="state-indicator state-blue"></span><span>Your need is stored as <strong>DECLARED</strong>. Priority sets coordination urgency; it does not authorize a purchase.</span></div>
-            <div class="form-actions"><button class="button button-primary" id="submit-request" type="submit" disabled>Create request <span>→</span></button><span class="form-lock" id="request-lock">Sign-in and API connection required</span></div>
+            <div class="form-actions"><button class="button button-primary" id="submit-request" type="submit" disabled>Create need <span>→</span></button><span class="form-lock" id="request-lock">Sign-in and API connection required</span></div>
             <div class="form-feedback" id="request-feedback" role="status" aria-live="polite"></div>
           </form>
           <aside class="side-explainer">
@@ -117,7 +119,7 @@
           <article class="merchant-step"><div class="merchant-step-top"><span>03 / OFFER</span><span class="state-pill state-pill-muted">NOT AVAILABLE</span></div><h3>Review and confirm</h3><p>Review the observed source, price, stock signal and timestamp. Confirm an exact offer only when the merchant endpoint and evidence chain are available.</p><span class="step-requirement">Authority · Merchant confirmation</span></article>
           <article class="merchant-step"><div class="merchant-step-top"><span>04 / PAYMENT</span><span class="state-pill state-pill-muted">NOT CONFIGURED</span></div><h3>Payment account consent</h3><p>Destination-account consent is separate, explicit and revocable. It cannot be inferred from a store connection.</p><span class="step-requirement">Authority · Merchant owner</span></article>
         </div>
-        <div class="merchant-boundary"><strong>Why these steps are not clickable yet</strong><p>The backend does not expose merchant catalog onboarding or a user-facing credential lifecycle. MESA will not show a connected store, inventory, offer or payment account until those records exist and can be verified.</p></div>
+        <div class="merchant-boundary"><strong>Why these steps are not clickable yet</strong><p>Store registration is available to an authenticated merchant owner through the API. Catalog credential verification, live catalog reads, merchant offer confirmation and payment-account consent still require their separate configured controls and evidence.</p></div>
       </section>
 
       <section class="view" id="view-passport" aria-labelledby="passport-title" hidden>
