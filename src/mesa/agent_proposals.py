@@ -60,8 +60,19 @@ def build_agent_proposal(
         except (ValueError, TypeError, InvalidOperation):
             offer = None
     revoked_ids = {item.get("authorization_id") for item in buyer_authorization_revocations}
-    active_authorization = next((item for item in reversed(buyer_authorizations)
-                                 if item.get("authorization_id") and item.get("authorization_id") not in revoked_ids), None)
+    active_authorization = None
+    for candidate_authorization in reversed(buyer_authorizations):
+        if not candidate_authorization.get("authorization_id") or candidate_authorization.get("authorization_id") in revoked_ids:
+            continue
+        expiry_text = candidate_authorization.get("expires_at")
+        if expiry_text:
+            try:
+                if datetime.fromisoformat(str(expiry_text)) <= instant:
+                    continue
+            except ValueError:
+                continue
+        active_authorization = candidate_authorization
+        break
     consent_active = bool(
         merchant_consent and merchant_consent.get("consent_id")
         and not merchant_consent_revocation
