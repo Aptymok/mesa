@@ -5,7 +5,7 @@
   let session = window.MESA_SESSION || null;
   let idToken = null;
   const byId = (id) => document.getElementById(id);
-  const views = ["overview", "requests", "merchant", "passport"];
+  const views = ["overview", "requests", "merchant", "passport", "settings"];
   let healthState = "unknown";
 
   function apiBase() {
@@ -140,6 +140,10 @@
     byId("confirm-offer").disabled = !ready;
     byId("authorize-account").disabled = !ready;
     byId("create-payment-qr").disabled = !ready;
+    byId("save-connection").disabled = !ready;
+    byId("refresh-connections").disabled = !ready;
+    byId("settings-api-title").textContent = apiBase() ? "Public API configuration loaded" : "Environment configuration missing";
+    byId("settings-api-copy").textContent = apiBase() ? "MESA API address is available from the published build configuration." : "Set the public GitHub Actions repository variables and republish Pages; no application file edit is required.";
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
     byId("sign-out").hidden = !session;
@@ -169,7 +173,7 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.view === name);
     });
-    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Operation passport" };
+    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Operation passport", settings: "Settings / Connections" };
     byId("breadcrumb-current").textContent = labels[name];
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -190,7 +194,7 @@
 
   async function requestJson(path, options = {}) {
     const token = await accessToken();
-    if (!apiBase()) throw new Error("The MESA API address has not been configured.");
+    if (!apiBase()) throw new Error("The MESA API is not configured for this published environment. An administrator must publish the environment settings.");
     if (!token) throw new Error("A signed-in MESA participant session is required.");
     const response = await fetch(apiBase() + path, {
       ...options,
@@ -233,8 +237,36 @@
       !(data.buyer_authorization_revocations || []).some((revocation) => revocation.authorization_id === item.authorization_id)
     );
     if (activeAuthorization) byId("qr-authorization-id").value = activeAuthorization.authorization_id;
-    if (data.merchant_account_consent && data.merchant_account_consent.consent_id) {
-      byId("qr-consent-id").value = data.merchant_account_consent.consent_id;
+    const activeConsent = data.merchant_account_consent && data.merchant_account_consent.consent_id
+      && !(data.merchant_account_consent_revocation && data.merchant_account_consent_revocation.revocation_id)
+      ? data.merchant_account_consent : null;
+    if (activeConsent) {
+      byId("qr-consent-id").value = activeConsent.consent_id;
+      byId("consent-merchant-id").value = activeConsent.merchant_id || "";
+      byId("consent-id").value = activeConsent.consent_id;
+      byId("bank-account-id").value = activeConsent.bank_account_id || "";
+      byId("declared-legal-name").value = activeConsent.declared_legal_name || "";
+    } else if (data.state && data.state.merchant_id) {
+      byId("consent-merchant-id").value = data.state.merchant_id;
+      if (!byId("consent-id").value) byId("consent-id").value = "mesa-consent-" + id.slice(0, 24);
+    }
+    const catalogEvent = (data.events || []).slice().reverse().find((entry) => entry.event_type === "CATALOG_OBSERVATIONS");
+    const catalogItems = catalogEvent && catalogEvent.payload && Array.isArray(catalogEvent.payload.items) ? catalogEvent.payload.items : [];
+    const candidate = catalogItems.find((item) => item.merchant_id === (data.state || {}).merchant_id && item.source_reference && item.price_amount);
+    if (candidate) {
+      const quantity = Number((data.state || {}).request_quantity || 1);
+      byId("offer-source-reference").value = candidate.source_reference;
+      byId("offer-description").value = candidate.title || candidate.name || candidate.product_name || (data.state || {}).request_item_query || "Observed catalog item";
+      byId("offer-quantity").value = String(quantity);
+      byId("offer-currency").value = (candidate.currency || (data.state || {}).request_currency || "MXN").toUpperCase();
+      byId("offer-amount").value = (Number(candidate.price_amount) * quantity).toFixed(2);
+      const expiry = new Date(Date.now() + 30 * 60 * 1000);
+      byId("offer-expires").value = new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      byId("offer-idempotency").value = "mesa-" + id.slice(0, 16) + "-" + String(candidate.source_reference).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+      byId("qr-concept").value = byId("offer-description").value.slice(0, 100);
+    }
+    if (activeAuthorization) {
+      byId("qr-reference").value = id.replace(/[^A-Za-z0-9]/g, "").slice(0, 20);
     }
 
     const grid = element("div", "passport-grid");
@@ -297,6 +329,32 @@
           offerCard.append(authForm);
         }
         root.append(offerCard);
+      });
+    }
+
+    if (Array.isArray(data.agent_executions) && data.agent_executions.length) {
+      root.append(element("h3", "passport-section-title", "Agent passport inspector"));
+      const grouped = new Map();
+      data.agent_executions.forEach((execution) => {
+        const key = execution.agent_id || "agent-not-reported";
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key).push(execution);
+      });
+      grouped.forEach((executions, agentId) => {
+        const card = element("details", "agent-passport-card");
+        const latest = executions[executions.length - 1];
+        card.append(element("summary", "", agentId + " · " + (latest.agent_responsibility || "Responsibility not reported")));
+        executions.forEach((execution) => {
+          const block = element("div", "agent-execution");
+          block.append(element("strong", "", (execution.agent_version || "Version not reported") + " · " + (execution.status || "Status not reported")));
+          block.append(element("p", "need-meta", "Model · " + [execution.provider, execution.model, execution.model_version].filter(Boolean).join(" / ")));
+          block.append(element("p", "need-meta", "Executed · " + (execution.executed_at || "Timestamp not reported") + " · Run · " + (execution.run_id || "Not reported")));
+          block.append(element("p", "need-meta", "Prompt SHA-256 · " + (execution.prompt_sha256 || "Not reported") + " · Response SHA-256 · " + (execution.response_sha256 || "Not reported")));
+          if (execution.prompt_snapshot) block.append(element("pre", "agent-snapshot", execution.prompt_snapshot));
+          if (execution.output_json) block.append(element("pre", "agent-snapshot", execution.output_json));
+          card.append(block);
+        });
+        root.append(card);
       });
     }
 
@@ -591,6 +649,57 @@
     finally { button.disabled = false; }
   });
 
+  function renderConnections(connections) {
+    const root = byId("connection-list");
+    root.replaceChildren();
+    if (!connections.length) {
+      root.append(element("p", "empty-note", "No saved connections are registered for this merchant account."));
+      return;
+    }
+    connections.forEach((connection) => {
+      const card = element("article", "need-card");
+      card.append(element("h3", "", connection.provider + " · " + connection.connection_id));
+      card.append(element("p", "need-meta", "Status · " + connection.connection_status));
+      card.append(element("p", "need-meta", "Secure reference · " + (connection.secret_reference || "Not reported")));
+      card.append(element("p", "need-meta", "Saved · " + (connection.created_at || "Not reported")));
+      root.append(card);
+    });
+  }
+
+  async function refreshConnections() {
+    try {
+      const data = await requestJson("/connectors", { method: "GET" });
+      renderConnections(data.connections || []);
+    } catch (error) {
+      feedback("settings-feedback", error.message, "is-error");
+    }
+  }
+
+  byId("connection-settings-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const provider = byId("connection-provider").value;
+    const credentials = { api_key: byId("connection-api-key").value.trim() };
+    if (byId("connection-api-secret").value.trim()) credentials.api_secret = byId("connection-api-secret").value.trim();
+    if (byId("connection-extra").value.trim()) credentials.additional_credential = byId("connection-extra").value.trim();
+    const payload = {
+      provider, connection_id: byId("connection-id").value.trim(),
+      store_url: byId("connection-store-url").value.trim(),
+      credentials, human_consent_confirmed: byId("connection-consent").checked
+    };
+    const button = byId("save-connection"); button.disabled = true;
+    try {
+      const result = await requestJson("/connectors/credentials", { method: "POST", body: JSON.stringify(payload) });
+      byId("connection-api-key").value = "";
+      byId("connection-api-secret").value = "";
+      byId("connection-extra").value = "";
+      byId("connection-consent").checked = false;
+      feedback("settings-feedback", "Credentials saved in Secrets Manager. Status: " + result.connection_status + ". Provider verification has not yet been performed.", "is-success");
+      await refreshConnections();
+    } catch (error) { feedback("settings-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
+  byId("refresh-connections").addEventListener("click", refreshConnections);
+
   byId("merchant-offer-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const operationId = byId("offer-operation-id").value.trim();
@@ -744,7 +853,10 @@
       apiBase() ? "API not checked" : "API not configured",
       apiBase() ? "Check the deployed API connection" : "Set apiBaseUrl in web/config.js");
     updateActionAvailability();
-    if (session && apiBase()) await refreshNeeds();
+    if (session && apiBase()) {
+      await refreshNeeds();
+      await refreshConnections();
+    }
   }
   initialize();
 })();
