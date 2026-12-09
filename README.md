@@ -1,5 +1,20 @@
 # Estado operativo vigente — 9 de diciembre de 2026
 
+## Actualización del Lote 3
+
+Los siguientes cambios están implementados en `main`; la presencia de código no equivale a una operación comercial observada en vivo.
+
+- **Necesidades conectadas al comercio:** una necesidad de comprador con moneda crea atómicamente su operación vinculada y el inicio de investigación. Las ofertas, autorizaciones, QR, webhooks y pasaporte existentes operan sobre ese mismo identificador.
+- **Prioridades:** RED conserva su ventana de diez minutos y monitor programado; ORANGE se marca como expedita; YELLOW como programada. No se inventan duraciones para ORANGE/YELLOW.
+- **Coordinación multiagente:** `POST /v1/needs/{needId}/coordinate` usa el runtime existente y persiste la ejecución en la cadena de la necesidad. Consume evidencia del pasaporte comercial vinculado. No inventa proveedores ni ejecuta acciones financieras.
+- **Consulta y controles:** `GET /v1/needs` está limitada al dueño autenticado; se conectan cambios de prioridad, registro humano de resultados, finalización con referencia de evidencia y acceso al pasaporte de la operación vinculada.
+- **Interfaz web:** formulario de necesidades RED/ORANGE/YELLOW, listado del participante, coordinación, repriorización, registro de resultado y referencia de cierre; autenticación Cognito Hosted UI con Authorization Code + PKCE; registro de tienda, evaluación de catálogo, confirmación de oferta, consentimiento de cuenta de pago y creación de QR autorizado.
+- **Límites de ejecución:** la interfaz no contiene credenciales. `web/config.js` requiere URL real de API Gateway y parámetros públicos de Cognito. El gateway LLM requiere Secrets Manager. Los adaptadores Shopify/WooCommerce siguen siendo de lectura; no hay ejecución real de pedidos ni adaptador de fulfillment de producción.
+- **Validación:** CI ejecuta pytest, compilación, sintaxis JavaScript y síntesis CDK. Cada resultado se atribuye al SHA exacto en GitHub Actions.
+- **Publicación:** no se ejecutó despliegue AWS ni Vercel. Los cambios de código se realizaron en `main`; no se modificó configuración Vercel.
+
+La cadena comercial completa permanece **pendiente de validación empírica**: configuración de API/Cognito, despliegue AWS autorizado, credenciales LLM y tiendas, Pey en vivo, servidor MCP verificado y cumplimiento de proveedor con evidencia independiente.
+
 ## Actualización del Lote 2
 
 Esta actualización prevalece sobre las secciones históricas inferiores. La implementación nueva está en `main`; la presencia de código no acredita una integración comercial en vivo.
