@@ -138,7 +138,7 @@ def list_needs_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: 
     try:
         result = dynamodb.query(
             TableName=table_name, IndexName="NeedOwnerIndex",
-            KeyConditionExpression="owner_actor_id = :owner",
+            KeyConditionExpression="need_owner_actor_id = :owner",
             ExpressionAttributeValues={":owner": {"S": actor.actor_id}},
             ScanIndexForward=False, Limit=50,
         )
