@@ -31,7 +31,7 @@ from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
 from mesa.webhook_receipts import get_webhook_receipt_classification, persist_webhook_receipt
 from mesa.needs_api import (create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint,
-                            record_need_search_result_endpoint, list_needs_endpoint, coordinate_need_endpoint)
+                            record_need_search_result_endpoint, list_needs_endpoint, coordinate_need_endpoint, get_need_passport_endpoint)
 from mesa.webhooks import (
     WebhookVerificationError,
     api_gateway_raw_body,
@@ -1251,6 +1251,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "need_store_not_configured"})
         return list_needs_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "GET" and (
+        resource == "/needs/{needId}/passport"
+        or (isinstance(path, str) and path.startswith("/needs/") and path.endswith("/passport"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "need_store_not_configured"})
+        return get_need_passport_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (
         resource == "/needs/{needId}/coordinate"
