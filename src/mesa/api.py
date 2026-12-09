@@ -1105,7 +1105,9 @@ def run_operation_agents_endpoint(
             context={"operation_id": operation_id, "passport": passport},
         )
         event_hash = persist_agent_run(
-            client=dynamodb, table_name=table_name, operation_id=operation_id, run=run
+            client=dynamodb, table_name=table_name, operation_id=operation_id, run=run,
+            initiated_by={"actor_id": actor.actor_id, "role": actor.role,
+                          "identity_provider": actor.identity_provider},
         )
         return _response(200, {
             "operation_id": operation_id,
