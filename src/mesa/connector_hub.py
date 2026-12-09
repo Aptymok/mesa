@@ -77,7 +77,7 @@ def discover_connector_url(value: str) -> ConnectorCandidate:
     if host == "myshopify.com" or host.endswith(".myshopify.com"):
         provider = "shopify"
         setup = ("merchant_owner_consent", "shopify_admin_api_token", "catalog.read")
-    elif host.startswith("www.") and "woocommerce" in host:
+    elif "woocommerce" in host or "/wp-json/wc/" in urlsplit(normalized).path.lower():
         provider = "woocommerce"
         setup = ("merchant_owner_consent", "woocommerce_api_credentials", "catalog.read")
     else:
