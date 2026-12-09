@@ -7,6 +7,7 @@ from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.observatory import calculate_observatory
 from mesa.public_evidence import build_public_evidence_record, validate_public_record, PublicEvidenceError
 from mesa.passport import OperationNotFound, build_operation_passport
+from mesa.passport_events import append_operation_event
 
 def response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
     return {"statusCode": status, "headers": {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","vary":"Origin"}, "body": json.dumps(payload,separators=(",",":"),ensure_ascii=False)}
@@ -69,9 +70,70 @@ def publish_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str
     except (PublicEvidenceError,ValueError,KeyError,json.JSONDecodeError) as exc: return response(400,{"error":"publication_rejected","detail":str(exc)})
     except Exception: return response(503,{"error":"publication_not_durably_completed"})
 
+def revoke_public_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str, reference: str) -> dict[str, Any]:
+    """Revoke a public receipt for an authenticated operation participant."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return response(401, {"error": "authenticated_participant_required"})
+    if not isinstance(reference, str) or not reference.startswith("MESA-"):
+        return response(400, {"error": "invalid_public_reference"})
+    public_key = {"operation_id": {"S": "PUBLIC_EVIDENCE"}, "record_key": {"S": "PUBLIC#" + reference}}
+    revoked_key = {"operation_id": {"S": "PUBLIC_EVIDENCE"}, "record_key": {"S": "REVOKED#" + reference}}
+    try:
+        item = dynamodb.get_item(TableName=table_name, Key=public_key, ConsistentRead=True).get("Item")
+        if not item:
+            return response(404, {"error": "public_record_not_found"})
+        record = json.loads(sval(item, "record_json"))
+        operation_id = record.get("operation_id")
+        if not isinstance(operation_id, str) or not operation_id:
+            return response(409, {"error": "public_record_operation_missing"})
+        passport = build_operation_passport(client=dynamodb, table_name=table_name, operation_id=operation_id)
+        state = passport.get("state", {})
+        if actor.actor_id not in {state.get("buyer_id"), state.get("merchant_owner_actor_id")}:
+            return response(403, {"error": "operation_participant_required"})
+        marker = dynamodb.get_item(TableName=table_name, Key=revoked_key, ConsistentRead=True).get("Item")
+        if not marker:
+            now = datetime.now(timezone.utc).isoformat()
+            try:
+                dynamodb.put_item(TableName=table_name, Item={
+                    **revoked_key, "public_reference": {"S": reference},
+                    "operation_id_ref": {"S": operation_id}, "revoked_by": {"S": actor.actor_id},
+                    "revoked_at": {"S": now}, "event_persisted": {"BOOL": False},
+                }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+            except Exception:
+                marker = dynamodb.get_item(TableName=table_name, Key=revoked_key, ConsistentRead=True).get("Item")
+                if not marker:
+                    raise
+        marker = marker or dynamodb.get_item(TableName=table_name, Key=revoked_key, ConsistentRead=True).get("Item")
+        event_persisted = bool(marker and marker.get("event_persisted", {}).get("BOOL") is True)
+        if not event_persisted:
+            append_operation_event(
+                dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+                event_type="PUBLIC_EVIDENCE_REVOKED", actor_id=actor.actor_id,
+                payload={"public_reference": reference, "revocation_reason": "participant_requested"},
+                source_reference="public-evidence:" + reference,
+            )
+            dynamodb.update_item(TableName=table_name, Key=revoked_key,
+                UpdateExpression="SET event_persisted = :yes",
+                ExpressionAttributeValues={":yes": {"BOOL": True}})
+        dynamodb.update_item(TableName=table_name, Key=public_key,
+            UpdateExpression="SET publication_status = :revoked",
+            ExpressionAttributeValues={":revoked": {"S": "REVOKED"}})
+        return response(200, {"reference": reference, "publication_status": "REVOKED",
+                              "passport_event_persisted": True})
+    except OperationNotFound:
+        return response(404, {"error": "operation_not_found"})
+    except Exception:
+        return response(202, {"reference": reference, "publication_status": "REVOCATION_PENDING",
+                              "public_access": "SUPPRESSED", "passport_event_persisted": False})
+
+
 def public_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str, reference: str) -> dict[str, Any]:
     if not isinstance(reference,str) or not reference.startswith("MESA-"): return response(400,{"error":"invalid_public_reference"})
     try:
+        revoked = dynamodb.get_item(TableName=table_name,Key={"operation_id":{"S":"PUBLIC_EVIDENCE"},"record_key":{"S":"REVOKED#"+reference}},ConsistentRead=True).get("Item")
+        if revoked: return response(404,{"error":"public_record_not_found"})
         result=dynamodb.get_item(TableName=table_name,Key={"operation_id":{"S":"PUBLIC_EVIDENCE"},"record_key":{"S":"PUBLIC#"+reference}},ConsistentRead=True)
         item=result.get("Item")
         if not item or sval(item,"publication_status")!="PUBLISHED": return response(404,{"error":"public_record_not_found"})
