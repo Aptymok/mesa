@@ -324,7 +324,8 @@ class AgentRuntime:
 
 
 def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
-                      run: AgentRun, recorded_at: datetime | None = None) -> str:
+                      run: AgentRun, initiated_by: Mapping[str, str] | None = None,
+                      recorded_at: datetime | None = None) -> str:
     """Persist run, executions, handoffs and chain event in one DynamoDB transaction."""
     from mesa.contracts import EpistemicStatus, OperationEvent
     from mesa.event_log import calculate_event_hash
@@ -349,8 +350,12 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
         "response": sanitize_trace(item.response_snapshot),
         "output": sanitize_trace(dict(item.output)),
     } for item in run.executions]
+    if initiated_by is not None and not all(initiated_by.get(key) for key in ("actor_id", "role")):
+        raise AgentRuntimeError("Agent run initiator requires actor_id and role.")
+    safe_initiator = sanitize_trace(dict(initiated_by)) if initiated_by is not None else None
     summary = {
         "run_id": run.run_id, "status": run.status,
+        "initiated_by": safe_initiator,
         "executions": [{
             "execution_id": item["item"].execution_id, "agent_id": item["item"].agent_id,
             "agent_version": item["item"].agent_version,
@@ -398,6 +403,8 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
         "run_id": {"S": run.run_id}, "status": {"S": run.status}, "recorded_at": {"S": at},
         "execution_count": {"N": str(len(run.executions))},
         "handoff_count": {"N": str(len(run.handoffs))},
+        "initiated_by_id": {"S": str(safe_initiator.get("actor_id", "")) if safe_initiator else ""},
+        "initiated_by_role": {"S": str(safe_initiator.get("role", "")) if safe_initiator else ""},
         "blockers_json": {"S": json.dumps(list(run.blockers), ensure_ascii=False)},
         "event_hash": {"S": event_hash}, "epistemic_status": {"S": "INFERRED"},
     }
