@@ -9,6 +9,7 @@ import re
 from calendar import monthrange
 from datetime import datetime, timezone
 from typing import Any, Mapping
+from uuid import uuid4
 
 _SECRET_KEY = re.compile(
     r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|"
@@ -133,6 +134,36 @@ def access_audit_record(*, actor_id: str, roles: Any, operation_id: str,
         "occurred_at": occurred_at.astimezone(timezone.utc).isoformat(),
         "event_type": "PASSPORT_ACCESS_AUDITED",
     })
+
+
+
+def persist_passport_access_audit(*, client: Any, table_name: str, actor_id: str,
+                                  roles: Any, operation_id: str, decision: str,
+                                  occurred_at: datetime | None = None) -> dict[str, Any]:
+    """Persist each allow/deny attempt in an operation-scoped audit partition."""
+    instant = occurred_at or datetime.now(timezone.utc)
+    record = access_audit_record(
+        actor_id=actor_id, roles=roles, operation_id=operation_id,
+        decision=decision, occurred_at=instant,
+    )
+    audit_id = str(uuid4())
+    client.put_item(
+        TableName=table_name,
+        Item={
+            "operation_id": {"S": f"ACCESS_AUDIT#{operation_id}"},
+            "record_key": {"S": f"PASSPORT#{instant.astimezone(timezone.utc).isoformat()}#{audit_id}"},
+            "audit_id": {"S": audit_id},
+            "actor_id": {"S": actor_id},
+            "roles_json": {"S": __import__("json").dumps(record["roles"], separators=(",", ":"))},
+            "target_operation_id": {"S": operation_id},
+            "decision": {"S": decision},
+            "occurred_at": {"S": record["occurred_at"]},
+            "event_type": {"S": "PASSPORT_ACCESS_AUDITED"},
+            "epistemic_status": {"S": "OBSERVED"},
+        },
+        ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
+    )
+    return {"audit_id": audit_id, "decision": decision, "occurred_at": record["occurred_at"]}
 
 
 def completeness_diagnostics(events: list[Mapping[str, Any]], *, operation_status: str | None = None,
