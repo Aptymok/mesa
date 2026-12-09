@@ -101,13 +101,17 @@
     const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
     byId("load-passport").disabled = !ready;
+    byId("refresh-needs").disabled = !ready;
+    byId("sign-in").hidden = Boolean(session);
+    byId("sign-in").disabled = !authConfigReady();
+    byId("sign-out").hidden = !session;
     byId("request-lock").textContent = ready ? "Authenticated actions are enabled" : "Sign-in and API connection required";
     if (!apiBase()) {
       setReadiness("Awaiting deployment", "The API address has not been configured for this frontend.");
     } else if (!session) {
       setReadiness("Awaiting participant sign-in", "The API is configured, but no authenticated participant session is available.");
     } else {
-      setReadiness("Participant session required", "MESA actions are enabled only after a valid Cognito session is provided.");
+      setReadiness("Authenticated participant", "Owner-scoped needs and operations are available through the configured API.");
     }
   }
 
@@ -221,32 +225,32 @@
     if (button.disabled) return;
     const form = new FormData(event.currentTarget);
     const payload = {
-      item_query: String(form.get("item_query") || "").trim(),
+      description: String(form.get("item_query") || "").trim(),
       quantity: Number(form.get("quantity")),
+      unit: String(form.get("unit") || "").trim(),
       currency: String(form.get("currency") || "MXN"),
-      notes: String(form.get("notes") || "").trim()
+      criticality: String(form.get("criticality") || "YELLOW"),
+      maximum_unit_price: String(form.get("maximum_unit_price") || "").trim() || undefined
     };
-    if (!payload.item_query || !Number.isInteger(payload.quantity) || payload.quantity < 1 || payload.quantity > 10000) {
-      feedback("request-feedback", "Enter an item description and a whole-number quantity from 1 to 10,000.", "is-error");
+    if (!payload.description || !payload.unit || !Number.isInteger(payload.quantity) || payload.quantity < 1 || payload.quantity > 100000) {
+      feedback("request-feedback", "Enter a description, unit and whole-number quantity from 1 to 100,000.", "is-error");
       return;
     }
     button.disabled = true;
     button.textContent = "Recording request…";
     feedback("request-feedback", "Sending your declaration to MESA.", "");
     try {
-      const result = await requestJson("/operations", { method: "POST", body: JSON.stringify(payload) });
-      const operationId = result.operation_id || result.operationId;
-      if (!operationId) throw new Error("The API response did not include an operation ID.");
-      byId("operation-id").value = operationId;
-      feedback("request-feedback", "Request durably recorded. Status: " + (result.status || "REQUESTED") + " · DECLARED.", "is-success");
-      toast("Request recorded. Operation ID: " + operationId);
-      showView("passport");
-      feedback("passport-feedback", "Your request was recorded. Loading its evidence passport…", "");
-      await loadPassport(operationId);
+      const result = await requestJson("/needs", { method: "POST", body: JSON.stringify(payload) });
+      if (!result.need_id) throw new Error("The API response did not include a need ID.");
+      feedback("request-feedback", "Need durably recorded · " + result.criticality + " · DECLARED.", "is-success");
+      toast("Need recorded: " + result.need_id);
+      event.currentTarget.reset();
+      await refreshNeeds();
+      showView("overview");
     } catch (error) {
       feedback("request-feedback", error.message, "is-error");
     } finally {
-      button.textContent = "Create request →";
+      button.textContent = "Create need →";
       updateActionAvailability();
     }
   });
