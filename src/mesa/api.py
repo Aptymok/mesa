@@ -419,8 +419,30 @@ def create_merchant_account_consent_endpoint(
     consent_id = payload.get("consent_id")
     bank_account_id = payload.get("bank_account_id")
     legal_name = payload.get("declared_legal_name")
-    if not all(isinstance(value, str) and value.strip() for value in (consent_id, bank_account_id, legal_name)):
-        return _response(400, {"error": "consent_id_bank_account_and_legal_name_required"})
+    operation_id_scope = payload.get("operation_id")
+    offer_id_scope = payload.get("offer_id")
+    amount_scope = payload.get("amount")
+    currency_scope = payload.get("currency")
+    expires_text = payload.get("expires_at")
+    if not all(isinstance(value, str) and value.strip() for value in (consent_id, bank_account_id, legal_name, operation_id_scope, offer_id_scope, currency_scope, expires_text)):
+        return _response(400, {"error": "consent_and_exact_offer_scope_required"})
+    try:
+        expires_at = datetime.fromisoformat(expires_text)
+        if expires_at.utcoffset() is None:
+            raise ValueError("Consent expiry must include timezone.")
+        offer_item = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id_scope}, "record_key": {"S": "OFFER#" + offer_id_scope}
+        }, ConsistentRead=True).get("Item")
+        if (not offer_item or offer_item.get("offer_status", {}).get("S") != "CONFIRMED_BY_MERCHANT"
+                or offer_item.get("merchant_id", {}).get("S") != merchant_id
+                or offer_item.get("amount", {}).get("S") != str(amount_scope)
+                or offer_item.get("currency", {}).get("S", "").upper() != currency_scope.upper()):
+            return _response(409, {"error": "merchant_consent_scope_does_not_match_confirmed_offer"})
+        offer_expiry = datetime.fromisoformat(offer_item["expires_at"]["S"])
+        if not datetime.now(timezone.utc) < expires_at.astimezone(timezone.utc) <= offer_expiry.astimezone(timezone.utc):
+            return _response(409, {"error": "merchant_consent_expiry_outside_offer_validity"})
+    except (ValueError, KeyError):
+        return _response(400, {"error": "merchant_consent_scope_invalid"})
     now = datetime.now(timezone.utc)
     try:
         authorize_merchant_payment_account(
@@ -434,6 +456,11 @@ def create_merchant_account_consent_endpoint(
             source_reference="cognito:sub",
             authorized_at=now,
             now=now,
+            operation_id_scope=operation_id_scope,
+            offer_id_scope=offer_id_scope,
+            authorized_amount=str(amount_scope),
+            authorized_currency=currency_scope,
+            expires_at=expires_at,
         )
     except MerchantAccountAuthorizationError as exc:
         return _response(400, {"error": "merchant_account_consent_rejected", "detail": str(exc)})
