@@ -438,8 +438,10 @@
       card.append(historyButton, historyPanel);
       if (need.search_deadline_at) card.append(element("p", "need-deadline", "RED deadline: " + need.search_deadline_at + " · " + need.search_sla_status));
       const actions = element("div", "need-actions");
+      const needIsOpen = need.need_status === "OPEN";
       const coordinate = element("button", "button button-primary", "Coordinate with agents");
       coordinate.type = "button";
+      coordinate.disabled = !needIsOpen;
       coordinate.addEventListener("click", async () => {
         coordinate.disabled = true;
         coordinate.textContent = "Coordinating…";
@@ -455,6 +457,7 @@
         }
       });
       const priority = document.createElement("select");
+      priority.disabled = !needIsOpen;
       priority.setAttribute("aria-label", "Change need priority");
       ["RED", "ORANGE", "YELLOW"].forEach((value) => {
         const option = document.createElement("option");
@@ -465,6 +468,7 @@
       });
       const updatePriority = element("button", "button button-secondary", "Update priority");
       updatePriority.type = "button";
+      updatePriority.disabled = !needIsOpen;
       updatePriority.addEventListener("click", async () => {
         updatePriority.disabled = true;
         try {
@@ -478,6 +482,7 @@
       });
       actions.append(coordinate, priority, updatePriority);
       const searchResult = document.createElement("select");
+      searchResult.disabled = !needIsOpen || need.search_status !== "IN_PROGRESS";
       searchResult.setAttribute("aria-label", "Search outcome");
       [["FOUND", "Found"], ["NOT_FOUND", "Not found"], ["BLOCKED", "Blocked"]].forEach(([value, label]) => {
         const option = document.createElement("option");
@@ -487,9 +492,11 @@
       });
       const searchEvidence = document.createElement("input");
       searchEvidence.placeholder = "Search evidence reference";
+      searchEvidence.disabled = !needIsOpen || need.search_status !== "IN_PROGRESS";
       searchEvidence.setAttribute("aria-label", "Search evidence reference");
       const recordSearch = element("button", "button button-secondary", "Record search result");
       recordSearch.type = "button";
+      recordSearch.disabled = !needIsOpen || need.search_status !== "IN_PROGRESS";
       recordSearch.addEventListener("click", async () => {
         if (!searchEvidence.value.trim()) {
           feedback("needs-feedback", "An evidence reference is required.", "is-error");
@@ -508,9 +515,11 @@
       actions.append(searchResult, searchEvidence, recordSearch);
       const completionEvidence = document.createElement("input");
       completionEvidence.placeholder = "Completion evidence reference";
+      completionEvidence.disabled = !needIsOpen;
       completionEvidence.setAttribute("aria-label", "Completion evidence reference");
       const complete = element("button", "button button-secondary", "Complete need");
       complete.type = "button";
+      complete.disabled = !needIsOpen;
       complete.addEventListener("click", async () => {
         if (!completionEvidence.value.trim()) {
           feedback("needs-feedback", "Completion evidence reference is required.", "is-error");
