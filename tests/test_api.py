@@ -636,3 +636,33 @@ def test_store_and_pey_connections_require_primary_binding_until_multi_store_sup
     )
     assert response["statusCode"] == 400
     assert "primary_connection_id" in response["body"]
+
+
+def test_iot_connection_credentials_are_saved_as_secret_reference_only():
+    import json
+    import mesa.api as api
+    class DB:
+        def __init__(self): self.items = []
+        def put_item(self, **kwargs): self.items.append(kwargs["Item"])
+    class Secrets:
+        def __init__(self): self.value = None
+        def create_secret(self, **kwargs):
+            self.value = kwargs["SecretString"]
+            return {"ARN": "arn:aws:secretsmanager:region:account:secret:mesa/iot/primary"}
+    db, secrets = DB(), Secrets()
+    response = api.save_connection_credentials_endpoint(
+        participant_event(groups=["merchant_owners"], body=json.dumps({
+            "provider": "iot", "connection_id": "primary",
+            "webhook_url": "https://device-bridge.example.com/actuate",
+            "credentials": {"bearer_token": "iot-bearer", "device_secret": "device-signing-secret-long"},
+            "human_consent_confirmed": True,
+        })),
+        dynamodb=db, secrets_client=secrets, table_name="mesa",
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 201
+    assert body["secret_returned"] is False
+    assert "iot-bearer" not in response["body"]
+    assert "device-signing-secret-long" not in response["body"]
+    assert json.loads(secrets.value)["device_secret"] == "device-signing-secret-long"
+    assert db.items[0]["connection_status"]["S"] == "PENDING_VERIFICATION"
