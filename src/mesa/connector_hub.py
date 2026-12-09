@@ -48,8 +48,8 @@ def validate_public_https_url(value: str) -> tuple[str, str]:
     parsed = urlsplit(value.strip())
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise ConnectorError("Connector URLs must use HTTPS and include a host.")
-    if parsed.username or parsed.password or parsed.fragment:
-        raise ConnectorError("Connector URL must not include credentials or a fragment.")
+    if parsed.username or parsed.password or parsed.fragment or parsed.query:
+        raise ConnectorError("Connector URL must not include credentials, query parameters, or a fragment.")
     host = parsed.hostname.rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
         raise ConnectorError("Local and private network hosts are not allowed.")
@@ -57,17 +57,18 @@ def validate_public_https_url(value: str) -> tuple[str, str]:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
-    if address is not None and (not address.is_global or address.is_multicast or address.is_reserved):
-        raise ConnectorError("Private, reserved, and non-global IP addresses are not allowed.")
-    if address is None and (not re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)):
+    if address is not None:
+        raise ConnectorError("Connector URLs must use a public DNS name, not an IP literal.")
+    if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host)):
         raise ConnectorError("Connector host is not a valid public DNS name.")
-    port = parsed.port
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ConnectorError("Connector URL port is invalid.") from exc
     if port not in (None, 443):
         raise ConnectorError("Connector URLs may use only the standard HTTPS port.")
     path = parsed.path.rstrip("/")
     normalized = f"https://{host}{path}"
-    if parsed.query:
-        normalized += f"?{parsed.query}"
     return normalized, host
 
 
