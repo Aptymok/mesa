@@ -57,7 +57,7 @@ class MesaStack(Stack):
         table.add_global_secondary_index(
             index_name="NeedOwnerIndex",
             partition_key=dynamodb.Attribute(
-                name="owner_actor_id", type=dynamodb.AttributeType.STRING
+                name="need_owner_actor_id", type=dynamodb.AttributeType.STRING
             ),
             sort_key=dynamodb.Attribute(
                 name="created_at", type=dynamodb.AttributeType.STRING
