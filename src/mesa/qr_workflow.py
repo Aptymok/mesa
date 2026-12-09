@@ -327,7 +327,10 @@ def create_authorized_qr(
         # Explicit client-side validation and provider 4xx/429/503 responses are known failures.
         # Transport failures and 5xx remain ambiguous because the provider may have accepted the POST.
         known_failure = isinstance(exc, ValueError) or (
-            isinstance(exc, PeyApiError) and exc.status_code in (400, 429, 503)
+            isinstance(exc, PeyApiError)
+            and exc.status_code is not None
+            and 400 <= exc.status_code < 500
+            and exc.status_code != 408
         )
         failure_status = "CREATION_FAILED" if known_failure else "CREATION_UNKNOWN"
         try:
