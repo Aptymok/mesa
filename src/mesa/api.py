@@ -1001,8 +1001,9 @@ def save_connection_credentials_endpoint(
         except Exception as create_error:
             if "ResourceExistsException" not in type(create_error).__name__:
                 raise
-            secret = secrets_client.put_secret_value(SecretId=secret_name, SecretString=secret_text)
-        secret_arn = secret.get("ARN") or secret.get("VersionId")
+            secrets_client.put_secret_value(SecretId=secret_name, SecretString=secret_text)
+            secret = secrets_client.describe_secret(SecretId=secret_name)
+        secret_arn = secret.get("ARN")
         if not isinstance(secret_arn, str) or not secret_arn:
             raise RuntimeError("Secrets Manager did not return a secure reference.")
         now = datetime.now(timezone.utc).isoformat()
