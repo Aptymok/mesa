@@ -69,7 +69,7 @@ class PeyClient:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
 
-    def _request(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def _request(self, method: str, path: str, body: Mapping[str, Any] | None = None, *, extra_headers: Mapping[str, str] | None = None) -> dict[str, Any]:
         data = None if body is None else json.dumps(
             body, separators=(",", ":"), ensure_ascii=False, allow_nan=False
         ).encode("utf-8")
@@ -79,6 +79,8 @@ class PeyClient:
         }
         if data is not None:
             headers["Content-Type"] = "application/json"
+        if extra_headers:
+            headers.update(extra_headers)
         request = Request(
             f"{self._base_url}{path}",
             data=data,
@@ -180,6 +182,7 @@ class PeyClient:
                     "mesaIdempotencyKey": idempotency_key or "",
                 },
             },
+            extra_headers={"Idempotency-Key": idempotency_key} if idempotency_key else None,
         )
         qr_id = payload.get("id")
         qr_string = payload.get("qrString")
