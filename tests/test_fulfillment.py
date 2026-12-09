@@ -10,7 +10,8 @@ class DB:
                 "payment_status": {"S": "PAID"}, "accepted_transaction_id": {"S": "tx"},
                 "fulfillment_status": {"S": "RELEASE_READY"}},
             ("op", "HEAD"): {"head_hash": {"S": "genesis-hash"}, "last_event_id": {"S": "initial"}},
-            ("op", "AUTH#auth"): {"buyer_id": {"S": "buyer"}, "merchant_id": {"S": "merchant"}, "offer_id": {"S": "offer"}},
+            ("op", "AUTH#auth"): {"buyer_id": {"S": "buyer"}, "merchant_id": {"S": "merchant"}, "offer_id": {"S": "offer"},
+                "expires_at": {"S": "2027-01-01T00:00:00+00:00"}, "amount": {"S": "100"}, "currency": {"S": "MXN"}},
             ("op", "OFFER#offer"): {"merchant_id": {"S": "merchant"}, "offer_status": {"S": "CONFIRMED_BY_MERCHANT"},
                 "quantity": {"N": "2"}, "amount": {"S": "100"}, "currency": {"S": "MXN"},
                 "description": {"S": "2 shirts"}},
@@ -71,20 +72,23 @@ class Adapter:
 def actor(role, actor_id):
     return Actor(actor_id, role, datetime(2026, 12, 9, tzinfo=timezone.utc), "test", roles=frozenset({role}))
 
-def test_fulfillment_requires_executor_and_explicit_human_authorization():
+def test_fulfillment_requires_executor_and_active_persisted_authorization():
     service = FulfillmentExecutor(dynamodb=DB(), table_name="mesa")
-    with pytest.raises(FulfillmentError):
+    with pytest.raises(FulfillmentError, match="executor"):
         service.execute(operation_id="op", authorization_id="auth", actor=actor("buyer", "buyer"),
-                        adapter=Adapter(), human_authorized=True)
-    with pytest.raises(FulfillmentError):
-        service.execute(operation_id="op", authorization_id="auth", actor=actor("fulfillment_executor", "worker"),
-                        adapter=Adapter(), human_authorized=False)
+                        adapter=Adapter())
+    revoked_db = DB()
+    revoked_db.items[("op", "AUTH_REVOCATION#auth")] = {"revoked_at": {"S": "2026-12-09T00:00:00+00:00"}}
+    with pytest.raises(FulfillmentError, match="revoked"):
+        FulfillmentExecutor(dynamodb=revoked_db, table_name="mesa").execute(
+            operation_id="op", authorization_id="auth", actor=actor("fulfillment_executor", "worker"),
+            adapter=Adapter())
 
 def test_fulfillment_intent_is_idempotent_and_provider_observation_is_recorded():
     db = DB()
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     result = service.execute(operation_id="op", authorization_id="auth",
-        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("SUBMITTED"), human_authorized=True)
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("SUBMITTED"))
     assert result["provider_status"] == "SUBMITTED"
     with pytest.raises(FulfillmentError, match="reconcile"):
         service.execute(operation_id="op", authorization_id="auth",
