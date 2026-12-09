@@ -27,6 +27,8 @@ def sanitize_trace(value: Any, *, key: str = "") -> Any:
     """Return JSON-safe trace data with credential-like values redacted."""
     if _SECRET_KEY.search(key):
         return "[REDACTED]"
+    if _CONTACT_KEY.search(key):
+        return "[REDACTED_CONTACT]"
     if isinstance(value, Mapping):
         return {str(k): sanitize_trace(v, key=str(k)) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
