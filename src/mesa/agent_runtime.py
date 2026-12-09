@@ -324,6 +324,7 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
     """Persist run, executions, handoffs and chain event in one DynamoDB transaction."""
     from mesa.contracts import EpistemicStatus, OperationEvent
     from mesa.event_log import calculate_event_hash
+    from mesa.reality_controls import sanitize_trace
     if not operation_id.strip():
         raise AgentRuntimeError("operation_id is required for durable agent provenance.")
     if len(run.executions) > 12 or len(run.handoffs) > 8:
@@ -338,19 +339,28 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
     if instant.tzinfo is None or instant.utcoffset() is None:
         raise AgentRuntimeError("Agent run timestamp must include a timezone.")
     at = instant.astimezone(timezone.utc).isoformat()
+    safe_executions = [{
+        "item": item,
+        "prompt": sanitize_trace(item.prompt_snapshot),
+        "response": sanitize_trace(item.response_snapshot),
+        "output": sanitize_trace(dict(item.output)),
+    } for item in run.executions]
     summary = {
         "run_id": run.run_id, "status": run.status,
         "executions": [{
-            "execution_id": item.execution_id, "agent_id": item.agent_id,
-            "status": item.status, "attempt": item.attempt,
-            "provider": item.provider, "model": item.model,
-            "model_version": item.model_version, "prompt_sha256": item.prompt_sha256,
-            "response_sha256": item.response_sha256, "error_code": item.error_code,
-        } for item in run.executions],
+            "execution_id": item["item"].execution_id, "agent_id": item["item"].agent_id,
+            "status": item["item"].status, "attempt": item["item"].attempt,
+            "provider": item["item"].provider, "model": item["item"].model,
+            "model_version": item["item"].model_version,
+            "prompt_sha256": hashlib.sha256(str(item["prompt"]).encode("utf-8")).hexdigest(),
+            "response_sha256": hashlib.sha256(str(item["response"]).encode("utf-8")).hexdigest(),
+            "error_code": item["item"].error_code,
+        } for item in safe_executions],
         "handoffs": [{
-            "from_agent": item.from_agent, "to_agent": item.to_agent, "reason": item.reason,
+            "from_agent": item.from_agent, "to_agent": item.to_agent,
+            "reason": sanitize_trace(item.reason),
         } for item in run.handoffs],
-        "blockers": list(run.blockers),
+        "blockers": sanitize_trace(list(run.blockers)),
     }
     event = OperationEvent(
         operation_id=operation_id, event_type="AGENT_RUN_RECORDED",
@@ -394,9 +404,11 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
             "agent_id": {"S": item.agent_id}, "status": {"S": item.status},
             "attempt": {"N": str(item.attempt)}, "provider": {"S": item.provider},
             "model": {"S": item.model}, "model_version": {"S": item.model_version},
-            "prompt_sha256": {"S": item.prompt_sha256}, "response_sha256": {"S": item.response_sha256},
-            "prompt_snapshot": {"S": item.prompt_snapshot}, "response_snapshot": {"S": item.response_snapshot},
-            "output_json": {"S": json.dumps(dict(item.output), sort_keys=True, ensure_ascii=False)},
+            "prompt_sha256": {"S": hashlib.sha256(str(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["prompt"]).encode("utf-8")).hexdigest()},
+            "response_sha256": {"S": hashlib.sha256(str(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["response"]).encode("utf-8")).hexdigest()},
+            "prompt_snapshot": {"S": str(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["prompt"])},
+            "response_snapshot": {"S": str(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["response"])},
+            "output_json": {"S": json.dumps(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["output"], sort_keys=True, ensure_ascii=False)},
             "error_code": {"S": item.error_code or ""}, "executed_at": {"S": item.executed_at or at},
             "epistemic_status": {"S": "INFERRED"},
         }
