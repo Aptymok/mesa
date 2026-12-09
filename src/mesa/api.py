@@ -21,6 +21,7 @@ from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_ag
 from mesa.operation_state import TransitionRejected, transition_operation_state
 from mesa.evidence_vault import EvidenceVault, EvidenceVaultError
 from mesa.fulfillment import FulfillmentExecutor, FulfillmentError
+from mesa.connector_hub import ConnectorHub, ConnectorError, discover_connector_url
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
@@ -835,6 +836,70 @@ def create_catalog_assessment_endpoint(
         return _response(502, {"error": "catalog_assessment_not_completed"})
 
 
+def discover_connector_endpoint(event: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict) or not isinstance(payload.get("url"), str):
+        return _response(400, {"error": "connector_url_required"})
+    try:
+        candidate = discover_connector_url(payload["url"])
+    except ConnectorError as exc:
+        return _response(400, {"error": "connector_url_rejected", "detail": str(exc)})
+    return _response(200, {
+        "normalized_url": candidate.normalized_url,
+        "host": candidate.host,
+        "provider_hint": candidate.provider_hint,
+        "required_setup": list(candidate.required_setup),
+        "discovery_status": candidate.discovery_status,
+        "connection_created": False,
+        "credentials_accessed": False,
+    })
+
+
+def register_mcp_server_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    scopes = payload.get("scopes")
+    if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
+        return _response(400, {"error": "connector_scopes_required"})
+    server_name = payload.get("server_name")
+    server_url = payload.get("server_url")
+    consent = payload.get("human_consent_confirmed")
+    secret_reference = f"secretsmanager:mesa/mcp/{actor.actor_id}/{str(server_name or 'unnamed')}"
+    try:
+        result = ConnectorHub(client=dynamodb, table_name=table_name).register_mcp_server(
+            owner_id=actor.actor_id, actor_id=actor.actor_id,
+            server_name=server_name, server_url=server_url, scopes=tuple(scopes),
+            human_consent_confirmed=consent is True, secret_reference=secret_reference,
+        )
+    except ConnectorError as exc:
+        return _response(409, {"error": "mcp_registration_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "mcp_registration_not_durably_completed"})
+    return _response(201, {
+        **result, "protocol_handshake": "NOT_PERFORMED",
+        "tool_execution_authorized": False,
+    })
+
+
 def confirm_operation_fulfillment_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
 ) -> dict[str, Any]:
@@ -1279,6 +1344,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/discover" or resource == "/connectors/discover"):
+        return discover_connector_endpoint(event)
+
+    if method == "POST" and (path == "/connectors/mcp" or resource == "/connectors/mcp"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "connector_registry_not_configured"})
+        return register_mcp_server_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (
         resource == "/operations/{operationId}/fulfillment/{fulfillmentId}/confirm"
