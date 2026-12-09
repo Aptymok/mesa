@@ -1099,6 +1099,8 @@ def save_connection_credentials_endpoint(
         return _response(400, {"error": "unsupported_connection_provider"})
     if not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
         return _response(400, {"error": "connection_id_invalid"})
+    if provider in {"shopify", "woocommerce", "pey"} and connection_id != "primary":
+        return _response(400, {"error": "this_provider_requires_primary_connection_id"})
     if not isinstance(credentials, dict) or not credentials:
         return _response(400, {"error": "credentials_object_required"})
     if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k) or not isinstance(v, str) or not v.strip() for k, v in credentials.items()):
