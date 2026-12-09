@@ -763,6 +763,23 @@ def create_catalog_assessment_endpoint(
         if not all(isinstance(value, str) and value for value in (buyer_id, item_query, quantity_text, currency)):
             return _response(409, {"error": "persisted_buyer_request_incomplete"})
 
+        connector_partition = f"CONNECTOR#{actor.actor_id}"
+        connector_response = dynamodb.query(
+            TableName=table_name,
+            KeyConditionExpression="operation_id = :connector_partition",
+            ExpressionAttributeValues={":connector_partition": {"S": connector_partition}},
+            ConsistentRead=True,
+        )
+        store_connector = next((
+            item for item in connector_response.get("Items", [])
+            if item.get("connector_type", {}).get("S") == "MERCHANT_STORE"
+            and item.get("merchant_id", {}).get("S") == merchant_id
+        ), None)
+        if not store_connector:
+            return _response(409, {"error": "merchant_store_registration_required"})
+        if store_connector.get("status", {}).get("S") != "PENDING_CREDENTIAL_VERIFICATION":
+            return _response(409, {"error": "merchant_store_connector_not_in_expected_state"})
+
         secret_response = secrets_client.get_secret_value(
             SecretId=f"mesa/merchants/{merchant_id}/store-connection"
         )
@@ -778,6 +795,9 @@ def create_catalog_assessment_endpoint(
         from mesa.catalog_workflow import BuyerRequest, run_catalog_assessment
 
         provider = connection.get("provider")
+        registered_platform = store_connector.get("platform", {}).get("S")
+        if provider != registered_platform:
+            return _response(409, {"error": "merchant_store_platform_does_not_match_registration"})
         if provider == "shopify":
             provider_client = ShopifyAdminClient(
                 shop_domain=connection.get("shop_domain"),
