@@ -1,0 +1,77 @@
+import pytest
+from mesa.connector_hub import (
+    ConnectorError, ConnectorHub, MCPTool, discover_connector_url, validate_public_https_url,
+)
+
+def test_url_discovery_is_metadata_only_and_detects_shopify():
+    candidate = discover_connector_url("https://store-1.myshopify.com/admin")
+    assert candidate.provider_hint == "shopify"
+    assert candidate.discovery_status == "METADATA_ONLY"
+    assert "shopify_admin_api_token" in candidate.required_setup
+
+@pytest.mark.parametrize("url", [
+    "http://example.com", "https://localhost", "https://127.0.0.1",
+    "https://10.0.0.4", "https://169.254.169.254/latest/meta-data",
+    "https://user:pass@example.com", "https://example.com:8443",
+])
+def test_unsafe_or_non_https_urls_are_rejected(url):
+    with pytest.raises(ConnectorError):
+        validate_public_https_url(url)
+
+def test_public_https_url_is_normalized():
+    normalized, host = validate_public_https_url("https://EXAMPLE.com/path/")
+    assert normalized == "https://example.com/path"
+    assert host == "example.com"
+
+class MemoryDynamo:
+    def __init__(self):
+        self.items = {}
+    def put_item(self, **kwargs):
+        item = kwargs["Item"]
+        key = (item["operation_id"]["S"], item["record_key"]["S"])
+        if key in self.items:
+            raise RuntimeError("conditional conflict")
+        self.items[key] = item
+    def get_item(self, **kwargs):
+        key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
+        return {"Item": self.items.get(key)}
+    def update_item(self, **kwargs):
+        key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
+        item = self.items[key]
+        item["status"] = kwargs["ExpressionAttributeValues"][":status"]
+
+def test_mcp_registration_requires_owner_consent_and_secret_reference():
+    hub = ConnectorHub(client=MemoryDynamo(), table_name="mesa")
+    with pytest.raises(ConnectorError):
+        hub.register_mcp_server(owner_id="owner", actor_id="intruder", server_name="x",
+            server_url="https://mcp.example.com", scopes=("catalog.read",),
+            human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/x")
+    with pytest.raises(ConnectorError):
+        hub.register_mcp_server(owner_id="owner", actor_id="owner", server_name="x",
+            server_url="https://mcp.example.com", scopes=("admin.*",),
+            human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/x")
+
+def test_mcp_tools_are_registered_but_never_authorized_to_execute():
+    db = MemoryDynamo()
+    hub = ConnectorHub(client=db, table_name="mesa")
+    registered = hub.register_mcp_server(owner_id="owner", actor_id="owner", server_name="supplier",
+        server_url="https://mcp.example.com", scopes=("catalog.read",),
+        human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/supplier")
+    tool = MCPTool("search_catalog", "Search product catalog", {"type": "object", "properties": {}},
+                   ("catalog.read",))
+    result = hub.register_discovered_tools(owner_id="owner", connector_id=registered["connector_id"],
+                                             tools=(tool,))
+    assert result["tools_discovered"] == 1
+    assert result["execution_authorized"] is False
+    stored = db.items[("CONNECTOR#owner", f"MCP_TOOL#{registered['connector_id']}#search_catalog")]
+    assert stored["execution_status"]["S"] == "NOT_AUTHORIZED"
+
+def test_mcp_tool_cannot_expand_server_scopes():
+    db = MemoryDynamo()
+    hub = ConnectorHub(client=db, table_name="mesa")
+    registered = hub.register_mcp_server(owner_id="owner", actor_id="owner", server_name="supplier",
+        server_url="https://mcp.example.com", scopes=("catalog.read",),
+        human_consent_confirmed=True, secret_reference="secretsmanager:mesa/mcp/supplier")
+    tool = MCPTool("place_order", "Place order", {"type": "object"}, ("orders.create",))
+    with pytest.raises(ConnectorError):
+        hub.register_discovered_tools(owner_id="owner", connector_id=registered["connector_id"], tools=(tool,))
