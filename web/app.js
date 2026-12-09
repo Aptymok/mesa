@@ -354,6 +354,22 @@
         if (!grouped.has(key)) grouped.set(key, []);
         grouped.get(key).push(execution);
       });
+      if (Array.isArray(data.agent_handoffs) && data.agent_handoffs.length) {
+        const handoffs = element("details", "agent-passport-card");
+        handoffs.append(element("summary", "", "Agent handoffs · " + data.agent_handoffs.length));
+        data.agent_handoffs.forEach((handoff) => {
+          handoffs.append(element("p", "need-meta", (handoff.from_agent || "Unknown") + " → " + (handoff.to_agent || "Unknown") + " · " + (handoff.created_at || "Timestamp not reported") + " · " + (handoff.reason || "Reason not reported")));
+        });
+        root.append(handoffs);
+      }
+      if (Array.isArray(data.agent_runs) && data.agent_runs.length) {
+        const runs = element("details", "agent-passport-card");
+        runs.append(element("summary", "", "Agent run records · " + data.agent_runs.length));
+        data.agent_runs.forEach((run) => {
+          runs.append(element("p", "need-meta", run.run_id + " · " + run.status + " · initiated by " + (run.initiated_by_role || "role not reported") + " · " + (run.recorded_at || "timestamp not reported")));
+        });
+        root.append(runs);
+      }
       grouped.forEach((executions, agentId) => {
         const card = element("details", "agent-passport-card");
         const latest = executions[executions.length - 1];
@@ -364,8 +380,10 @@
           block.append(element("p", "need-meta", "Model · " + [execution.provider, execution.model, execution.model_version].filter(Boolean).join(" / ")));
           block.append(element("p", "need-meta", "Executed · " + (execution.executed_at || "Timestamp not reported") + " · Run · " + (execution.run_id || "Not reported")));
           block.append(element("p", "need-meta", "Prompt SHA-256 · " + (execution.prompt_sha256 || "Not reported") + " · Response SHA-256 · " + (execution.response_sha256 || "Not reported")));
-          if (execution.prompt_snapshot) block.append(element("pre", "agent-snapshot", execution.prompt_snapshot));
-          if (execution.output_json) block.append(element("pre", "agent-snapshot", execution.output_json));
+          if (execution.prompt_snapshot) block.append(element("pre", "agent-snapshot", "Observed inputs / prompt snapshot\\n" + execution.prompt_snapshot));
+          if (execution.response_snapshot) block.append(element("pre", "agent-snapshot", "Model response snapshot\\n" + execution.response_snapshot));
+          if (execution.output_json) block.append(element("pre", "agent-snapshot", "Structured output\\n" + execution.output_json));
+          block.append(element("p", "need-meta", "Tool / MCP calls · NOT_REPORTED_BY_CURRENT_RUNTIME · no tool execution is asserted by this record."));
           card.append(block);
         });
         root.append(card);
