@@ -439,6 +439,17 @@ def build_operation_passport(
             if value:
                 intent_fields[field] = value
 
+    store_observations = []
+    for event in event_chain:
+        store = event.get("payload", {}).get("store")
+        if isinstance(store, Mapping):
+            store_observations.append({
+                **sanitize_trace(store),
+                "observed_at": event.get("occurred_at"),
+                "source_event_id": event.get("event_id"),
+                "epistemic_status": event.get("epistemic_status", "NOT_REPORTED"),
+            })
+
     diagnostics = completeness_diagnostics(
         event_chain,
         operation_status=state_fields.get("operation_status"),
@@ -451,6 +462,7 @@ def build_operation_passport(
         "event_chain_status": chain_status,
         "completeness_diagnostics": diagnostics,
         "access_audit": sorted(access_audit_records, key=lambda value: value["occurred_at"]),
+        "store_observations": store_observations,
         "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
         "buyer_authorizations": buyer_authorizations,
