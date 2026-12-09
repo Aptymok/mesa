@@ -97,7 +97,39 @@
     updateActionAvailability();
   }
 
+  function assignedRoles() {
+    try {
+      if (session && typeof session.getActor === "function") {
+        const actor = session.getActor();
+        if (actor && Array.isArray(actor.roles)) return actor.roles.filter((role) => ["buyer", "merchant_owner"].includes(role));
+      }
+      if (!idToken) return [];
+      const encoded = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      const claims = JSON.parse(atob(encoded + "=".repeat((4 - encoded.length % 4) % 4)));
+      const groups = claims["cognito:groups"] || [];
+      return ["buyer", "merchant_owner"].filter((role) =>
+        groups.includes(role === "buyer" ? "buyers" : "merchant_owners")
+      );
+    } catch { return []; }
+  }
+
+  function refreshActingAsControl() {
+    const roles = assignedRoles();
+    const wrap = byId("acting-as-wrap");
+    const select = byId("acting-as");
+    if (!wrap || !select) return;
+    wrap.hidden = roles.length < 2;
+    select.replaceChildren();
+    roles.forEach((role) => {
+      const option = document.createElement("option");
+      option.value = role;
+      option.textContent = role === "buyer" ? "Buyer" : "Merchant owner";
+      select.append(option);
+    });
+  }
+
   function updateActionAvailability() {
+    refreshActingAsControl();
     const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
     byId("load-passport").disabled = !ready;
@@ -282,6 +314,7 @@
       unit: String(form.get("unit") || "").trim(),
       currency: String(form.get("currency") || "MXN"),
       criticality: String(form.get("criticality") || "YELLOW"),
+      acting_as: (assignedRoles().length ? (assignedRoles().length > 1 ? byId("acting-as").value : assignedRoles()[0]) : undefined),
       maximum_unit_price: String(form.get("maximum_unit_price") || "").trim() || undefined
     };
     if (!payload.description || !payload.unit || !Number.isInteger(payload.quantity) || payload.quantity < 1 || payload.quantity > 100000) {
