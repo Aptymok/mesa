@@ -20,6 +20,7 @@ from mesa.contracts import Actor, Offer, PaymentAuthorization
 from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
 from mesa.operation_state import TransitionRejected, transition_operation_state
 from mesa.evidence_vault import EvidenceVault, EvidenceVaultError
+from mesa.fulfillment import FulfillmentExecutor, FulfillmentError
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
@@ -834,6 +835,50 @@ def create_catalog_assessment_endpoint(
         return _response(502, {"error": "catalog_assessment_not_completed"})
 
 
+def confirm_operation_fulfillment_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        buyer = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_buyer_required"})
+    if not buyer.has_role("buyer"):
+        return _response(403, {"error": "buyer_role_required"})
+    params = event.get("pathParameters")
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    fulfillment_id = params.get("fulfillmentId") if isinstance(params, dict) else None
+    if not all(isinstance(value, str) and value for value in (operation_id, fulfillment_id)):
+        return _response(400, {"error": "operation_and_fulfillment_ids_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    evidence_reference = payload.get("evidence_reference") if isinstance(payload, dict) else None
+    if not isinstance(evidence_reference, str) or not evidence_reference.strip():
+        return _response(400, {"error": "buyer_evidence_reference_required"})
+    service = FulfillmentExecutor(dynamodb=dynamodb, table_name=table_name)
+    try:
+        confirmation = service.confirm_buyer_delivery(
+            operation_id=operation_id, fulfillment_id=fulfillment_id,
+            buyer=buyer, evidence_reference=evidence_reference,
+        )
+        now = datetime.now(timezone.utc)
+        executor = Actor(
+            actor_id="mesa-fulfillment-completion", role="fulfillment_executor",
+            verified_at=now, contact_reference="buyer-confirmed-evidence",
+            identity_provider="internal:mesa", roles=frozenset({"fulfillment_executor"}),
+        )
+        completed = service.complete_operation(
+            operation_id=operation_id, fulfillment_id=fulfillment_id, actor=executor,
+        )
+    except FulfillmentError as exc:
+        return _response(409, {"error": "fulfillment_confirmation_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(500, {"error": "fulfillment_completion_not_durably_recorded"})
+    return _response(200, {**confirmation, **completed})
+
+
 def store_operation_evidence_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, object_store: Any,
     table_name: str, bucket_name: str,
@@ -1234,6 +1279,20 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/fulfillment/{fulfillmentId}/confirm"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/confirm"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "fulfillment_store_not_configured"})
+        return confirm_operation_fulfillment_endpoint(
+            event, dynamodb=dynamodb, table_name=table_name,
+        )
 
     if method == "POST" and (
         resource == "/operations/{operationId}/evidence"
