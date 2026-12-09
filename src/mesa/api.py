@@ -916,6 +916,91 @@ def register_mcp_server_endpoint(
     })
 
 
+def save_connection_credentials_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    """Store participant-supplied integration credentials in Secrets Manager only."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner") or not actor.organization_id:
+        return _response(403, {"error": "verified_merchant_owner_required"})
+    body = event.get("body")
+    try:
+        payload = json.loads(body) if isinstance(body, str) and body else {}
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    provider = payload.get("provider")
+    connection_id = payload.get("connection_id", "primary")
+    credentials = payload.get("credentials")
+    if provider not in {"shopify", "woocommerce", "pey", "mcp"}:
+        return _response(400, {"error": "unsupported_connection_provider"})
+    if not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
+        return _response(400, {"error": "connection_id_invalid"})
+    if not isinstance(credentials, dict) or not credentials:
+        return _response(400, {"error": "credentials_object_required"})
+    if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k) or not isinstance(v, str) or not v.strip() for k, v in credentials.items()):
+        return _response(400, {"error": "credential_fields_must_be_nonempty_strings"})
+    secret_text = json.dumps(credentials, separators=(",", ":"), ensure_ascii=False)
+    if len(secret_text.encode("utf-8")) > 64000:
+        return _response(413, {"error": "credentials_payload_too_large"})
+    if payload.get("human_consent_confirmed") is not True:
+        return _response(400, {"error": "explicit_human_consent_required"})
+    store_url = payload.get("store_url")
+    if provider in {"shopify", "woocommerce"}:
+        if not isinstance(store_url, str) or not store_url.startswith("https://"):
+            return _response(400, {"error": "https_store_url_required"})
+        try:
+            discovered = discover_connector_url(store_url)
+        except ConnectorError as exc:
+            return _response(400, {"error": "store_url_rejected", "detail": str(exc)})
+        if discovered.provider_hint != provider:
+            return _response(400, {"error": "store_provider_mismatch"})
+    secret_name = f"mesa/merchants/{actor.organization_id}/{provider}/{connection_id}"
+    try:
+        try:
+            secret = secrets_client.create_secret(
+                Name=secret_name, SecretString=secret_text,
+                Description="MESA participant connection credential; owner-scoped.",
+                Tags=[{"Key": "mesa-owner", "Value": actor.organization_id}, {"Key": "mesa-provider", "Value": provider}],
+            )
+        except Exception as create_error:
+            if "ResourceExistsException" not in type(create_error).__name__:
+                raise
+            secret = secrets_client.put_secret_value(SecretId=secret_name, SecretString=secret_text)
+        secret_arn = secret.get("ARN") or secret.get("VersionId")
+        if not isinstance(secret_arn, str) or not secret_arn:
+            raise RuntimeError("Secrets Manager did not return a secure reference.")
+        now = datetime.now(timezone.utc).isoformat()
+        dynamodb.put_item(
+            TableName=table_name,
+            Item={
+                "operation_id": {"S": f"CONNECTOR#{actor.actor_id}"},
+                "record_key": {"S": f"CONNECTION#{provider}#{connection_id}"},
+                "owner_actor_id": {"S": actor.actor_id},
+                "merchant_id": {"S": actor.organization_id},
+                "provider": {"S": provider},
+                "connection_id": {"S": connection_id},
+                "secret_reference": {"S": secret_arn},
+                "connection_status": {"S": "PENDING_VERIFICATION"},
+                "created_at": {"S": now},
+                "human_consent_confirmed": {"BOOL": True},
+            },
+        )
+    except Exception:
+        return _response(500, {"error": "connection_credentials_not_durably_saved"})
+    return _response(201, {
+        "provider": provider, "connection_id": connection_id,
+        "connection_status": "PENDING_VERIFICATION",
+        "secret_reference": secret_arn,
+        "secret_returned": False,
+        "verification_performed": False,
+    })
+
+
 def register_store_connector_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
 ) -> dict[str, Any]:
@@ -1449,6 +1534,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/credentials" or resource == "/connectors/credentials"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "connection_settings_not_configured"})
+        return save_connection_credentials_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name,
+        )
 
     if method == "POST" and (path == "/connectors/discover" or resource == "/connectors/discover"):
         return discover_connector_endpoint(event)
