@@ -413,3 +413,11 @@ def test_catalog_assessment_requires_registered_store_before_secret_access(monke
     )
     assert response["statusCode"] == 409
     assert json.loads(response["body"])["error"] == "merchant_store_registration_required"
+
+
+def test_api_responses_include_cors_headers_for_browser_clients():
+    from mesa.api import _response
+    response = _response(200, {"status": "ok"})
+    assert response["headers"]["access-control-allow-origin"] == "*"
+    assert response["headers"]["vary"] == "Origin"
+    assert response["headers"]["cache-control"] == "no-store"
