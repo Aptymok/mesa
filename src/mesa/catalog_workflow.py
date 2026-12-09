@@ -430,6 +430,15 @@ def run_catalog_assessment(
         EpistemicStatus.OBSERVED,
         f"{catalog.provider}:{catalog.store_reference}",
         {
+            "store": {
+                "merchant_id": merchant_id,
+                "store_url": (f"https://{provider_client.shop_domain}" if provider_name == "shopify"
+                              else provider_client.store_url),
+                "store_id": "NOT_REPORTED_BY_PROVIDER",
+                "platform": provider_name,
+                "api_version": getattr(provider_client, "api_version", "woocommerce-rest-v3"
+                                       if provider_name == "woocommerce" else "NOT_REPORTED"),
+            },
             "total_matching_items": len(matching_items),
             "persisted_item_count": len(persisted_items),
             "truncated": len(persisted_items) < len(matching_items),
