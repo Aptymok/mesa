@@ -7,6 +7,7 @@ This document records the implemented contracts separately from live integration
 - `POST /v1/needs` records a human declaration. For a buyer with a declared currency, the same DynamoDB transaction creates the linked operation, its initial REQUEST_CREATED event, its RESEARCH_STARTED event, and both event-chain heads. The operation enters IN_RESEARCH; merchant catalog observations and offers can then use the existing operation lifecycle.
 - `GET /v1/needs` queries the authenticated owner through `NeedOwnerIndex`. It does not list other participants' needs.
 - `PATCH /v1/needs/{needId}/criticality` records the new priority and lane: RED = urgent ten-minute search window, ORANGE = expedited, YELLOW = scheduled. Only RED currently has a timed deadline monitor; no unconfigured ORANGE/YELLOW duration is invented.
+- `GET /v1/needs/{needId}/passport` reconstructs the owner-only need event chain, agent runs and agent executions.
 - `POST /v1/needs/{needId}/coordinate` runs the existing multi-agent runtime against the need and its linked operation passport. It supplies only persisted catalog observations, merchant offers, authorizations, payment observations and fulfillment receipts. Agent output is persisted against the need's existing `NEED_HEAD` chain. The runtime cannot create supplier facts, merchant offers, buyer authorizations, payments or fulfillment.
 - `POST /v1/needs/{needId}/search-result` and `POST /v1/needs/{needId}/completion` remain human-attested operations. A reference string is recorded as a declaration; it is not represented as independently verified evidence unless an evidence-vault record is separately present.
 
@@ -35,7 +36,7 @@ The runtime registers twelve agents: coordinator, request analyst, catalog resea
 
 The model gateway is provider-neutral and currently implements an OpenAI-compatible HTTP contract. Credentials are injected from Secrets Manager; no key is committed to the repository. Expected secret name: `mesa/model-gateway/credentials`. Its JSON fields are `endpoint`, `model`, and `api_key`.
 
-Authenticated route: `POST /v1/operations/{operationId}/agent-runs`.
+Authenticated routes: `POST /v1/operations/{operationId}/agent-runs` and `POST /v1/needs/{needId}/coordinate`.
 
 Each run stores the authenticated initiating actor and role, agent identifier/version/responsibility, model/provider/version, sanitized prompt and response snapshots, hashes, output, errors, handoffs, and a hash-chained `AGENT_RUN_RECORDED` event. Agent output is a recommendation/work product only. It cannot authorize a payment, create an order, reserve inventory, or complete fulfillment.
 
