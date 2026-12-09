@@ -270,3 +270,38 @@ def test_agent_run_endpoint_injects_gateway_secret_and_persists_provenance(monke
     assert body["event_hash"] == "event-hash"
     assert body["authority_granted"] is False
     assert body["payment_authorized"] is False
+
+
+def test_fulfillment_completion_requires_buyer_and_buyer_evidence(monkeypatch):
+    import json
+    import mesa.api as api
+    observed = {}
+    class Executor:
+        def __init__(self, **kwargs): observed["table_name"] = kwargs["table_name"]
+        def confirm_buyer_delivery(self, **kwargs):
+            observed["confirmation"] = kwargs
+            return {"verification_status": "VERIFIED"}
+        def complete_operation(self, **kwargs):
+            observed["completion"] = kwargs
+            return {"operation_status": "COMPLETED", "event_hash": "completion-hash"}
+    monkeypatch.setattr(api, "FulfillmentExecutor", Executor)
+    event = participant_event(groups=["buyers"])
+    event["pathParameters"] = {"operationId": "op-1", "fulfillmentId": "ful-1"}
+    event["body"] = json.dumps({"evidence_reference": "evidence-1"})
+    response = api.confirm_operation_fulfillment_endpoint(event, dynamodb=object(), table_name="mesa")
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["operation_status"] == "COMPLETED"
+    assert observed["confirmation"]["evidence_reference"] == "evidence-1"
+    assert observed["completion"]["fulfillment_id"] == "ful-1"
+
+def test_fulfillment_completion_rejects_merchant_owner(monkeypatch):
+    import mesa.api as api
+    class NoInstantiate:
+        def __init__(self, **kwargs):
+            raise AssertionError("Non-buyers must be rejected before fulfillment access.")
+    monkeypatch.setattr(api, "FulfillmentExecutor", NoInstantiate)
+    event = participant_event(groups=["merchant_owners"])
+    event["pathParameters"] = {"operationId": "op-1", "fulfillmentId": "ful-1"}
+    response = api.confirm_operation_fulfillment_endpoint(event, dynamodb=object(), table_name="mesa")
+    assert response["statusCode"] == 403
