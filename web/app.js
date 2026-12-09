@@ -676,6 +676,24 @@
       card.append(element("p", "need-meta", "Status · " + connection.connection_status));
       card.append(element("p", "need-meta", "Secure reference · " + (connection.secret_reference || "Not reported")));
       card.append(element("p", "need-meta", "Saved · " + (connection.created_at || "Not reported")));
+      if (connection.connection_status !== "REVOKED") {
+        const revoke = element("button", "button button-secondary", "Revoke connection");
+        revoke.type = "button";
+        revoke.addEventListener("click", async () => {
+          revoke.disabled = true;
+          try {
+            await requestJson("/connectors/revoke", { method: "POST", body: JSON.stringify({
+              provider: connection.provider, connection_id: connection.connection_id
+            }) });
+            feedback("settings-feedback", "Connection revoked. Its credentials remain in the vault but the registered connector is disabled.", "is-success");
+            await refreshConnections();
+          } catch (error) {
+            feedback("settings-feedback", error.message, "is-error");
+            revoke.disabled = false;
+          }
+        });
+        card.append(revoke);
+      }
       root.append(card);
     });
   }
@@ -698,6 +716,8 @@
     const payload = {
       provider, connection_id: byId("connection-id").value.trim(),
       store_url: byId("connection-store-url").value.trim(),
+      server_url: byId("connection-server-url").value.trim(),
+      scopes: ["catalog.read"],
       credentials, human_consent_confirmed: byId("connection-consent").checked
     };
     const button = byId("save-connection"); button.disabled = true;
