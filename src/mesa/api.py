@@ -782,8 +782,11 @@ def create_catalog_assessment_endpoint(
         if store_connector.get("status", {}).get("S") != "PENDING_CREDENTIAL_VERIFICATION":
             return _response(409, {"error": "merchant_store_connector_not_in_expected_state"})
 
+        registered_secret_reference = store_connector.get("secret_reference", {}).get("S", "")
+        if not registered_secret_reference.startswith("secretsmanager:"):
+            return _response(409, {"error": "merchant_store_secret_reference_invalid"})
         secret_response = secrets_client.get_secret_value(
-            SecretId=f"mesa/merchants/{merchant_id}/store-connection"
+            SecretId=registered_secret_reference.removeprefix("secretsmanager:")
         )
         secret_text = secret_response.get("SecretString")
         if not isinstance(secret_text, str) or not secret_text:
@@ -975,12 +978,11 @@ def save_connection_credentials_endpoint(
         return _response(400, {"error": "credentials_object_required"})
     if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", k) or not isinstance(v, str) or not v.strip() for k, v in credentials.items()):
         return _response(400, {"error": "credential_fields_must_be_nonempty_strings"})
-    secret_text = json.dumps(credentials, separators=(",", ":"), ensure_ascii=False)
-    if len(secret_text.encode("utf-8")) > 64000:
-        return _response(413, {"error": "credentials_payload_too_large"})
     if payload.get("human_consent_confirmed") is not True:
         return _response(400, {"error": "explicit_human_consent_required"})
     store_url = payload.get("store_url")
+    discovered = None
+    stored_credentials = dict(credentials)
     if provider in {"shopify", "woocommerce"}:
         if not isinstance(store_url, str) or not store_url.startswith("https://"):
             return _response(400, {"error": "https_store_url_required"})
@@ -990,7 +992,26 @@ def save_connection_credentials_endpoint(
             return _response(400, {"error": "store_url_rejected", "detail": str(exc)})
         if discovered.provider_hint != provider:
             return _response(400, {"error": "store_provider_mismatch"})
-    secret_name = f"mesa/merchants/{actor.organization_id}/{provider}/{connection_id}"
+        if provider == "shopify":
+            access_token = credentials.get("access_token") or credentials.get("api_key")
+            if not isinstance(access_token, str) or not access_token.strip():
+                return _response(400, {"error": "shopify_access_token_required"})
+            stored_credentials = {"provider": "shopify", "shop_domain": discovered.host, "access_token": access_token}
+        else:
+            consumer_key = credentials.get("consumer_key") or credentials.get("api_key")
+            consumer_secret = credentials.get("consumer_secret") or credentials.get("api_secret")
+            if not consumer_key or not consumer_secret:
+                return _response(400, {"error": "woocommerce_consumer_key_and_secret_required"})
+            stored_credentials = {"provider": "woocommerce", "store_url": discovered.normalized_url,
+                                  "consumer_key": consumer_key, "consumer_secret": consumer_secret}
+    if provider == "mcp" and not isinstance(payload.get("server_url"), str):
+        return _response(400, {"error": "mcp_server_url_required"})
+    secret_text = json.dumps(stored_credentials, separators=(",", ":"), ensure_ascii=False)
+    if len(secret_text.encode("utf-8")) > 64000:
+        return _response(413, {"error": "credentials_payload_too_large"})
+    secret_name = (f"mesa/merchants/{actor.organization_id}/store-connection"
+                   if provider in {"shopify", "woocommerce"}
+                   else f"mesa/merchants/{actor.organization_id}/{provider}/{connection_id}")
     try:
         try:
             secret = secrets_client.create_secret(
@@ -1006,6 +1027,25 @@ def save_connection_credentials_endpoint(
         secret_arn = secret.get("ARN")
         if not isinstance(secret_arn, str) or not secret_arn:
             raise RuntimeError("Secrets Manager did not return a secure reference.")
+        secret_reference = f"secretsmanager:{secret_name}"
+        if provider in {"shopify", "woocommerce"}:
+            scopes = payload.get("scopes", ["catalog.read"])
+            if not isinstance(scopes, list) or any(not isinstance(scope, str) for scope in scopes):
+                raise ValueError("Store scopes must be a list of strings.")
+            ConnectorHub(client=dynamodb, table_name=table_name).register_store_connector(
+                owner_actor_id=actor.actor_id, merchant_id=actor.organization_id,
+                actor_id=actor.actor_id, store_url=discovered.normalized_url,
+                scopes=tuple(scopes), human_consent_confirmed=True,
+                secret_reference=secret_reference,
+            )
+        elif provider == "mcp":
+            scopes = payload.get("scopes", [])
+            ConnectorHub(client=dynamodb, table_name=table_name).register_mcp_server(
+                owner_id=actor.actor_id, actor_id=actor.actor_id,
+                server_name=connection_id, server_url=payload["server_url"],
+                scopes=tuple(scopes), human_consent_confirmed=True,
+                secret_reference=secret_reference,
+            )
         now = datetime.now(timezone.utc).isoformat()
         dynamodb.put_item(
             TableName=table_name,
@@ -1017,7 +1057,7 @@ def save_connection_credentials_endpoint(
                 "provider": {"S": provider},
                 "connection_id": {"S": connection_id},
                 "secret_reference": {"S": secret_arn},
-                "connection_status": {"S": "PENDING_VERIFICATION"},
+                "connection_status": {"S": "PENDING_CREDENTIAL_VERIFICATION" if provider in {"shopify", "woocommerce"} else "PENDING_VERIFICATION"},
                 "created_at": {"S": now},
                 "human_consent_confirmed": {"BOOL": True},
             },
