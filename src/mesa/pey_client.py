@@ -133,6 +133,7 @@ class PeyClient:
         num_ref: str,
         expiration_seconds: int = 600,
         verified_bank_account: PeyBankAccount | None = None,
+        idempotency_key: str | None = None,
     ) -> PeyQr:
         """Create a fixed-amount QR for one authorized merchant account.
 
@@ -176,6 +177,7 @@ class PeyClient:
                     "mesaOperationId": operation_id,
                     "mesaAuthorizationId": authorization_id,
                     "mesaOfferId": offer_id,
+                    "mesaIdempotencyKey": idempotency_key or "",
                 },
             },
         )
