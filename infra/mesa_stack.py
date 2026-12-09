@@ -12,6 +12,7 @@ from aws_cdk import (
     aws_events as events,
     aws_events_targets as targets,
     aws_lambda as lambda_,
+    aws_iam as iam,
     aws_secretsmanager as secretsmanager,
 )
 from constructs import Construct
@@ -156,6 +157,21 @@ class MesaStack(Stack):
 
         pey_api_key.grant_read(api_function)
         pey_webhook_secret.grant_read(api_function)
+        # Merchant store credentials are provisioned out-of-band per verified merchant.
+        # The API can read only secrets under the MESA merchant connection namespace.
+        api_function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["secretsmanager:GetSecretValue"],
+                resources=[
+                    Stack.of(self).format_arn(
+                        service="secretsmanager",
+                        resource="secret",
+                        resource_name="mesa/merchants/*",
+                        arn_format=cdk.ArnFormat.COLON_RESOURCE_NAME,
+                    )
+                ],
+            )
+        )
 
         api = apigateway.RestApi(
             self,
@@ -213,6 +229,13 @@ class MesaStack(Stack):
         passport = operation.add_resource("passport")
         passport.add_method(
             "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
+        operation.add_resource("catalog-assessments").add_method(
+            "POST",
             integration,
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
