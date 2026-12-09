@@ -18,6 +18,7 @@ from mesa.operation_creation import OperationCreationConflict, OperationInputErr
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
 from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_agent_run
+from mesa.operation_state import TransitionRejected, transition_operation_state
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
 from mesa.qr_workflow import QrCreationConflict, create_authorized_qr
@@ -52,6 +53,35 @@ def _secret_value(secrets_client: Any, secret_arn: str) -> str:
     if not isinstance(value, str) or not value:
         raise RuntimeError("Required secret is missing or empty.")
     return value
+
+
+_OPERATION_STATE_ORDER = (
+    "REQUESTED", "IN_RESEARCH", "OFFERED", "AUTHORIZED",
+    "IN_EXECUTION", "PAID", "IN_FULFILLMENT", "COMPLETED",
+)
+
+
+def _advance_operation_state(
+    *, dynamodb: Any, table_name: str, operation_id: str,
+    actor: Actor, target_state: str, evidence: Mapping[str, Any] | None = None,
+) -> dict[str, str] | None:
+    """Idempotently advance one adjacent state; never skip a lifecycle gate."""
+    state = dynamodb.get_item(
+        TableName=table_name,
+        Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
+        ConsistentRead=True,
+    ).get("Item")
+    if not state:
+        raise TransitionRejected("Operation state is not observed.")
+    current = state.get("operation_status", {}).get("S", "")
+    if current not in _OPERATION_STATE_ORDER or target_state not in _OPERATION_STATE_ORDER:
+        raise TransitionRejected("Operation state is outside the lifecycle contract.")
+    if _OPERATION_STATE_ORDER.index(current) >= _OPERATION_STATE_ORDER.index(target_state):
+        return None
+    return transition_operation_state(
+        client=dynamodb, table_name=table_name, operation_id=operation_id,
+        actor=actor, target_state=target_state, evidence=evidence,
+    )
 
 
 def process_pey_webhook(
@@ -163,6 +193,27 @@ def process_pey_webhook(
             table_name=table_name,
             payment=normalized,
         )
+        now = datetime.now(timezone.utc)
+        provider_actor = Actor(
+            actor_id=f"pey:{verified.webhook_id}", role="payment_provider",
+            verified_at=now, contact_reference="signed-webhook",
+            identity_provider="pey:webhook", roles=frozenset({"payment_provider"}),
+        )
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+            actor=provider_actor, target_state="PAID",
+            evidence={"transaction_id": transaction_id},
+        )
+        fulfillment_actor = Actor(
+            actor_id="mesa-fulfillment-service", role="fulfillment_executor",
+            verified_at=now, contact_reference="internal-service",
+            identity_provider="internal:mesa", roles=frozenset({"fulfillment_executor"}),
+        )
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+            actor=fulfillment_actor, target_state="IN_FULFILLMENT",
+            evidence={"transaction_id": transaction_id},
+        )
         persist_webhook_receipt(
             client=dynamodb,
             table_name=table_name,
@@ -197,6 +248,7 @@ def process_pey_webhook(
             return _response(500, {"error": "review_receipt_persistence_failed"})
         return _response(200, {"accepted": True, "classification": "REVIEW_REQUIRED"})
     except Exception:
+        # Payment and lifecycle transitions must be durably reconciled before ACK.
         # Pey/API/DynamoDB transient or unknown errors are not ACKed; provider retries.
         return _response(500, {"error": "webhook_processing_not_durably_completed"})
 
@@ -241,6 +293,15 @@ def create_operation_endpoint(
         return _response(409, {"error": "operation_creation_conflict"})
     except Exception:
         return _response(500, {"error": "operation_creation_not_durably_completed"})
+    try:
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=result["operation_id"],
+            actor=actor, target_state="IN_RESEARCH",
+        )
+        result["status"] = "IN_RESEARCH"
+        result["state_transition"] = "OBSERVED"
+    except Exception:
+        result["state_transition"] = "PENDING_RECONCILIATION"
     return _response(201, result)
 
 
@@ -575,6 +636,15 @@ def create_buyer_payment_authorization_endpoint(
         return _response(400, {"error": "payment_authorization_rejected", "detail": str(exc)})
     except Exception:
         return _response(500, {"error": "payment_authorization_not_durably_completed"})
+    try:
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+            actor=actor, target_state="AUTHORIZED",
+            evidence={"authorization_id": authorization.authorization_id},
+        )
+        state_transition = "OBSERVED"
+    except Exception:
+        state_transition = "PENDING_RECONCILIATION"
     return _response(201, {
         "authorization_id": authorization.authorization_id,
         "operation_id": operation_id,
@@ -585,6 +655,7 @@ def create_buyer_payment_authorization_endpoint(
         "authorized_at": authorization.authorized_at.isoformat(),
         "expires_at": authorization.expires_at.isoformat(),
         "epistemic_status": "DECLARED",
+        "state_transition": state_transition,
     })
 
 
@@ -627,6 +698,14 @@ def create_merchant_offer_endpoint(
         return _response(409, {"error": "merchant_offer_rejected", "detail": str(exc)})
     except Exception:
         return _response(500, {"error": "merchant_offer_not_durably_completed"})
+    try:
+        _advance_operation_state(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+            actor=actor, target_state="OFFERED", evidence={"offer_id": result["offer_id"]},
+        )
+        result["state_transition"] = "OBSERVED"
+    except Exception:
+        result["state_transition"] = "PENDING_RECONCILIATION"
     return _response(201, result)
 
 
