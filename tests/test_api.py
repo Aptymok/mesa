@@ -106,3 +106,103 @@ def test_operation_creation_rejects_malformed_json_without_database_write():
     )
     assert response["statusCode"] == 400
     assert dynamodb.transactions == []
+
+
+class CatalogDynamo:
+    def get_item(self, **kwargs):
+        return {
+            "Item": {
+                "buyer_id": {"S": "buyer-123"},
+                "request_item_query": {"S": "20 playeras"},
+                "request_quantity": {"N": "20"},
+                "request_currency": {"S": "MXN"},
+            }
+        }
+
+
+class CatalogSecrets:
+    def __init__(self, value):
+        self.value = value
+        self.requested_secret = None
+
+    def get_secret_value(self, **kwargs):
+        self.requested_secret = kwargs["SecretId"]
+        return {"SecretString": self.value}
+
+
+def merchant_event():
+    event = participant_event(groups=["merchant_owners"])
+    event["pathParameters"] = {"operationId": "operation-123"}
+    return event
+
+
+def test_catalog_assessment_rejects_non_merchant_before_secret_or_store_access():
+    from mesa.api import create_catalog_assessment_endpoint
+
+    secrets = NoCall()
+    response = create_catalog_assessment_endpoint(
+        participant_event(groups=["buyers"]),
+        dynamodb=NoCall(),
+        secrets_client=secrets,
+        table_name="mesa-operation-events",
+    )
+    assert response["statusCode"] == 403
+
+
+def test_catalog_assessment_uses_authenticated_merchant_secret_and_never_authorizes_payment(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import mesa.adapters.shopify as shopify
+    import mesa.catalog_workflow as workflow
+    from mesa.api import create_catalog_assessment_endpoint
+
+    secrets = CatalogSecrets(json.dumps({
+        "provider": "shopify",
+        "shop_domain": "merchant-one.myshopify.com",
+        "access_token": "test-token",
+    }))
+    observed = {}
+
+    class ShopifyClient:
+        def __init__(self, *, shop_domain, access_token):
+            observed["shop_domain"] = shop_domain
+            observed["access_token"] = access_token
+
+    def run_assessment(**kwargs):
+        observed["initiated_by"] = kwargs["initiated_by"]
+        observed["merchant_id"] = kwargs["merchant_id"]
+        observed["request"] = kwargs["request"]
+        return SimpleNamespace(
+            operation_id="operation-123",
+            workflow_run_id="run-123",
+            status="OWNER_CONFIRMATION_REQUIRED",
+            selected_source_reference="shopify:variant:1",
+            evaluations=(),
+            executions=(),
+            handoffs=(),
+            event_hashes=("event-hash",),
+            epistemic_status="DERIVED",
+        )
+
+    monkeypatch.setattr(shopify, "ShopifyAdminClient", ShopifyClient)
+    monkeypatch.setattr(workflow, "run_catalog_assessment", run_assessment)
+    monkeypatch.setattr(
+        "mesa.api.build_operation_passport",
+        lambda **kwargs: {"event_chain_status": "VALID"},
+    )
+    response = create_catalog_assessment_endpoint(
+        merchant_event(),
+        dynamodb=CatalogDynamo(),
+        secrets_client=secrets,
+        table_name="mesa-operation-events",
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert secrets.requested_secret == "mesa/merchants/merchant-1/store-connection"
+    assert observed["shop_domain"] == "merchant-one.myshopify.com"
+    assert observed["initiated_by"] == "buyer-123" or observed["initiated_by"] == "buyer-123"
+    assert observed["merchant_id"] == "merchant-1"
+    assert body["merchant_confirmation_required"] is True
+    assert body["offer_created"] is False
+    assert body["inventory_reserved"] is False
+    assert body["payment_authorized"] is False
