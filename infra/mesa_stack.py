@@ -207,6 +207,25 @@ class MesaStack(Stack):
         pey_api_key.grant_read(api_function)
         pey_webhook_secret.grant_read(api_function)
         model_gateway_secret.grant_read(api_function)
+        api_function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["secretsmanager:CreateSecret"],
+                resources=["*"],
+                conditions={"StringLike": {"secretsmanager:Name": "mesa/merchants/*"}},
+            )
+        )
+        api_function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["secretsmanager:PutSecretValue"],
+                resources=[
+                    Stack.of(self).format_arn(
+                        service="secretsmanager", resource="secret",
+                        resource_name="mesa/merchants/*",
+                        arn_format=cdk.ArnFormat.COLON_RESOURCE_NAME,
+                    )
+                ],
+            )
+        )
         # Merchant store credentials are provisioned out-of-band per verified merchant.
         # The API can read only secrets under the MESA merchant connection namespace.
         api_function.add_to_role_policy(
@@ -297,6 +316,12 @@ class MesaStack(Stack):
 
         connectors = api.root.add_resource("connectors")
         connectors.add_resource("discover").add_method(
+            "POST",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        connectors.add_resource("credentials").add_method(
             "POST",
             integration,
             authorizer=authorizer,
