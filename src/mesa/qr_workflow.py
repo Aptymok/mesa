@@ -24,9 +24,9 @@ def create_authorized_qr(
     actor: Actor,
     offer: Offer,
     authorization: PaymentAuthorization,
+    merchant_account_consent_id: str,
     merchant_owner: Actor | None = None,
     merchant_owner_actor_id: str | None = None,
-    merchant_account_consent_id: str,
     concept: str,
     num_ref: str,
     expiration_seconds: int = 600,
@@ -233,12 +233,20 @@ def create_authorized_qr(
                         },
                         "ConditionExpression": (
                             "owner_actor_id = :owner AND bank_account_id = :bank "
-                            "AND declared_legal_name = :legal_name"
+                            "AND declared_legal_name = :legal_name "
+                            "AND operation_id_scope = :operation AND offer_id_scope = :offer "
+                            "AND authorized_amount = :amount AND authorized_currency = :currency "
+                            "AND expires_at = :consent_expiry"
                         ),
                         "ExpressionAttributeValues": {
                             ":owner": {"S": merchant_owner_actor_id},
                             ":bank": {"S": merchant_bank_account_id},
                             ":legal_name": {"S": merchant_declared_legal_name},
+                            ":operation": {"S": offer.operation_id},
+                            ":offer": {"S": offer.offer_id},
+                            ":amount": {"S": format(offer.amount, "f")},
+                            ":currency": {"S": offer.currency.upper()},
+                            ":consent_expiry": {"S": merchant_consent["expires_at"]},
                         },
                     }
                 },
