@@ -1619,7 +1619,17 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
                 ConsistentRead=True,
             ).get("Item") if operation_id else None
             merchant_id = operation_state.get("merchant_id", {}).get("S") if operation_state else None
+            merchant_owner_actor_id = operation_state.get("merchant_owner_actor_id", {}).get("S") if operation_state else None
             api_key = None
+            if merchant_id and merchant_owner_actor_id:
+                saved_connection = dynamodb.get_item(
+                    TableName=table_name,
+                    Key={"operation_id": {"S": f"CONNECTOR#{merchant_owner_actor_id}"},
+                         "record_key": {"S": "CONNECTION#pey#primary"}},
+                    ConsistentRead=True,
+                ).get("Item")
+                if saved_connection and saved_connection.get("connection_status", {}).get("S") == "REVOKED":
+                    return _response(409, {"error": "merchant_pey_connection_revoked"})
             if merchant_id:
                 try:
                     merchant_secret = secrets_client.get_secret_value(
