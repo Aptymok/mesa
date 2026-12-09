@@ -892,6 +892,17 @@
     finally { button.disabled = false; }
   });
 
+  byId("publish-public-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const operationId = byId("operation-id").value.trim();
+    if (!operationId || !byId("public-consent").checked) { feedback("public-publish-feedback", "Open a passport and explicitly authorize publication.", "is-error"); return; }
+    const button = byId("publish-public-button"); button.disabled = true;
+    try {
+      const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/public-evidence", { method: "POST", body: JSON.stringify({ authorized: true, scope: byId("public-scope").value.trim() }) });
+      feedback("public-publish-feedback", "Public receipt published · " + result.reference + ". Share only this reference.", "is-success");
+    } catch (error) { feedback("public-publish-feedback", error.message, "is-error"); }
+    finally { button.disabled = false; }
+  });
   byId("passport-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const id = byId("operation-id").value.trim();
