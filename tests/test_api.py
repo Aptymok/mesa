@@ -119,6 +119,15 @@ class CatalogDynamo:
             }
         }
 
+    def query(self, **kwargs):
+        assert kwargs["ExpressionAttributeValues"][":connector_partition"] == {"S": "CONNECTOR#buyer-123"}
+        return {"Items": [{
+            "connector_type": {"S": "MERCHANT_STORE"},
+            "merchant_id": {"S": "merchant-1"},
+            "platform": {"S": "shopify"},
+            "status": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
+        }]}
+
 
 class CatalogSecrets:
     def __init__(self, value):
@@ -389,3 +398,17 @@ def test_store_connector_endpoint_rejects_buyer_before_registry_access(monkeypat
         participant_event(groups=["buyers"]), dynamodb=object(), table_name="mesa"
     )
     assert response["statusCode"] == 403
+
+
+def test_catalog_assessment_requires_registered_store_before_secret_access(monkeypatch):
+    import mesa.api as api
+    class UnregisteredStoreDB(CatalogDynamo):
+        def query(self, **kwargs): return {"Items": []}
+    secrets = NoCall()
+    monkeypatch.setattr(api, "build_operation_passport", lambda **kwargs: {"event_chain_status": "VALID"})
+    response = api.create_catalog_assessment_endpoint(
+        merchant_event(), dynamodb=UnregisteredStoreDB(),
+        secrets_client=secrets, table_name="mesa",
+    )
+    assert response["statusCode"] == 409
+    assert json.loads(response["body"])["error"] == "merchant_store_registration_required"
