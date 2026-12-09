@@ -5,6 +5,7 @@ authority, authorize charges, or directly mutate merchant/payment systems.
 """
 from __future__ import annotations
 import json
+import hashlib
 import os
 import urllib.error
 import urllib.request
@@ -172,6 +173,10 @@ class AgentExecution:
     output: Mapping[str, Any] = field(default_factory=dict)
     error_code: str | None = None
     executed_at: str = ""
+    prompt_sha256: str = ""
+    response_sha256: str = ""
+    prompt_snapshot: str = ""
+    response_snapshot: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +286,10 @@ class AgentRuntime:
                     execution = AgentExecution(
                         str(uuid4()), current, "SUCCEEDED", attempt, response.provider,
                         response.model, response.model_version, output, None,
-                        datetime.now(timezone.utc).isoformat())
+                        datetime.now(timezone.utc).isoformat(),
+                        hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                        hashlib.sha256(response.content.encode("utf-8")).hexdigest(),
+                        prompt, response.content)
                     executions.append(execution)
                     successful = True
                     final_output = output
@@ -292,7 +300,8 @@ class AgentRuntime:
                     error_code = "MODEL_GATEWAY_ERROR" if isinstance(exc, ModelGatewayError) else "OUTPUT_REJECTED"
                     executions.append(AgentExecution(
                         str(uuid4()), current, "FAILED", attempt, "unknown", "unknown", "NOT_OBSERVED",
-                        {}, error_code, datetime.now(timezone.utc).isoformat()))
+                        {}, error_code, datetime.now(timezone.utc).isoformat(),
+                        hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "", prompt, ""))
                     if isinstance(exc, AgentOutputRejected):
                         blockers.append(f"{current}:{error_code}")
                         return AgentRun(run_id, "BLOCKED", tuple(executions), tuple(handoffs), final_output, tuple(blockers))
@@ -308,3 +317,102 @@ class AgentRuntime:
             current = next_agent
         blockers.append("maximum_handoff_limit_reached")
         return AgentRun(run_id, "BLOCKED", tuple(executions), tuple(handoffs), final_output, tuple(blockers))
+
+
+def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
+                      run: AgentRun, recorded_at: datetime | None = None) -> str:
+    """Persist run, executions, handoffs and chain event in one DynamoDB transaction."""
+    from mesa.contracts import EpistemicStatus, OperationEvent
+    from mesa.event_log import calculate_event_hash
+    if not operation_id.strip():
+        raise AgentRuntimeError("operation_id is required for durable agent provenance.")
+    if len(run.executions) > 12 or len(run.handoffs) > 8:
+        raise AgentRuntimeError("Agent run exceeds the bounded persistence contract.")
+    head = client.get_item(TableName=table_name, Key={
+        "operation_id": {"S": operation_id}, "record_key": {"S": "HEAD"},
+    }, ConsistentRead=True).get("Item")
+    previous_hash = head.get("head_hash", {}).get("S") if head else None
+    if not previous_hash:
+        raise AgentRuntimeError("Operation event-chain head is missing.")
+    instant = recorded_at or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise AgentRuntimeError("Agent run timestamp must include a timezone.")
+    at = instant.astimezone(timezone.utc).isoformat()
+    summary = {
+        "run_id": run.run_id, "status": run.status,
+        "executions": [{
+            "execution_id": item.execution_id, "agent_id": item.agent_id,
+            "status": item.status, "attempt": item.attempt,
+            "provider": item.provider, "model": item.model,
+            "model_version": item.model_version, "prompt_sha256": item.prompt_sha256,
+            "response_sha256": item.response_sha256, "error_code": item.error_code,
+        } for item in run.executions],
+        "handoffs": [{
+            "from_agent": item.from_agent, "to_agent": item.to_agent, "reason": item.reason,
+        } for item in run.handoffs],
+        "blockers": list(run.blockers),
+    }
+    event = OperationEvent(
+        operation_id=operation_id, event_type="AGENT_RUN_RECORDED",
+        epistemic_status=EpistemicStatus.INFERRED, actor_id="mesa-agent-runtime",
+        source_reference="runtime:mesa.agent_runtime", occurred_at=instant.astimezone(timezone.utc),
+        payload=summary, previous_event_hash=previous_hash,
+    )
+    event_hash = calculate_event_hash(event, previous_hash)
+    event_item = {
+        "operation_id": {"S": operation_id}, "record_key": {"S": f"EVENT#{event.event_id}"},
+        "event_id": {"S": event.event_id}, "event_type": {"S": event.event_type},
+        "epistemic_status": {"S": event.epistemic_status.value}, "actor_id": {"S": event.actor_id or ""},
+        "source_reference": {"S": event.source_reference or ""}, "occurred_at": {"S": at},
+        "payload_json": {"S": json.dumps(event.payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)},
+        "previous_event_hash": {"S": previous_hash}, "event_hash": {"S": event_hash},
+    }
+    transactions = [
+        {"Update": {"TableName": table_name,
+         "Key": {"operation_id": {"S": operation_id}, "record_key": {"S": "HEAD"}},
+         "UpdateExpression": "SET head_hash = :new_hash, last_event_id = :event_id",
+         "ConditionExpression": "head_hash = :previous",
+         "ExpressionAttributeValues": {":new_hash": {"S": event_hash},
+             ":event_id": {"S": event.event_id}, ":previous": {"S": previous_hash}}}},
+        {"Put": {"TableName": table_name, "Item": event_item,
+         "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+    ]
+    run_item = {
+        "operation_id": {"S": operation_id}, "record_key": {"S": f"AGENT_RUN#{run.run_id}"},
+        "run_id": {"S": run.run_id}, "status": {"S": run.status}, "recorded_at": {"S": at},
+        "execution_count": {"N": str(len(run.executions))},
+        "handoff_count": {"N": str(len(run.handoffs))},
+        "blockers_json": {"S": json.dumps(list(run.blockers), ensure_ascii=False)},
+        "event_hash": {"S": event_hash}, "epistemic_status": {"S": "INFERRED"},
+    }
+    transactions.append({"Put": {"TableName": table_name, "Item": run_item,
+        "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}})
+    for item in run.executions:
+        record = {
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AGENT_EXECUTION#{item.execution_id}"},
+            "execution_id": {"S": item.execution_id}, "run_id": {"S": run.run_id},
+            "agent_id": {"S": item.agent_id}, "status": {"S": item.status},
+            "attempt": {"N": str(item.attempt)}, "provider": {"S": item.provider},
+            "model": {"S": item.model}, "model_version": {"S": item.model_version},
+            "prompt_sha256": {"S": item.prompt_sha256}, "response_sha256": {"S": item.response_sha256},
+            "prompt_snapshot": {"S": item.prompt_snapshot}, "response_snapshot": {"S": item.response_snapshot},
+            "output_json": {"S": json.dumps(dict(item.output), sort_keys=True, ensure_ascii=False)},
+            "error_code": {"S": item.error_code or ""}, "executed_at": {"S": item.executed_at or at},
+            "epistemic_status": {"S": "INFERRED"},
+        }
+        transactions.append({"Put": {"TableName": table_name, "Item": record,
+            "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}})
+    for index, item in enumerate(run.handoffs):
+        record = {
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AGENT_HANDOFF#{run.run_id}#{index:02d}"},
+            "handoff_id": {"S": f"{run.run_id}:{index:02d}"}, "run_id": {"S": run.run_id},
+            "from_agent": {"S": item.from_agent}, "to_agent": {"S": item.to_agent},
+            "reason": {"S": item.reason}, "created_at": {"S": item.created_at},
+            "epistemic_status": {"S": "INFERRED"},
+        }
+        transactions.append({"Put": {"TableName": table_name, "Item": record,
+            "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}})
+    if len(transactions) > 25:
+        raise AgentRuntimeError("Agent run exceeds DynamoDB transaction item limit.")
+    client.transact_write_items(TransactItems=transactions)
+    return event_hash
