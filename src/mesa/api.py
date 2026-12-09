@@ -916,6 +916,37 @@ def register_mcp_server_endpoint(
     })
 
 
+def list_connections_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner"):
+        return _response(403, {"error": "merchant_owner_role_required"})
+    try:
+        result = dynamodb.query(
+            TableName=table_name,
+            KeyConditionExpression="operation_id = :partition",
+            ExpressionAttributeValues={":partition": {"S": f"CONNECTOR#{actor.actor_id}"}},
+            ConsistentRead=True,
+        )
+        connections = []
+        for item in result.get("Items", []):
+            key = item.get("record_key", {}).get("S", "")
+            if not key.startswith("CONNECTION#"):
+                continue
+            connections.append({
+                "provider": item.get("provider", {}).get("S", "NOT_REPORTED"),
+                "connection_id": item.get("connection_id", {}).get("S", "NOT_REPORTED"),
+                "connection_status": item.get("connection_status", {}).get("S", "NOT_REPORTED"),
+                "secret_reference": item.get("secret_reference", {}).get("S", ""),
+                "created_at": item.get("created_at", {}).get("S", ""),
+            })
+    except Exception:
+        return _response(500, {"error": "connection_status_not_available"})
+    return _response(200, {"connections": connections})
+
+
 def save_connection_credentials_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
 ) -> dict[str, Any]:
@@ -1534,6 +1565,15 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "GET" and (path == "/connectors" or resource == "/connectors"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "connection_registry_not_configured"})
+        return list_connections_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "POST" and (path == "/connectors/credentials" or resource == "/connectors/credentials"):
         try:
