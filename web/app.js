@@ -142,8 +142,7 @@
     byId("create-payment-qr").disabled = !ready;
     byId("save-connection").disabled = !ready;
     byId("refresh-connections").disabled = !ready;
-    byId("settings-api-title").textContent = apiBase() ? "Public API configuration loaded" : "Environment configuration missing";
-    byId("settings-api-copy").textContent = apiBase() ? "MESA API address is available from the published build configuration." : "Set the public GitHub Actions repository variables and republish Pages; no application file edit is required.";
+
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
     byId("sign-out").hidden = !session;
