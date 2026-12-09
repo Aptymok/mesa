@@ -208,6 +208,15 @@ class MesaStack(Stack):
             self,
             "MesaHttpApi",
             rest_api_name="mesa-api",
+            default_cors_preflight_options=apigateway.CorsOptions(
+                allow_origins=[
+                    "https://aptymok.github.io",
+                    "https://mesa-jmarin-1113.vercel.app",
+                ],
+                allow_methods=apigateway.Cors.ALL_METHODS,
+                allow_headers=["Accept", "Authorization", "Content-Type"],
+                max_age=Duration.hours(1),
+            ),
             deploy_options=apigateway.StageOptions(
                 stage_name="v1",
                 throttling_rate_limit=10,
