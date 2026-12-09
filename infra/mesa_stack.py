@@ -14,6 +14,7 @@ from aws_cdk import (
     aws_lambda as lambda_,
     aws_iam as iam,
     aws_secretsmanager as secretsmanager,
+    aws_s3 as s3,
 )
 from constructs import Construct
 
@@ -114,6 +115,18 @@ class MesaStack(Stack):
             self, "PeyWebhookSecret", "mesa/pey/webhook-secret"
         )
 
+        evidence_bucket = s3.Bucket(
+            self,
+            "MesaEvidenceVault",
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            versioned=True,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            object_lock_enabled=True,
+            object_lock_default_retention=s3.ObjectLockRetention.governance(Duration.days(365)),
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
         source_root = Path(__file__).resolve().parents[1] / "src"
         api_function = lambda_.Function(
             self,
@@ -128,11 +141,13 @@ class MesaStack(Stack):
             environment={
                 "MESA_EVENTS_TABLE": table.table_name,
                 "MESA_READINESS": "incomplete",
+                "MESA_EVIDENCE_BUCKET": evidence_bucket.bucket_name,
                 "PEY_API_KEY_SECRET_ARN": pey_api_key.secret_arn,
                 "PEY_WEBHOOK_SECRET_ARN": pey_webhook_secret.secret_arn,
             },
         )
         table.grant_read_write_data(api_function)
+        evidence_bucket.grant_read_write(api_function)
 
         deadline_monitor = lambda_.Function(
             self,
