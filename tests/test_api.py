@@ -577,3 +577,44 @@ def test_connection_revocation_rejects_non_owner_before_database_access():
         dynamodb=NoCall(), table_name="mesa",
     )
     assert response["statusCode"] == 403
+
+
+def test_merchant_pey_connection_verification_requires_provider_readback(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    import mesa.api as api
+    class DB:
+        def __init__(self): self.updates = []
+        def get_item(self, **kwargs):
+            return {"Item": {
+                "owner_actor_id": {"S": "buyer-123"},
+                "secret_reference": {"S": "arn:aws:secretsmanager:region:account:secret:mesa/merchant/pey"},
+                "connection_status": {"S": "PENDING_VERIFICATION"},
+            }}
+        def update_item(self, **kwargs): self.updates.append(kwargs)
+    class Secrets:
+        def get_secret_value(self, **kwargs):
+            return {"SecretString": json.dumps({
+                "api_key": "secret-key", "bank_account_id": "pey-account-1",
+                "declared_legal_name": "Comercial Uno",
+            })}
+    class Pey:
+        def __init__(self, api_key): assert api_key == "secret-key"
+        def get_bank_account(self, account_id):
+            assert account_id == "pey-account-1"
+            return SimpleNamespace(
+                bank_account_id=account_id, account_holder_name="Comercial Uno",
+                codi_status="ACTIVE",
+            )
+    monkeypatch.setattr(api, "PeyClient", Pey)
+    db = DB()
+    response = api.verify_merchant_pey_connection_endpoint(
+        participant_event(groups=["merchant_owners"], body='{"provider":"pey","connection_id":"primary"}'),
+        dynamodb=db, secrets_client=Secrets(), table_name="mesa",
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["connection_status"] == "CONNECTED"
+    assert body["codi_status"] == "ACTIVE"
+    assert "secret-key" not in response["body"]
+    assert db.updates[0]["ExpressionAttributeValues"][":connected"] == {"S": "CONNECTED"}
