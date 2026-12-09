@@ -143,3 +143,50 @@ def test_mcp_schema_rejects_undeclared_arguments_before_network():
     else:
         raise AssertionError("undeclared arguments were accepted")
     assert len(transport.calls) == before
+
+
+
+def test_mcp_api_entrypoint_persists_redacted_hashed_tool_trace(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from mesa import api
+    from mesa import connector_hub, mcp_runtime, passport_events
+    from mesa.contracts import Actor
+    buyer_or_owner = Actor("owner-1", "merchant_owner", __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                           "verified-contact", "merchant-1")
+    class DB:
+        def get_item(self, **kwargs):
+            key = kwargs["Key"]["record_key"]["S"]
+            if key == "STATE":
+                return {"Item": {"buyer_id": {"S": "buyer-1"}, "merchant_id": {"S": "merchant-1"}, "offer_id": {"S": "offer-1"}}}
+            if key == "OFFER#offer-1":
+                return {"Item": {"merchant_owner_actor_id": {"S": "owner-1"}}}
+            return {}
+    persisted = []
+    monkeypatch.setattr(api, "actor_from_apigateway_event", lambda event: buyer_or_owner)
+    monkeypatch.setattr(passport_events, "append_operation_event", lambda **kwargs: persisted.append(kwargs))
+    class Hub:
+        def __init__(self, **kwargs): pass
+    class Transport:
+        def __init__(self, **kwargs): pass
+    class Runtime:
+        def __init__(self, *, trace_writer, **kwargs): self.trace_writer = trace_writer
+        def call_tool(self, **kwargs):
+            self.trace_writer(event_type="MCP_TOOL_CALL", tool_name="catalog_search",
+                              payload={"api_key": "never-persist-this", "contact": "person@example.com"},
+                              arguments_sha256="a" * 64, result_sha256="b" * 64)
+            return {"isError": False, "content": [{"text": "observed"}]}
+    monkeypatch.setattr(connector_hub, "ConnectorHub", Hub)
+    monkeypatch.setattr(mcp_runtime, "MCPHttpTransport", Transport)
+    monkeypatch.setattr(mcp_runtime, "MCPRuntime", Runtime)
+    response = api.mcp_tool_call_endpoint(
+        {"body": json.dumps({"connector_id": "conn-1", "operation_id": "op-1",
+                             "tool_name": "catalog_search", "arguments": {"query": "coffee"}})},
+        dynamodb=DB(), secrets_client=object(), table_name="mesa",
+    )
+    assert response["statusCode"] == 200
+    trace = persisted[0]["payload"]
+    assert trace["payload"]["api_key"] == "[REDACTED]"
+    assert trace["payload"]["contact"] == "[REDACTED_EMAIL]"
+    assert trace["arguments_sha256"] == "a" * 64
+    assert trace["result_sha256"] == "b" * 64
