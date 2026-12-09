@@ -25,10 +25,10 @@ def create_authorized_qr(
     offer: Offer,
     authorization: PaymentAuthorization,
     merchant_account_consent_id: str,
-    merchant_owner: Actor | None = None,
-    merchant_owner_actor_id: str | None = None,
     concept: str,
     num_ref: str,
+    merchant_owner: Actor | None = None,
+    merchant_owner_actor_id: str | None = None,
     expiration_seconds: int = 600,
     now: datetime | None = None,
 ) -> PeyQr:
