@@ -27,7 +27,7 @@ The model gateway is provider-neutral and currently implements an OpenAI-compati
 
 Authenticated route: `POST /v1/operations/{operationId}/agent-runs`.
 
-Each run stores model/provider/version, exact prompt and response snapshots, hashes, output, errors, handoffs, and a hash-chained `AGENT_RUN_RECORDED` event. Agent output is a recommendation/work product only. It cannot authorize a payment, create an order, reserve inventory, or complete fulfillment.
+Each run stores the authenticated initiating actor and role, agent identifier/version/responsibility, model/provider/version, sanitized prompt and response snapshots, hashes, output, errors, handoffs, and a hash-chained `AGENT_RUN_RECORDED` event. Agent output is a recommendation/work product only. It cannot authorize a payment, create an order, reserve inventory, or complete fulfillment.
 
 **Live status:** runtime, registry, gateway contract, API route, and persistence are implemented. A real provider call remains pending until the Secrets Manager credential is provisioned and a live request is exercised.
 
@@ -35,9 +35,11 @@ Each run stores model/provider/version, exact prompt and response snapshots, has
 
 - `POST /v1/connectors/discover` parses a submitted HTTPS URL and returns a provider hint and required setup. It rejects IP literals, private/local hosts, query parameters, non-HTTPS URLs, and nonstandard ports. It does not fetch the URL, crawl a site, or bypass access controls.
 - `POST /v1/connectors/mcp` registers an owner-approved MCP server as `PENDING_VERIFICATION`.
+- `POST /v1/connectors/store` registers a merchant-owned Shopify/WooCommerce store after explicit merchant-owner consent. It stores the normalized URL, detected platform, declared scopes, and a Secrets Manager reference; credentials remain out-of-band and unverified until provisioned.
+- Store capabilities distinguish declared read access from write scopes. Even if `orders.create` or `fulfillment.create` is declared, write execution remains `NOT_AUTHORIZED` until a separate authority and provider verification path exists.
 - MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists.
 
-**Live status:** URL safety checks, connector registry, owner consent, and scope contracts are implemented. MCP protocol handshake, server identity verification, live `tools/list`, and tool execution are not yet implemented or observed.
+**Live status:** URL safety checks, owner-approved MCP and merchant-store registration, per-principal tool permission contracts, and declared capability boundaries are implemented and covered by tests. MCP protocol handshake, server identity verification, live `tools/list`, tool execution, store credential verification, and write-capable Shopify/WooCommerce adapters are not yet implemented or observed.
 
 ## Evidence vault and passport
 
@@ -47,7 +49,7 @@ Routes:
 - `POST /v1/operations/{operationId}/evidence`
 - `GET /v1/operations/{operationId}/evidence/{evidenceId}`
 
-The operation passport reconstructs the event chain, offers, authorizations, payment observations, webhook receipts, agent runs/executions/handoffs, evidence metadata, and fulfillment intents/receipts. Hash validity establishes integrity of the recorded bytes and sequence; it does not prove the truth of a claim or the legal validity of an uploaded document.
+The operation passport reconstructs the event chain, offers, authorizations, payment observations, webhook receipts, agent runs/executions/handoffs, evidence metadata, and fulfillment intents/receipts. Agent-run provenance includes the authenticated initiator, agent version and responsibility; secrets and email addresses are redacted from stored prompt/response snapshots. Evidence records carry a minimum six-calendar-month retention marker, while the current S3 Object Lock default is 365 days. Hash validity establishes integrity of the recorded bytes and sequence; it does not prove the truth of a claim or the legal validity of an uploaded document.
 
 ## Fulfillment
 
