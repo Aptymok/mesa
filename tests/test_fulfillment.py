@@ -97,7 +97,7 @@ def test_fulfillment_intent_is_idempotent_and_provider_observation_is_recorded()
     assert result["provider_status"] == "SUBMITTED"
     with pytest.raises(FulfillmentError, match="reconcile"):
         service.execute(operation_id="op", authorization_id="auth",
-            actor=actor("fulfillment_executor", "worker"), adapter=Adapter(), human_authorized=True)
+            actor=actor("fulfillment_executor", "worker"), adapter=Adapter())
 
 def test_unknown_provider_outcome_is_not_blindly_retried_and_can_be_reconciled():
     db = DB()
@@ -106,8 +106,7 @@ def test_unknown_provider_outcome_is_not_blindly_retried_and_can_be_reconciled()
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     with pytest.raises(FulfillmentError, match="reconcile"):
         service.execute(operation_id="op", authorization_id="auth",
-            actor=actor("fulfillment_executor", "worker"), adapter=TimeoutAdapter(),
-            human_authorized=True)
+            actor=actor("fulfillment_executor", "worker"), adapter=TimeoutAdapter(),)
     intent = next(v for (op, key), v in db.items.items() if key.startswith("FULFILLMENT#INTENT#"))
     assert intent["status"]["S"] == "OUTCOME_UNKNOWN"
 
@@ -115,7 +114,7 @@ def test_buyer_confirmation_is_independent_and_required_for_verified_completion(
     db = DB()
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     result = service.execute(operation_id="op", authorization_id="auth",
-        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"), human_authorized=True)
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"))
     with pytest.raises(FulfillmentError, match="not found"):
         service.confirm_buyer_delivery(operation_id="op", fulfillment_id="missing",
             buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
@@ -129,7 +128,7 @@ def test_reconciliation_updates_existing_provider_record_without_duplicate():
     db = DB()
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     first = service.execute(operation_id="op", authorization_id="auth",
-        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("SUBMITTED"), human_authorized=True)
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("SUBMITTED"))
     intent = next(v for (op, key), v in db.items.items() if key.startswith("FULFILLMENT#INTENT#"))
     idempotency_key = intent["idempotency_key"]["S"]
     reconciled = service.reconcile(operation_id="op", idempotency_key=idempotency_key,
@@ -142,7 +141,7 @@ def test_completion_requires_buyer_confirmation_and_closes_operation_state():
     db = DB()
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     result = service.execute(operation_id="op", authorization_id="auth",
-        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"), human_authorized=True)
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"))
     with pytest.raises(FulfillmentError, match="confirmation"):
         service.complete_operation(operation_id="op", fulfillment_id=result["fulfillment_id"],
                                    actor=actor("fulfillment_executor", "worker"))
