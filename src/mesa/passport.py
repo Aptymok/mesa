@@ -202,6 +202,20 @@ def build_operation_passport(
             "epistemic_status": _string(item, "epistemic_status"),
         })
 
+    financial_evidence = []
+    for item in items:
+        if not _string(item, "record_key").startswith("FINANCIAL_EVIDENCE#"):
+            continue
+        try:
+            evidence = json.loads(_string(item, "evidence_json") or "{}")
+        except json.JSONDecodeError:
+            evidence = {"evidence_status": "CONTRADICTED"}
+        financial_evidence.append({"evidence_id": _string(item, "evidence_id"),
+            "evidence_level": _string(item, "evidence_level"),
+            "evidence_type": _string(item, "evidence_type"),
+            "evidence_status": _string(item, "evidence_status"),
+            "recorded_at": _string(item, "recorded_at"), "evidence": evidence})
+
     buyer_authorizations = []
     for item in items:
         key = _string(item, "record_key")
@@ -482,6 +496,7 @@ def build_operation_passport(
         "merchant_account_consent_revocation": merchant_consent_revocation or {"epistemic_status": "NOT_OBSERVED"},
         "events": sanitize_trace(event_chain),
         "payments": sorted(payments, key=lambda value: value["observed_at"]),
+        "financial_evidence": sorted(financial_evidence, key=lambda value: value["recorded_at"]),
         "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
         "evidence_records": sorted(evidence_records, key=lambda value: value["created_at"]),
         "agent_runs": sorted(agent_runs, key=lambda value: value["recorded_at"]),
