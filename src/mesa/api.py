@@ -779,7 +779,7 @@ def create_catalog_assessment_endpoint(
         ), None)
         if not store_connector:
             return _response(409, {"error": "merchant_store_registration_required"})
-        if store_connector.get("status", {}).get("S") != "PENDING_CREDENTIAL_VERIFICATION":
+        if store_connector.get("status", {}).get("S") not in {"PENDING_CREDENTIAL_VERIFICATION", "CONNECTED"}:
             return _response(409, {"error": "merchant_store_connector_not_in_expected_state"})
 
         registered_secret_reference = store_connector.get("secret_reference", {}).get("S", "")
@@ -832,10 +832,30 @@ def create_catalog_assessment_endpoint(
             table_name=table_name,
             initiated_by=actor.actor_id,
         )
+        connection_status = "PENDING_CREDENTIAL_VERIFICATION"
+        try:
+            dynamodb.update_item(
+                TableName=table_name,
+                Key={"operation_id": {"S": connector_partition}, "record_key": store_connector["record_key"]},
+                UpdateExpression="SET #status = :connected, verified_at = :now",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
+            )
+            dynamodb.update_item(
+                TableName=table_name,
+                Key={"operation_id": {"S": connector_partition},
+                     "record_key": {"S": f"CONNECTION#{provider}#primary"}},
+                UpdateExpression="SET connection_status = :connected, verified_at = :now",
+                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
+            )
+            connection_status = "CONNECTED"
+        except Exception:
+            connection_status = "PENDING_VERIFICATION_RECONCILIATION"
         return _response(200, {
             "operation_id": assessment.operation_id,
             "workflow_run_id": assessment.workflow_run_id,
             "status": assessment.status,
+            "connection_status": connection_status,
             "selected_source_reference": assessment.selected_source_reference,
             "evaluations": [asdict(item) for item in assessment.evaluations],
             "agent_executions": [asdict(item) for item in assessment.executions],
@@ -916,6 +936,60 @@ def register_mcp_server_endpoint(
     return _response(201, {
         **result, "protocol_handshake": "NOT_PERFORMED",
         "tool_execution_authorized": False,
+    })
+
+
+def verify_merchant_pey_connection_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner") or not actor.organization_id:
+        return _response(403, {"error": "merchant_owner_role_required"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict) or payload.get("provider") != "pey":
+        return _response(400, {"error": "pey_connection_identity_required"})
+    connection_id = payload.get("connection_id", "primary")
+    if not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
+        return _response(400, {"error": "connection_id_invalid"})
+    key = {"operation_id": {"S": f"CONNECTOR#{actor.actor_id}"},
+           "record_key": {"S": f"CONNECTION#pey#{connection_id}"}}
+    try:
+        record = dynamodb.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
+        if not record or record.get("owner_actor_id", {}).get("S") != actor.actor_id:
+            return _response(404, {"error": "pey_connection_not_found_for_owner"})
+        if record.get("connection_status", {}).get("S") == "REVOKED":
+            return _response(409, {"error": "pey_connection_revoked"})
+        secret_reference = record.get("secret_reference", {}).get("S")
+        secret = secrets_client.get_secret_value(SecretId=secret_reference)
+        credentials = json.loads(secret.get("SecretString") or "{}")
+        api_key = credentials.get("api_key") or credentials.get("access_token")
+        bank_account_id = credentials.get("bank_account_id")
+        legal_name = credentials.get("declared_legal_name")
+        if not all(isinstance(value, str) and value.strip() for value in (api_key, bank_account_id, legal_name)):
+            return _response(409, {"error": "pey_account_identity_fields_required"})
+        account = PeyClient(api_key).get_bank_account(bank_account_id)
+        normalize = lambda value: " ".join(value.casefold().split())
+        if account.codi_status != "ACTIVE" or normalize(account.account_holder_name) != normalize(legal_name):
+            return _response(409, {"error": "pey_account_identity_or_codi_status_mismatch", "provider_status": account.codi_status})
+        dynamodb.update_item(
+            TableName=table_name, Key=key,
+            UpdateExpression="SET connection_status = :connected, verified_at = :now",
+            ConditionExpression="owner_actor_id = :owner",
+            ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":owner": {"S": actor.actor_id}},
+        )
+    except Exception:
+        return _response(502, {"error": "pey_connection_verification_failed"})
+    return _response(200, {
+        "provider": "pey", "connection_id": connection_id,
+        "connection_status": "CONNECTED", "bank_account_id": account.bank_account_id,
+        "account_holder_name": account.account_holder_name,
+        "codi_status": account.codi_status, "verification": "OBSERVED_FROM_PEY_READBACK",
     })
 
 
@@ -1695,6 +1769,18 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/verify" or resource == "/connectors/verify"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "connection_verification_not_configured"})
+        return verify_merchant_pey_connection_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name,
+        )
 
     if method == "POST" and (path == "/connectors/revoke" or resource == "/connectors/revoke"):
         try:
