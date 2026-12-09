@@ -21,6 +21,7 @@ _SECRET_TEXT = re.compile(
     r"((?:sk|pk|whsec|shpat|ck|cs)_[A-Za-z0-9_-]{12,})"
 )
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_CONTACT_KEY = re.compile(r"(?:phone|mobile|telephone|tel(?:ephone)?_number|contact_number)", re.IGNORECASE)
 
 
 def sanitize_trace(value: Any, *, key: str = "") -> Any:
