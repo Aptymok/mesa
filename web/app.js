@@ -233,6 +233,7 @@
     byId("offer-operation-id").value = id;
     byId("qr-operation-id").value = id;
     ["qr-authorization-id", "qr-consent-id", "qr-concept", "qr-reference"].forEach((field) => { byId(field).value = ""; });
+    ["consent-merchant-id", "consent-id", "bank-account-id", "declared-legal-name"].forEach((field) => { byId(field).value = ""; });
     ["offer-source-reference", "offer-description", "offer-quantity", "offer-amount", "offer-expires", "offer-idempotency"].forEach((field) => { byId(field).value = ""; });
     const activeAuthorization = (data.buyer_authorizations || []).find((item) =>
       !(data.buyer_authorization_revocations || []).some((revocation) => revocation.authorization_id === item.authorization_id)
