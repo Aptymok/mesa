@@ -64,3 +64,28 @@ def test_gateway_configuration_is_injected_and_never_hardcoded():
     from mesa.agent_runtime import OpenAICompatibleGateway
     with pytest.raises(ModelGatewayError):
         OpenAICompatibleGateway(endpoint="", model="", api_key="")
+
+
+def test_agent_run_persistence_records_prompts_responses_and_chain_event():
+    from mesa.agent_runtime import persist_agent_run
+    gateway = SequenceGateway([result("request normalized")])
+    run = AgentRuntime().run(gateway=gateway, task="Find 20 shirts", initial_agent="request_analyst",
+                             context={"currency": "MXN"})
+    class PersistenceDB:
+        def __init__(self):
+            self.transaction = None
+        def get_item(self, **kwargs):
+            return {"Item": {"head_hash": {"S": "previous-hash"}}}
+        def transact_write_items(self, **kwargs):
+            self.transaction = kwargs["TransactItems"]
+    db = PersistenceDB()
+    event_hash = persist_agent_run(client=db, table_name="mesa", operation_id="op-1", run=run)
+    assert event_hash
+    assert len(db.transaction) == 4
+    records = [entry["Put"]["Item"] for entry in db.transaction if "Put" in entry]
+    execution = next(item for item in records if item["record_key"]["S"].startswith("AGENT_EXECUTION#"))
+    assert execution["prompt_snapshot"]["S"]
+    assert execution["response_snapshot"]["S"]
+    assert execution["prompt_sha256"]["S"]
+    event = next(item for item in records if item["record_key"]["S"].startswith("EVENT#"))
+    assert event["event_type"]["S"] == "AGENT_RUN_RECORDED"
