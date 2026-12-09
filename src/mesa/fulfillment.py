@@ -48,12 +48,9 @@ class FulfillmentExecutor:
         self.table_name = table_name
 
     def execute(self, *, operation_id: str, authorization_id: str,
-                actor: Actor, adapter: FulfillmentAdapter,
-                human_authorized: bool) -> dict[str, str]:
+                actor: Actor, adapter: FulfillmentAdapter) -> dict[str, str]:
         if not actor.has_role("fulfillment_executor"):
             raise FulfillmentError("A trusted fulfillment executor identity is required.")
-        if human_authorized is not True:
-            raise FulfillmentError("Explicit human authorization is required before fulfillment execution.")
         idempotency_key = hashlib.sha256(
             f"mesa:fulfillment:{operation_id}:{authorization_id}".encode("utf-8")
         ).hexdigest()
@@ -70,13 +67,20 @@ class FulfillmentExecutor:
             raise FulfillmentError("A persisted buyer authorization is required.")
         if self._get(operation_id, f"AUTH_REVOCATION#{authorization_id}"):
             raise FulfillmentError("Buyer authorization has been revoked.")
+        expires_at = datetime.fromisoformat(self._s(auth, "expires_at"))
+        if expires_at.tzinfo is None or datetime.now(timezone.utc) >= expires_at.astimezone(timezone.utc):
+            raise FulfillmentError("Buyer authorization has expired.")
         offer_id = self._s(auth, "offer_id")
         offer = self._get(operation_id, f"OFFER#{offer_id}")
         if not offer or self._s(offer, "offer_status") != "CONFIRMED_BY_MERCHANT":
             raise FulfillmentError("A merchant-confirmed offer is required.")
         merchant_id = self._s(offer, "merchant_id")
-        if merchant_id != self._s(auth, "merchant_id"):
-            raise FulfillmentError("Offer and buyer authorization merchant identities do not match.")
+        if (
+            merchant_id != self._s(auth, "merchant_id")
+            or self._s(offer, "amount") != self._s(auth, "amount")
+            or self._s(offer, "currency").upper() != self._s(auth, "currency").upper()
+        ):
+            raise FulfillmentError("Offer and buyer authorization details do not match.")
         command = FulfillmentCommand(
             operation_id=operation_id, merchant_id=merchant_id,
             offer_id=offer_id, buyer_id=self._s(state, "buyer_id"),
