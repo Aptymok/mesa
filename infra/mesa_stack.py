@@ -96,7 +96,7 @@ class MesaStack(Stack):
         user_pool.add_domain(
             "MesaHostedUiDomain",
             cognito_domain=cognito.CognitoDomainOptions(
-                domain_prefix="mesa-participants-aptmok"
+                domain_prefix="mesa-participants-aptymok-2026"
             ),
         )
 
@@ -422,5 +422,5 @@ class MesaStack(Stack):
         CfnOutput(self, "MesaUserPoolClientId", value=user_pool_client.user_pool_client_id)
         CfnOutput(
             self, "MesaCognitoHostedUiUrl",
-            value=f"https://mesa-participants-aptmok.auth.{Stack.of(self).region}.amazoncognito.com",
+            value=f"https://mesa-participants-aptymok-2026.auth.{Stack.of(self).region}.amazoncognito.com",
         )
