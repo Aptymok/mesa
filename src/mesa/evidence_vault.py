@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 from mesa.contracts import Actor
+from mesa.reality_controls import add_months
 
 
 class EvidenceVaultError(ValueError):
@@ -48,6 +49,9 @@ class EvidenceVault:
         digest = hashlib.sha256(content).hexdigest()
         created_at = datetime.now(timezone.utc)
         retain_until = created_at + timedelta(days=self.retention_days)
+        minimum_six_months_until = add_months(created_at, 6)
+        if retain_until < minimum_six_months_until:
+            raise EvidenceVaultError("Configured evidence retention does not cover six calendar months.")
         object_key = f"operations/{operation_id}/evidence/{evidence_id}"
         try:
             result = self.object_store.put_object(
@@ -64,7 +68,10 @@ class EvidenceVault:
             "sha256": {"S": digest}, "byte_length": {"N": str(len(content))},
             "media_type": {"S": media_type}, "file_name": {"S": file_name},
             "source_reference": {"S": source_reference}, "uploaded_by": {"S": actor.actor_id},
-            "retention_until": {"S": retain_until.isoformat()}, "created_at": {"S": created_at.isoformat()},
+            "retention_until": {"S": retain_until.isoformat()},
+            "retention_minimum_until": {"S": minimum_six_months_until.isoformat()},
+            "retention_policy": {"S": "MINIMUM_SIX_CALENDAR_MONTHS"},
+            "created_at": {"S": created_at.isoformat()},
             "epistemic_status": {"S": "DECLARED"}, "integrity_status": {"S": "PENDING_READBACK"},
         }
         try:
