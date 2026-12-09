@@ -114,6 +114,9 @@ class MesaStack(Stack):
         pey_webhook_secret = secretsmanager.Secret.from_secret_name_v2(
             self, "PeyWebhookSecret", "mesa/pey/webhook-secret"
         )
+        model_gateway_secret = secretsmanager.Secret.from_secret_name_v2(
+            self, "MesaModelGatewayCredentials", "mesa/model-gateway/credentials"
+        )
 
         evidence_bucket = s3.Bucket(
             self,
@@ -142,6 +145,7 @@ class MesaStack(Stack):
                 "MESA_EVENTS_TABLE": table.table_name,
                 "MESA_READINESS": "incomplete",
                 "MESA_EVIDENCE_BUCKET": evidence_bucket.bucket_name,
+                "MESA_MODEL_GATEWAY_SECRET_ARN": model_gateway_secret.secret_arn,
                 "PEY_API_KEY_SECRET_ARN": pey_api_key.secret_arn,
                 "PEY_WEBHOOK_SECRET_ARN": pey_webhook_secret.secret_arn,
             },
@@ -172,6 +176,7 @@ class MesaStack(Stack):
 
         pey_api_key.grant_read(api_function)
         pey_webhook_secret.grant_read(api_function)
+        model_gateway_secret.grant_read(api_function)
         # Merchant store credentials are provisioned out-of-band per verified merchant.
         # The API can read only secrets under the MESA merchant connection namespace.
         api_function.add_to_role_policy(
@@ -244,6 +249,13 @@ class MesaStack(Stack):
         passport = operation.add_resource("passport")
         passport.add_method(
             "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
+        operation.add_resource("agent-runs").add_method(
+            "POST",
             integration,
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
