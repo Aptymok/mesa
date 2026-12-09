@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
+from mesa.reality_controls import persist_passport_access_audit
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
@@ -1135,6 +1136,7 @@ def get_operation_passport(
     buyer_id = state.get("buyer_id", {}).get("S")
     merchant_id = state.get("merchant_id", {}).get("S")
     merchant_owner_id = state.get("merchant_owner_actor_id", {}).get("S")
+    is_evidence_admin = actor.has_role("evidence_admin")
     is_buyer = actor.has_role("buyer") and actor.actor_id == buyer_id
     is_payment_merchant_owner = (
         actor.has_role("merchant_owner")
@@ -1161,7 +1163,17 @@ def get_operation_passport(
             )
         except Exception:
             return _response(500, {"error": "operation_access_check_failed"})
-    if not (is_buyer or is_payment_merchant_owner or is_offer_merchant_owner):
+    access_allowed = is_evidence_admin or is_buyer or is_payment_merchant_owner or is_offer_merchant_owner
+    try:
+        persist_passport_access_audit(
+            client=dynamodb, table_name=table_name, actor_id=actor.actor_id,
+            roles=sorted(actor.roles or {actor.role}), operation_id=operation_id,
+            decision="ALLOW" if access_allowed else "DENY",
+        )
+    except Exception:
+        if access_allowed:
+            return _response(503, {"error": "passport_access_audit_not_durably_recorded"})
+    if not access_allowed:
         return _response(403, {"error": "operation_participant_access_required"})
 
     try:
