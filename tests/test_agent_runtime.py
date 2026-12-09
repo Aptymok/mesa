@@ -130,3 +130,26 @@ def test_agent_execution_persists_registry_version_and_responsibility():
                                spec.version, spec.purpose)
     assert execution.agent_version == "1.0.0"
     assert execution.agent_responsibility == "read-only catalog analysis"
+
+
+def test_agent_run_persistence_can_extend_need_evidence_head_without_operation_head():
+    from mesa.agent_runtime import persist_agent_run
+    run = AgentRuntime().run(
+        gateway=SequenceGateway([result("need coordination prepared")]),
+        task="Coordinate need", initial_agent="coordinator",
+    )
+    class PersistenceDB:
+        def __init__(self): self.keys = []; self.transaction = None
+        def get_item(self, **kwargs):
+            self.keys.append(kwargs["Key"]["record_key"]["S"])
+            return {"Item": {"head_hash": {"S": "need-previous-hash"}}}
+        def transact_write_items(self, **kwargs): self.transaction = kwargs["TransactItems"]
+    db = PersistenceDB()
+    persist_agent_run(
+        client=db, table_name="mesa", operation_id="NEED#need-1", run=run,
+        initiated_by={"actor_id": "buyer-1", "role": "buyer"},
+        head_record_key="NEED_HEAD",
+    )
+    assert db.keys == ["NEED_HEAD"]
+    update = next(item["Update"] for item in db.transaction if "Update" in item)
+    assert update["Key"]["record_key"]["S"] == "NEED_HEAD"
