@@ -154,10 +154,11 @@ class WooCommerceOrderAdapter(CommerceOrderAdapter):
                      "Accept": "application/json"}, body=body)
 
     def create_order(self, command: OrderCommand) -> OrderObservation:
+        raw_product_id = str(command.source_reference).rsplit(":", 1)[-1]
         try:
-            product_id = int(command.source_reference)
+            product_id = int(raw_product_id)
         except (TypeError, ValueError) as exc:
-            raise CommerceWriteError("WooCommerce order requires a numeric observed product ID.") from exc
+            raise CommerceWriteError("WooCommerce order requires an observed numeric product ID.") from exc
         result = self._request("orders", "POST", {
             "status": "pending", "currency": command.currency,
             "customer_note": "MESA operation " + command.operation_id,
@@ -307,3 +308,56 @@ class CommerceWriteExecutor:
                 "provider_status": observation.provider_status,
                 "fulfillment_status": observation.fulfillment_status,
                 "epistemic_status": "OBSERVED"}
+
+
+class GuardedCommerceFulfillmentAdapter:
+    """Bridge commerce adapters into the existing paid/authorized FulfillmentExecutor."""
+
+    def __init__(self, *, executor: CommerceWriteExecutor, provider_adapter: CommerceOrderAdapter,
+                 authorization_id: str, source_reference: str):
+        self.executor = executor
+        self.provider_adapter = provider_adapter
+        self.authorization_id = authorization_id
+        self.source_reference = source_reference
+
+    def create_fulfillment(self, command: Any) -> Any:
+        from mesa.fulfillment import FulfillmentObservation
+        order = OrderCommand(
+            operation_id=command.operation_id, merchant_id=command.merchant_id,
+            buyer_id=command.buyer_id, authorization_id=self.authorization_id,
+            offer_id=command.offer_id, source_reference=self.source_reference,
+            quantity=command.quantity, amount=command.amount, currency=command.currency,
+            description=command.item_description, idempotency_key=command.idempotency_key,
+        )
+        result = self.executor.create_order(command=order, adapter=self.provider_adapter)
+        return FulfillmentObservation(
+            external_reference=result["external_order_id"],
+            provider_status=result["provider_status"], source_reference="commerce:order-create",
+            observed_at=datetime.now(timezone.utc),
+            details={"commerce_order_status": result["status"]},
+        )
+
+    def reconcile_fulfillment(self, *, idempotency_key: str,
+                              external_reference: str | None) -> Any:
+        from mesa.fulfillment import FulfillmentObservation
+        if not external_reference:
+            raise CommerceWriteError("External order identity is required for independent reconciliation.")
+        result = self.executor.reconcile(
+            operation_id=self._operation_for_key(idempotency_key),
+            idempotency_key=idempotency_key, adapter=self.provider_adapter,
+        )
+        return FulfillmentObservation(
+            external_reference=result["external_order_id"],
+            provider_status=result["fulfillment_status"],
+            source_reference="commerce:independent-readback",
+            observed_at=datetime.now(timezone.utc),
+            details=result,
+        )
+
+    def _operation_for_key(self, idempotency_key: str) -> str:
+        # The bridge is bound to one operation by its caller, preventing cross-operation lookup.
+        operation_id = getattr(self, "operation_id", None)
+        if not operation_id:
+            raise CommerceWriteError("Fulfillment adapter must be bound to an operation ID.")
+        return operation_id
+
