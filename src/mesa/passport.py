@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from mesa.contracts import EpistemicStatus, OperationEvent
 from mesa.event_log import calculate_event_hash
+from mesa.reality_controls import completeness_diagnostics
 
 
 class OperationNotFound(LookupError):
@@ -406,10 +407,17 @@ def build_operation_passport(
             if value:
                 intent_fields[field] = value
 
+    diagnostics = completeness_diagnostics(
+        event_chain,
+        operation_status=state_fields.get("operation_status"),
+        chain_status=chain_status,
+    )
+
     return {
         "operation_id": operation_id,
         "reconstruction_status": "OBSERVED",
         "event_chain_status": chain_status,
+        "completeness_diagnostics": diagnostics,
         "state": state_fields if state else {"epistemic_status": "NOT_OBSERVED"},
         "payment_intent": intent_fields if payment_intent else {"epistemic_status": "NOT_OBSERVED"},
         "buyer_authorizations": buyer_authorizations,
