@@ -86,6 +86,18 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
     previous_hash = _s(head, "head_hash")
     if not current_state or not previous_hash:
         raise TransitionRejected("Persisted operation state or event-chain head is incomplete.")
+    if target_state == "IN_RESEARCH" and actor.has_role("buyer") and _s(state, "buyer_id") != actor.actor_id:
+        raise TransitionRejected("Only the buyer who created this operation may start its research.")
+    if target_state == "IN_EXECUTION":
+        authorization_id = _s(state, "authorization_id")
+        authorization = client.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AUTH#{authorization_id}"},
+        }, ConsistentRead=True).get("Item") if authorization_id else None
+        revocation = client.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AUTH_REVOCATION#{authorization_id}"},
+        }, ConsistentRead=True).get("Item") if authorization_id else None
+        if not authorization or revocation or _s(authorization, "buyer_id") != _s(state, "buyer_id"):
+            raise TransitionRejected("A persisted, active buyer authorization is required.")
     validate_transition(current_state=current_state, target_state=target_state,
                         actor=actor, persisted_state=state, evidence=evidence)
 
@@ -94,7 +106,7 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
         offer = client.get_item(TableName=table_name, Key={
             "operation_id": {"S": operation_id}, "record_key": {"S": f"OFFER#{offer_id}"},
         }, ConsistentRead=True).get("Item")
-        if not offer or _s(offer, "offer_status") != "ACTIVE" or _s(offer, "merchant_id") != (actor.organization_id or ""):
+        if not offer or _s(offer, "offer_status") != "CONFIRMED_BY_MERCHANT" or _s(offer, "merchant_id") != (actor.organization_id or ""):
             raise TransitionRejected("The offer must be active and belong to the authenticated merchant.")
     elif target_state == "AUTHORIZED":
         auth_id = str(evidence["authorization_id"])
