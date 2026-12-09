@@ -293,6 +293,9 @@ class AgentRuntime:
                     executions.append(AgentExecution(
                         str(uuid4()), current, "FAILED", attempt, "unknown", "unknown", "NOT_OBSERVED",
                         {}, error_code, datetime.now(timezone.utc).isoformat()))
+                    if isinstance(exc, AgentOutputRejected):
+                        blockers.append(f"{current}:{error_code}")
+                        return AgentRun(run_id, "BLOCKED", tuple(executions), tuple(handoffs), final_output, tuple(blockers))
                     if attempt == self.max_attempts:
                         blockers.append(f"{current}:{error_code}")
             if not successful:
