@@ -317,8 +317,7 @@ def build_operation_passport(
             agent_runs.append({
                 "run_id": _string(item, "run_id"),
                 "status": _string(item, "status"),
-                "started_at": _string(item, "started_at"),
-                "completed_at": _string(item, "completed_at"),
+                "recorded_at": _string(item, "recorded_at"),
                 "event_hash": _string(item, "event_hash"),
             })
         elif key.startswith("AGENT_EXECUTION#"):
@@ -390,7 +389,7 @@ def build_operation_passport(
         "payments": sorted(payments, key=lambda value: value["observed_at"]),
         "webhook_receipts": sorted(receipts, key=lambda value: value["received_at"]),
         "evidence_records": sorted(evidence_records, key=lambda value: value["created_at"]),
-        "agent_runs": sorted(agent_runs, key=lambda value: value["started_at"]),
+        "agent_runs": sorted(agent_runs, key=lambda value: value["recorded_at"]),
         "agent_executions": sorted(agent_executions, key=lambda value: value["executed_at"]),
         "agent_handoffs": sorted(agent_handoffs, key=lambda value: value["created_at"]),
         "limitations": [
