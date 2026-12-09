@@ -47,3 +47,26 @@ def test_qr_auto_issue_requires_three_matching_authorities_and_terms():
     account["amount"]="99"
     result=maybe_issue_authorized_qr(offer=offer,buyer_authorization=auth,merchant_account=account,issue_qr=lambda: calls.append("bad"),now=now)
     assert not result["issued"] and calls == ["issued"]
+
+
+def test_observatory_marks_metrics_not_observed_without_supporting_source_events():
+    result = calculate_observatory([{"operation_id":"op","event_type":"REQUEST_CREATED","occurred_at":"2026-12-01T10:00:00+00:00"}])
+    assert result["metrics"]["operations_recorded"]["evidence_status"] == "OBSERVED"
+    assert result["metrics"]["reconstructed"]["evidence_status"] == "NOT_OBSERVED"
+    assert result["metrics"]["valid_event_chains"]["evidence_status"] == "NOT_OBSERVED"
+
+
+def test_observatory_api_normalizes_only_durably_accepted_payment_records():
+    from mesa.product_evidence_api import decode_event
+    payment = {"operation_id":{"S":"op"},"record_key":{"S":"PAYMENT#TX#tx"},"classification":{"S":"ACCEPTED"},"status":{"S":"PAID"},"epistemic_status":{"S":"OBSERVED"},"observed_at":{"S":"2026-12-01T10:00:00+00:00"}}
+    decoded = decode_event(payment)
+    assert decoded["event_type"] == "PAYMENT_PROVIDER_VERIFIED"
+    assert decoded["payload"]["signature_valid"] is True
+    payment["classification"] = {"S":"OVERPAYMENT"}
+    assert decode_event(payment) is None
+
+
+def test_observatory_api_reads_persisted_authorization_revocation_records():
+    from mesa.product_evidence_api import decode_event
+    record = {"operation_id":{"S":"op"},"record_key":{"S":"AUTH_REVOCATION#auth"},"revoked_at":{"S":"2026-12-01T10:00:00+00:00"}}
+    assert decode_event(record)["event_type"] == "AUTHORIZATION_REVOKED"
