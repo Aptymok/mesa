@@ -41,13 +41,13 @@ def publish_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str
     operation_id=(event.get("pathParameters") or {}).get("operationId")
     try:
         body=json.loads(event.get("body") or "{}")
-        if not isinstance(body,dict) or body.get("authorized") is not True or not isinstance(body.get("scope"),str): return response(400,{"error":"explicit_publication_consent_required"})
+        if not isinstance(body,dict) or body.get("authorized") is not True or body.get("scope") != "causal timeline, timestamps and hashes": return response(400,{"error":"explicit_scoped_publication_consent_required"})
         passport=build_operation_passport(client=dynamodb,table_name=table_name,operation_id=operation_id)
         state=passport.get("state",{})
         if actor.actor_id not in {state.get("buyer_id"),state.get("merchant_owner_actor_id")}: return response(403,{"error":"operation_participant_required"})
         consent={"authorized":True,"authorized_at":datetime.now(timezone.utc).isoformat(),"scope":body["scope"],"operation_id":operation_id}
         ref="MESA-"+uuid.uuid4().hex[:12].upper()
-        record=build_public_evidence_record(operation_id=operation_id,reference=ref,events=passport.get("events",[]),chain_status=passport.get("event_chain_status","NOT VERIFIED"),consent=consent)
+        record=build_public_evidence_record(operation_id=operation_id,reference=ref,events=passport.get("events",[]),chain_status=("VALID" if passport.get("event_chain_status") == "VALID" else "NOT VERIFIED"),consent=consent)
         if not validate_public_record(record): return response(500,{"error":"public_redaction_validation_failed"})
         dynamodb.put_item(TableName=table_name,Item={"operation_id":{"S":"PUBLIC_EVIDENCE"},"record_key":{"S":"PUBLIC#"+ref},"public_reference":{"S":ref},"record_json":{"S":json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=False)},"published_at":{"S":record["published_at"]},"publication_status":{"S":"PUBLISHED"}},ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
         return response(201,{"reference":ref,"publication_status":"PUBLISHED","record":record})
