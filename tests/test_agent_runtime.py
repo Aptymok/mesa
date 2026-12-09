@@ -79,7 +79,8 @@ def test_agent_run_persistence_records_prompts_responses_and_chain_event():
         def transact_write_items(self, **kwargs):
             self.transaction = kwargs["TransactItems"]
     db = PersistenceDB()
-    event_hash = persist_agent_run(client=db, table_name="mesa", operation_id="op-1", run=run)
+    event_hash = persist_agent_run(client=db, table_name="mesa", operation_id="op-1", run=run,
+                                  initiated_by={"actor_id": "buyer-1", "role": "buyer"})
     assert event_hash
     assert len(db.transaction) == 4
     records = [entry["Put"]["Item"] for entry in db.transaction if "Put" in entry]
@@ -89,6 +90,11 @@ def test_agent_run_persistence_records_prompts_responses_and_chain_event():
     assert execution["prompt_sha256"]["S"]
     event = next(item for item in records if item["record_key"]["S"].startswith("EVENT#"))
     assert event["event_type"]["S"] == "AGENT_RUN_RECORDED"
+    run_record = next(item for item in records if item["record_key"]["S"].startswith("AGENT_RUN#"))
+    assert run_record["initiated_by_id"]["S"] == "buyer-1"
+    assert run_record["initiated_by_role"]["S"] == "buyer"
+    event_payload = json.loads(event["payload_json"]["S"])
+    assert event_payload["initiated_by"]["actor_id"] == "buyer-1"
 
 
 def test_agent_persistence_redacts_credentials_before_hashing_snapshots():
