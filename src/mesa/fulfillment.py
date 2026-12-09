@@ -225,4 +225,4 @@ class FulfillmentExecutor:
 
     @staticmethod
     def _s(item: Any, key: str) -> str:
-        return item.get(key, {}).get("S", "") if isinstance(item, dict) else ""
+        return (item.get(key, {}).get("S") or item.get(key, {}).get("N") or "") if isinstance(item, dict) else ""
