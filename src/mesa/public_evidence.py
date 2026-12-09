@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 PUBLIC_EVENT_TYPES = {
- "REQUEST_RECORDED": "Request recorded", "AGENT_RUN_RECORDED": "Agent execution",
+ "REQUEST_RECORDED": "Request recorded", "REQUEST_CREATED": "Request recorded", "AGENT_RUN_RECORDED": "Agent execution",
  "MERCHANT_OFFER_CONFIRMED": "Offer confirmed", "BUYER_PAYMENT_AUTHORIZED": "Human authorization",
- "PAYMENT_PROVIDER_VERIFIED": "Payment observed", "PEY_PAYMENT_CONFIRMED": "Payment observed",
- "FULFILLMENT_CONFIRMED": "Fulfillment returned", "IOT_TELEMETRY_RETURNED": "IoT returned"
+ "PAYMENT_PROVIDER_VERIFIED": "Payment observed", "PAYMENT_ACCEPTED": "Payment observed", "PEY_PAYMENT_CONFIRMED": "Payment observed",
+ "FULFILLMENT_CONFIRMED": "Fulfillment returned", "FULFILLED": "Fulfillment returned", "IOT_TELEMETRY_RETURNED": "IoT returned"
 }
 SAFE_AGENT_KEYS = {"agent_id", "agent_version", "provider", "model", "tool_names"}
 REF_RE = re.compile(r"^MESA-[A-Z0-9]{8,32}$")
