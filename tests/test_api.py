@@ -213,7 +213,7 @@ def test_agent_run_endpoint_rejects_unrelated_actor_before_secret_access():
     response = run_operation_agents_endpoint(
         {"requestContext": {"authorizer": {"claims": {
             "sub": "intruder", "email": "intruder@example.test", "email_verified": "true",
-            "cognito:groups": ["buyers"],
+            "auth_time": "1796493600", "cognito:groups": ["buyers"],
         }}}, "pathParameters": {"operationId": "op-1"}},
         dynamodb=NoCall(), secrets_client=NoCall(), table_name="mesa",
         model_gateway_secret_arn="secret-arn",
