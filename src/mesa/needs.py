@@ -181,7 +181,19 @@ def create_need(
                 "criticality": criticality,
             },
         )
-        operation_hash = calculate_event_hash(operation_event, None)
+        request_hash = calculate_event_hash(operation_event, None)
+        research_event = OperationEvent(
+            operation_id=linked_operation_id,
+            event_type="RESEARCH_STARTED",
+            epistemic_status=EpistemicStatus.DERIVED,
+            actor_id="mesa-system:need-linker",
+            source_reference="mesa:needs.create",
+            occurred_at=instant,
+            payload={"need_id": need_id, "criticality": criticality,
+                     "coordination_lane": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED"},
+            previous_event_hash=request_hash,
+        )
+        operation_hash = calculate_event_hash(research_event, request_hash)
         operation_state = {
             "operation_id": {"S": linked_operation_id},
             "record_key": {"S": "STATE"},
@@ -191,7 +203,7 @@ def create_need(
             "request_quantity": {"N": str(quantity)},
             "request_currency": {"S": currency},
             "request_notes": {"S": ""},
-            "operation_status": {"S": "REQUESTED"},
+            "operation_status": {"S": "IN_RESEARCH"},
             "payment_status": {"S": "NOT_READY"},
             "fulfillment_status": {"S": "HELD"},
             "epistemic_status": {"S": "DECLARED"},
@@ -200,14 +212,16 @@ def create_need(
         }
         operation_head = {
             "operation_id": {"S": linked_operation_id}, "record_key": {"S": "HEAD"},
-            "head_hash": {"S": operation_hash}, "last_event_id": {"S": operation_event.event_id},
+            "head_hash": {"S": operation_hash}, "last_event_id": {"S": research_event.event_id},
         }
         linked_operation_records = [
             {"Put": {"TableName": table_name, "Item": operation_state,
                      "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
             {"Put": {"TableName": table_name, "Item": operation_head,
                      "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
-            {"Put": {"TableName": table_name, "Item": _event_item(operation_event, operation_hash),
+            {"Put": {"TableName": table_name, "Item": _event_item(operation_event, request_hash),
+                     "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
+            {"Put": {"TableName": table_name, "Item": _event_item(research_event, operation_hash),
                      "ConditionExpression": "attribute_not_exists(operation_id) AND attribute_not_exists(record_key)"}},
         ]
         state["linked_operation_id"] = {"S": linked_operation_id}
