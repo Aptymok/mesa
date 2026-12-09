@@ -26,6 +26,11 @@ class DB:
         key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
         item = self.items[key]
         vals = kwargs["ExpressionAttributeValues"]
+        if ":provider_status" in vals:
+            item["provider_status"] = vals[":provider_status"]
+            item["source_reference"] = vals[":source"]
+            item["observed_at"] = vals[":at"]
+            item["details_json"] = vals[":details"]
         if "external_reference" in vals:
             item["external_reference"] = vals[":external"]
             item["fulfillment_id"] = vals[":id"]
@@ -36,6 +41,8 @@ class DB:
         if ":status" in vals:
             item["status"] = vals[":status"]
             if ":id" in vals: item["fulfillment_id"] = vals[":id"]
+    def transact_write_items(self, **kwargs):
+        self.transaction = kwargs["TransactItems"]
 
 class Adapter:
     def __init__(self, status="SUBMITTED"): self.status = status
@@ -91,3 +98,33 @@ def test_buyer_confirmation_is_independent_and_required_for_verified_completion(
     confirmed = service.confirm_buyer_delivery(operation_id="op", fulfillment_id=result["fulfillment_id"],
         buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
     assert confirmed["verification_status"] == "VERIFIED"
+
+
+def test_reconciliation_updates_existing_provider_record_without_duplicate():
+    db = DB()
+    service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
+    first = service.execute(operation_id="op", authorization_id="auth",
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("SUBMITTED"), human_authorized=True)
+    intent = next(v for (op, key), v in db.items.items() if key.startswith("FULFILLMENT#INTENT#"))
+    idempotency_key = intent["idempotency_key"]["S"]
+    reconciled = service.reconcile(operation_id="op", idempotency_key=idempotency_key,
+                                   adapter=Adapter("FULFILLED"))
+    assert reconciled["fulfillment_id"] == first["fulfillment_id"]
+    record = db.items[("op", f"FULFILLMENT#{first['fulfillment_id']}")]
+    assert record["provider_status"]["S"] == "FULFILLED"
+
+def test_completion_requires_buyer_confirmation_and_closes_operation_state():
+    db = DB()
+    db.items[("op", "HEAD")] = {"head_hash": {"S": "prior-hash"}}
+    service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
+    result = service.execute(operation_id="op", authorization_id="auth",
+        actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"), human_authorized=True)
+    with pytest.raises(FulfillmentError, match="confirmation"):
+        service.complete_operation(operation_id="op", fulfillment_id=result["fulfillment_id"],
+                                   actor=actor("fulfillment_executor", "worker"))
+    service.confirm_buyer_delivery(operation_id="op", fulfillment_id=result["fulfillment_id"],
+        buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
+    completed = service.complete_operation(operation_id="op", fulfillment_id=result["fulfillment_id"],
+                                           actor=actor("fulfillment_executor", "worker"))
+    assert completed["operation_status"] == "COMPLETED"
+    assert db.transaction
