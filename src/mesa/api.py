@@ -873,7 +873,9 @@ def register_mcp_server_endpoint(
     server_name = payload.get("server_name")
     server_url = payload.get("server_url")
     consent = payload.get("human_consent_confirmed")
-    secret_reference = f"secretsmanager:mesa/mcp/{actor.actor_id}/{str(server_name or 'unnamed')}"
+    if not isinstance(server_name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", server_name):
+        return _response(400, {"error": "mcp_server_name_invalid"})
+    secret_reference = f"secretsmanager:mesa/mcp/{actor.actor_id}/{server_name}"
     try:
         result = ConnectorHub(client=dynamodb, table_name=table_name).register_mcp_server(
             owner_id=actor.actor_id, actor_id=actor.actor_id,
