@@ -28,6 +28,24 @@ jobs:
             "https://github.com/${SOURCE_REPOSITORY}/archive/${SOURCE_REF}.tar.gz" \
             --output /tmp/mesa-source.tar.gz
           tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
+      - name: Inject public MESA environment configuration
+        env:
+          MESA_API_BASE_URL: ${{ vars.MESA_API_BASE_URL }}
+          MESA_COGNITO_HOSTED_UI_URL: ${{ vars.MESA_COGNITO_HOSTED_UI_URL }}
+          MESA_USER_POOL_ID: ${{ vars.MESA_USER_POOL_ID }}
+          MESA_USER_POOL_CLIENT_ID: ${{ vars.MESA_USER_POOL_CLIENT_ID }}
+        run: |
+          python - <<'PY'
+          import json, os
+          config = {
+              "apiBaseUrl": os.environ.get("MESA_API_BASE_URL", ""),
+              "cognitoHostedUiUrl": os.environ.get("MESA_COGNITO_HOSTED_UI_URL", ""),
+              "userPoolId": os.environ.get("MESA_USER_POOL_ID", ""),
+              "userPoolClientId": os.environ.get("MESA_USER_POOL_CLIENT_ID", ""),
+          }
+          with open("web/runtime-config.js", "w", encoding="utf-8") as output:
+              output.write("window.MESA_PUBLIC_CONFIG = " + json.dumps(config) + ";\\n")
+          PY
       - name: Enable and configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
