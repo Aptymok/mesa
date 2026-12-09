@@ -210,12 +210,15 @@ def test_catalog_assessment_uses_authenticated_merchant_secret_and_never_authori
 
 def test_agent_run_endpoint_rejects_unrelated_actor_before_secret_access():
     from mesa.api import run_operation_agents_endpoint
+    class OperationDB:
+        def get_item(self, **kwargs):
+            return {"Item": {"buyer_id": {"S": "buyer-123"}}}
     response = run_operation_agents_endpoint(
         {"requestContext": {"authorizer": {"claims": {
             "sub": "intruder", "email": "intruder@example.test", "email_verified": "true",
             "auth_time": "1796493600", "cognito:groups": ["buyers"],
         }}}, "pathParameters": {"operationId": "op-1"}},
-        dynamodb=NoCall(), secrets_client=NoCall(), table_name="mesa",
+        dynamodb=OperationDB(), secrets_client=NoCall(), table_name="mesa",
         model_gateway_secret_arn="secret-arn",
     )
     assert response["statusCode"] == 403
