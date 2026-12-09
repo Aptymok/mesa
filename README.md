@@ -1,5 +1,20 @@
 # Estado operativo vigente — 9 de diciembre de 2026
 
+## Actualización del Lote 4
+
+Los cambios siguientes están implementados en `main`. Son capacidades de producto y contratos de integración; no acreditan que AWS, Cognito, Pey o una tienda estén desplegados y verificados en vivo.
+
+- **Propuestas automáticas:** el Pasaporte incorpora una propuesta derivada de observaciones de catálogo persistidas, cantidad/moneda declaradas y autorizaciones/consentimientos vigentes. Prellena oferta, expiración sugerida, idempotencia y campos de cobro compatibles con Pey. Las autorizaciones vencidas o revocadas no se proponen. La propuesta es editable; el agente no confirma ofertas, no autoriza compras ni crea QR.
+- **Credenciales de conexiones:** `POST /v1/connectors/credentials` guarda credenciales en AWS Secrets Manager bajo el espacio del comerciante. La respuesta devuelve una referencia segura y el estado, nunca el secreto. `GET /v1/connectors` lista metadatos del dueño; `POST /v1/connectors/revoke` revoca la conexión sin exponer ni borrar el secreto.
+- **Verificación:** Pey puede verificarse mediante lectura real de la cuenta bancaria y comparación de titular/estado CoDi. Shopify/WooCommerce pasan a CONNECTED sólo después de una evaluación de catálogo real satisfactoria. MCP queda PENDING: el handshake y la ejecución de herramientas todavía no están implementados.
+- **CoDi:** las credenciales Pey guardadas por comerciante se usan para crear QR sólo después de que la cuenta haya sido verificada y no revocada. La autoridad de comprador, el consentimiento del comerciante y el clic explícito de creación siguen siendo gates separados.
+- **Pasaporte por agente:** la interfaz muestra identidad, responsabilidad, versión, modelo, snapshots sanitizados de prompt/respuesta, hashes, timestamp, salida y handoffs. La ejecución actual no persiste llamadas reales a herramientas/MCP; la interfaz lo declara como NOT_REPORTED, no lo inventa.
+- **Ajustes y manual:** nueva vista de Settings / Connections, selección de permisos mínimos, guardado de credenciales, verificación/revocación y guía contextual de siete pasos para comprador/comerciante.
+- **Configuración web:** `web/config.js` ya no se edita manualmente. El workflow de Pages genera `runtime-config.js` desde las variables públicas del repositorio: `MESA_API_BASE_URL`, `MESA_COGNITO_HOSTED_UI_URL`, `MESA_USER_POOL_ID`, `MESA_USER_POOL_CLIENT_ID`. Esos valores se obtienen de los outputs CDK después de un despliegue AWS autorizado. No son secretos; no se han configurado ni desplegado desde esta tarea.
+- **Pruebas:** se añadieron pruebas de almacenamiento seguro, revocación, verificación Pey, redacción de secretos, aislamiento del Pasaporte y propuestas sin autoridad ejecutiva. CI sigue ejecutando sintaxis JS, compilación Python, pytest y síntesis CDK.
+
+**Pendientes operativos:** desplegar la pila AWS bajo autorización, configurar variables públicas de Pages, iniciar sesión con cuentas Cognito reales, comprobar tienda y Pey en vivo, provisionar credenciales de MCP y construir/ejercitar handshake y herramientas MCP. No se ejecutó despliegue AWS ni Vercel.
+
 ## Actualización del Lote 3
 
 Los siguientes cambios están implementados en `main`; la presencia de código no equivale a una operación comercial observada en vivo.
