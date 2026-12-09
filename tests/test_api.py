@@ -623,3 +623,16 @@ def test_merchant_pey_connection_verification_requires_provider_readback(monkeyp
     assert body["codi_status"] == "ACTIVE"
     assert "secret-key" not in response["body"]
     assert db.updates[0]["ExpressionAttributeValues"][":connected"] == {"S": "CONNECTED"}
+
+
+def test_store_and_pey_connections_require_primary_binding_until_multi_store_support_exists():
+    import mesa.api as api
+    response = api.save_connection_credentials_endpoint(
+        participant_event(
+            groups=["merchant_owners"],
+            body='{"provider":"pey","connection_id":"secondary","credentials":{"api_key":"x"},"human_consent_confirmed":true}',
+        ),
+        dynamodb=NoCall(), secrets_client=NoCall(), table_name="mesa",
+    )
+    assert response["statusCode"] == 400
+    assert "primary_connection_id" in response["body"]
