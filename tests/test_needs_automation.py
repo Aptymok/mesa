@@ -20,8 +20,6 @@ def actor():
 class NeedDB:
     def __init__(self, owner="buyer-1"):
         self.owner = owner
-    def __init__(self, owner="buyer-1"):
-        self.owner = owner
         self.transactions = []
     def get_item(self, **kwargs):
         if kwargs["Key"]["record_key"]["S"] == "NEED_HEAD":
