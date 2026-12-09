@@ -98,8 +98,20 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
         }, ConsistentRead=True).get("Item") if authorization_id else None
         if not authorization or revocation or _s(authorization, "buyer_id") != _s(state, "buyer_id"):
             raise TransitionRejected("A persisted, active buyer authorization is required.")
+    validation_state = dict(state)
+    if target_state == "IN_EXECUTION":
+        authorization_id = str(evidence.get("authorization_id") or "")
+        authorization = client.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AUTH#{authorization_id}"},
+        }, ConsistentRead=True).get("Item") if authorization_id else None
+        revocation = client.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": f"AUTH_REVOCATION#{authorization_id}"},
+        }, ConsistentRead=True).get("Item") if authorization_id else None
+        if not authorization or revocation or _s(authorization, "buyer_id") != _s(state, "buyer_id"):
+            raise TransitionRejected("A persisted, active buyer authorization is required.")
+        validation_state["authorization_id"] = {"S": authorization_id}
     validate_transition(current_state=current_state, target_state=target_state,
-                        actor=actor, persisted_state=state, evidence=evidence)
+                        actor=actor, persisted_state=validation_state, evidence=evidence)
 
     if target_state == "OFFERED":
         offer_id = str(evidence["offer_id"])
