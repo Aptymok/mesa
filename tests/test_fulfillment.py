@@ -6,9 +6,10 @@ from mesa.fulfillment import FulfillmentError, FulfillmentExecutor, FulfillmentO
 class DB:
     def __init__(self):
         self.items = {
-            ("op", "STATE"): {"buyer_id": {"S": "buyer"}, "operation_status": {"S": "IN_FULFILLMENT"},
+            ("op", "STATE"): {"buyer_id": {"S": "buyer"}, "operation_status": {"S": "PAID"},
                 "payment_status": {"S": "PAID"}, "accepted_transaction_id": {"S": "tx"},
                 "fulfillment_status": {"S": "RELEASE_READY"}},
+            ("op", "HEAD"): {"head_hash": {"S": "genesis-hash"}, "last_event_id": {"S": "initial"}},
             ("op", "AUTH#auth"): {"buyer_id": {"S": "buyer"}, "merchant_id": {"S": "merchant"}, "offer_id": {"S": "offer"}},
             ("op", "OFFER#offer"): {"merchant_id": {"S": "merchant"}, "offer_status": {"S": "CONFIRMED_BY_MERCHANT"},
                 "quantity": {"N": "2"}, "amount": {"S": "100"}, "currency": {"S": "MXN"},
@@ -43,6 +44,20 @@ class DB:
             if ":id" in vals: item["fulfillment_id"] = vals[":id"]
     def transact_write_items(self, **kwargs):
         self.transaction = kwargs["TransactItems"]
+        for action in self.transaction:
+            if "Update" in action:
+                update = action["Update"]
+                key = (update["Key"]["operation_id"]["S"], update["Key"]["record_key"]["S"])
+                item = self.items[key]
+                values = update["ExpressionAttributeValues"]
+                if ":target" in values: item["operation_status"] = values[":target"]
+                if ":new_hash" in values:
+                    item["head_hash"] = values[":new_hash"]
+                    item["last_event_id"] = values[":event_id"]
+            elif "Put" in action:
+                item = action["Put"]["Item"]
+                key = (item["operation_id"]["S"], item["record_key"]["S"])
+                self.items[key] = item
 
 class Adapter:
     def __init__(self, status="SUBMITTED"): self.status = status
@@ -116,7 +131,6 @@ def test_reconciliation_updates_existing_provider_record_without_duplicate():
 
 def test_completion_requires_buyer_confirmation_and_closes_operation_state():
     db = DB()
-    db.items[("op", "HEAD")] = {"head_hash": {"S": "prior-hash"}}
     service = FulfillmentExecutor(dynamodb=db, table_name="mesa")
     result = service.execute(operation_id="op", authorization_id="auth",
         actor=actor("fulfillment_executor", "worker"), adapter=Adapter("FULFILLED"), human_authorized=True)
