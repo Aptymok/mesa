@@ -7,7 +7,7 @@ import json
 import hashlib
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 import os
 import re
 from dataclasses import asdict
@@ -661,7 +661,7 @@ def create_buyer_payment_authorization_endpoint(
         if expires_at.astimezone(timezone.utc) > offer_expiry.astimezone(timezone.utc):
             return _response(400, {"error": "authorization_cannot_outlive_offer"})
         authorization = PaymentAuthorization(
-            authorization_id=str(uuid4()),
+            authorization_id=str(uuid5(NAMESPACE_URL, f"mesa:buyer-payment:{operation_id}:{offer_id}:{actor.actor_id}")),
             operation_id=operation_id,
             offer_id=offer_id,
             buyer_id=actor.actor_id,
@@ -672,14 +672,39 @@ def create_buyer_payment_authorization_endpoint(
             authorized_at=now,
             expires_at=expires_at.astimezone(timezone.utc),
         )
-        persist_payment_authorization(
-            client=dynamodb,
-            table_name=table_name,
-            buyer=actor,
-            authorization=authorization,
-            source_reference="cognito:sub",
-            now=now,
-        )
+        existing_authorization = dynamodb.get_item(
+            TableName=table_name,
+            Key={"operation_id": {"S": operation_id},
+                 "record_key": {"S": "AUTH#" + authorization.authorization_id}},
+            ConsistentRead=True,
+        ).get("Item")
+        if existing_authorization:
+            expected = {
+                "buyer_id": actor.actor_id, "offer_id": offer_id,
+                "merchant_id": authorization.merchant_id,
+                "amount": format(authorization.amount, "f"),
+                "currency": authorization.currency.upper(), "purpose": authorization.purpose,
+                "expires_at": authorization.expires_at.isoformat(),
+            }
+            for field, value in expected.items():
+                stored = existing_authorization.get(field, {}).get("S", "")
+                if field == "expires_at":
+                    stored = datetime.fromisoformat(stored).astimezone(timezone.utc).isoformat()
+                    value = datetime.fromisoformat(value).astimezone(timezone.utc).isoformat()
+                if stored != value:
+                    return _response(409, {"error": "buyer_authorization_idempotency_conflict"})
+            authorization = PaymentAuthorization(
+                authorization_id=authorization.authorization_id, operation_id=operation_id,
+                offer_id=offer_id, buyer_id=actor.actor_id, merchant_id=authorization.merchant_id,
+                amount=authorization.amount, currency=authorization.currency, purpose=authorization.purpose,
+                authorized_at=datetime.fromisoformat(existing_authorization["authorized_at"]["S"]),
+                expires_at=datetime.fromisoformat(existing_authorization["expires_at"]["S"]),
+            )
+        else:
+            persist_payment_authorization(
+                client=dynamodb, table_name=table_name, buyer=actor,
+                authorization=authorization, source_reference="cognito:sub", now=now,
+            )
     except (ValueError, KeyError, InvalidOperation) as exc:
         return _response(400, {"error": "payment_authorization_rejected", "detail": str(exc)})
     except Exception:
