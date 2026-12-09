@@ -89,3 +89,23 @@ def test_invalid_chain_is_reported_as_contradicted():
     result = completeness_diagnostics([], operation_status="REQUESTED", chain_status="CONTRADICTED")
     assert result["completeness_status"] == "CONTRADICTED"
     assert result["contradictions"] == ["EVENT_CHAIN_CONTRADICTED"]
+
+
+def test_passport_access_audit_is_durably_written_with_allow_or_deny():
+    from mesa.reality_controls import persist_passport_access_audit
+
+    class Store:
+        def __init__(self):
+            self.items = []
+        def put_item(self, **kwargs):
+            self.items.append(kwargs["Item"])
+
+    store = Store()
+    result = persist_passport_access_audit(
+        client=store, table_name="mesa", actor_id="outsider", roles=["buyer"],
+        operation_id="op-9", decision="DENY",
+        occurred_at=datetime(2026, 12, 9, tzinfo=timezone.utc),
+    )
+    assert result["decision"] == "DENY"
+    assert store.items[0]["operation_id"]["S"] == "ACCESS_AUDIT#op-9"
+    assert store.items[0]["event_type"]["S"] == "PASSPORT_ACCESS_AUDITED"
