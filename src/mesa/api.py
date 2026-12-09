@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.passport import OperationNotFound, build_operation_passport
-from mesa.reality_controls import persist_passport_access_audit
+from mesa.reality_controls import persist_passport_access_audit, sanitize_trace
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
 from mesa.contracts import Actor, Offer, PaymentAuthorization
@@ -1966,6 +1966,26 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "store_connector_registry_not_configured"})
         return register_store_connector_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/mcp/handshake" or resource == "/connectors/mcp/handshake"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "mcp_runtime_not_configured"})
+        return mcp_handshake_endpoint(event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/mcp/call" or resource == "/connectors/mcp/call"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "mcp_runtime_not_configured"})
+        return mcp_tool_call_endpoint(event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
 
     if method == "POST" and (path == "/connectors/mcp" or resource == "/connectors/mcp"):
         try:
