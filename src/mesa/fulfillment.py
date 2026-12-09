@@ -55,8 +55,8 @@ class FulfillmentExecutor:
         if human_authorized is not True:
             raise FulfillmentError("Explicit human authorization is required before fulfillment execution.")
         state = self._get(operation_id, "STATE")
-        if not state or self._s(state, "operation_status") != "IN_FULFILLMENT":
-            raise FulfillmentError("Operation is not in the fulfillment state.")
+        if not state or self._s(state, "operation_status") != "PAID":
+            raise FulfillmentError("Operation must be durably paid before fulfillment begins.")
         if self._s(state, "payment_status") != "PAID" or not self._s(state, "accepted_transaction_id"):
             raise FulfillmentError("A durably accepted payment is required.")
         auth = self._get(operation_id, f"AUTH#{authorization_id}")
@@ -92,6 +92,19 @@ class FulfillmentExecutor:
             "merchant_id": {"S": merchant_id}, "status": {"S": "CREATING"},
             "created_at": {"S": created_at}, "epistemic_status": {"S": "DECLARED"},
         }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        try:
+            transition_operation_state(
+                client=self.dynamodb, table_name=self.table_name, operation_id=operation_id,
+                actor=actor, target_state="IN_FULFILLMENT",
+                evidence={"transaction_id": self._s(state, "accepted_transaction_id")},
+            )
+        except Exception as exc:
+            self.dynamodb.update_item(TableName=self.table_name, Key={
+                "operation_id": {"S": operation_id}, "record_key": {"S": intent_key},
+            }, UpdateExpression="SET #status = :blocked",
+               ExpressionAttributeNames={"#status": "status"},
+               ExpressionAttributeValues={":blocked": {"S": "BLOCKED_AUTHORITY"}})
+            raise FulfillmentError("Fulfillment intent is recorded but execution is blocked by the lifecycle gate.") from exc
         try:
             observation = adapter.create_fulfillment(command)
             return self._persist_observation(
