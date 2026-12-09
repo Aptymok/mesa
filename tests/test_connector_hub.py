@@ -128,3 +128,30 @@ def test_mcp_permission_cannot_be_granted_without_owner_consent_or_expanded_scop
             connector_id=registered["connector_id"], tool_name="search_catalog",
             principal_type="user", principal_id="buyer-1", scopes=("orders.create",),
             human_consent_confirmed=True)
+
+
+def test_store_registration_persists_platform_and_keeps_write_execution_blocked():
+    db = MemoryDynamo()
+    hub = ConnectorHub(client=db, table_name="mesa")
+    result = hub.register_store_connector(
+        owner_actor_id="merchant-owner-1", merchant_id="merchant-1",
+        actor_id="merchant-owner-1", store_url="https://shop-one.myshopify.com",
+        scopes=("catalog.read", "inventory.read", "orders.create"),
+        human_consent_confirmed=True,
+        secret_reference="secretsmanager:mesa/merchants/merchant-1/store-connection",
+    )
+    record = db.items[("CONNECTOR#merchant-owner-1", f"STORE#{result['connector_id']}")]
+    assert result["platform"] == "shopify"
+    assert result["write_execution_authorized"] is False
+    assert record["capabilities_json"]["S"].find('"write_execution": "NOT_AUTHORIZED"') >= 0
+    assert record["status"]["S"] == "PENDING_CREDENTIAL_VERIFICATION"
+
+
+def test_store_registration_rejects_missing_consent_and_unknown_platform():
+    hub = ConnectorHub(client=MemoryDynamo(), table_name="mesa")
+    with pytest.raises(ConnectorError, match="consent"):
+        hub.register_store_connector(
+            owner_actor_id="owner", merchant_id="merchant", actor_id="owner",
+            store_url="https://shop.example.com", scopes=("catalog.read",),
+            human_consent_confirmed=False, secret_reference="secretsmanager:mesa/store",
+        )
