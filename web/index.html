@@ -197,6 +197,8 @@
           </div>
           <label for="connection-api-key">API key / access token</label><input id="connection-api-key" type="password" autocomplete="new-password" required>
           <label for="connection-api-secret">API secret (if required)</label><input id="connection-api-secret" type="password" autocomplete="new-password">
+          <label for="connection-bank-account-id">Pey bank account ID (Pey only)</label><input id="connection-bank-account-id" autocomplete="off">
+          <label for="connection-legal-name">Declared account-holder legal name (Pey only)</label><input id="connection-legal-name" autocomplete="organization">
           <label for="connection-extra">Additional credential (optional)</label><input id="connection-extra" type="password" autocomplete="new-password">
           <label class="consent-line"><input type="checkbox" id="connection-consent" required> I authorize MESA to store these credentials in the merchant's private Secrets Manager namespace.</label>
           <button class="button button-primary" type="submit" id="save-connection">Save securely</button>
