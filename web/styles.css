@@ -6,3 +6,17 @@
 .merchant-forms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}.merchant-form{padding:20px}.merchant-form .panel-heading h2{font-size:17px}.merchant-form>label{display:block;margin:13px 0 6px;font-size:11px;font-weight:600}.merchant-form>input{width:100%;min-height:38px;border:1px solid var(--line);border-radius:4px;padding:8px 10px}.scope-list{display:flex;gap:12px;flex-wrap:wrap;margin:13px 0}.scope-list label,.consent-line{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--muted)}.merchant-form .consent-line{margin:13px 0}.merchant-form .button{margin-top:10px}.merchant-form .field-grid{margin-top:10px}.merchant-form .field-grid input,.merchant-form .field-grid select{width:100%;min-height:36px}.need-card>.text-button{margin:0 0 8px;font-size:10px}@media(max-width:900px){.merchant-forms{grid-template-columns:1fr}}@media(max-width:720px){.merchant-form{padding:17px}}
 
 .need-history{margin-top:10px}.need-history pre{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#f7f7f5;border:1px solid var(--line);padding:12px;font:10px/1.55 var(--mono);color:#424b54}.passport-section-title{font-size:15px;margin:24px 0 10px}
+
+
+/* Settings, contextual guide and per-agent evidence inspector */
+.quick-guide { position: relative; }
+.quick-guide > summary { cursor: pointer; list-style: none; color: var(--muted, #777); font-size: 12px; padding: 9px 12px; border: 1px solid var(--line, #ddd); border-radius: 8px; }
+.quick-guide-panel { position: absolute; right: 0; top: calc(100% + 10px); width: min(390px, 88vw); max-height: 70vh; overflow: auto; z-index: 30; padding: 18px; border: 1px solid var(--line, #ddd); border-radius: 12px; background: var(--surface, #fff); box-shadow: 0 14px 36px rgba(0,0,0,.14); color: var(--ink, #222); font-size: 13px; line-height: 1.55; }
+.quick-guide-panel ol { padding-left: 20px; margin: 8px 0 14px; }
+.quick-guide-panel p { color: var(--muted, #777); }
+.settings-panel { max-width: 720px; margin-bottom: 28px; }
+.settings-panel input[type="password"], .settings-panel input[type="url"], .settings-panel input:not([type]) { width: 100%; }
+.agent-passport-card { margin: 12px 0; padding: 14px 16px; border: 1px solid var(--line, #ddd); border-radius: 10px; background: var(--surface, #fff); }
+.agent-passport-card > summary { cursor: pointer; font-weight: 600; }
+.agent-execution { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #ddd); }
+.agent-snapshot { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: var(--soft, #f5f5f3); font-size: 11px; }
