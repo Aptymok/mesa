@@ -251,3 +251,18 @@ The price ceiling must be sent as a decimal string to avoid binary floating-poin
 ## Latest CI observation — 6 December 2026 (Need purchase constraints)
 
 GitHub Actions run 220 (`47631016028`) for commit `2957c2bf5404f321f2c87430ae68e94d19759d42fad44c0eb1501e55cce1c927` completed successfully. All 91 Python tests passed in 0.10 seconds, and AWS CDK synthesis succeeded. The run includes the optional need currency and unit-price ceiling fields, validation against invalid or floating-point price input, and existing deadline-monitor regression coverage. This verifies code, tests, and infrastructure synthesis only; AWS resources remain undeployed, and no live merchant catalog search has been exercised.
+
+
+## Merchant catalog assessment API
+
+The authenticated merchant-owner endpoint `POST /v1/operations/{operationId}/catalog-assessments` reuses the existing deterministic catalog workflow. It reads the buyer request from the persisted operation, requires a valid event chain, and loads the store connection from AWS Secrets Manager using the merchant identity assigned in Cognito.
+
+Provision one secret out of band for each verified merchant:
+
+- Secret name: `mesa/merchants/<merchant_id>/store-connection`
+- Shopify SecretString JSON: `{"provider":"shopify","shop_domain":"<shop>.myshopify.com","access_token":"<admin-api-token>"}`
+- WooCommerce SecretString JSON: `{"provider":"woocommerce","store_url":"https://<store-host>","consumer_key":"<consumer-key>","consumer_secret":"<consumer-secret>"}`
+
+Do not commit store credentials, put them in browser requests, or expose them in logs. The Lambda role is scoped to read secrets under the `mesa/merchants/*` namespace. Cognito merchant-owner group membership and merchant ID must be assigned administratively; email verification alone is not merchant verification.
+
+This endpoint performs read-only catalog assessment and persists its observations, agent executions, and handoffs in the operation evidence chain. It does **not** create a merchant offer, reserve stock, authorize payment, create a QR, or execute fulfillment. The merchant must separately confirm an offer through the existing offer endpoint. A catalog assessment is not proof of current inventory at fulfillment time.
