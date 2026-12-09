@@ -54,6 +54,17 @@ class MesaStack(Stack):
             projection_type=dynamodb.ProjectionType.ALL,
         )
 
+        table.add_global_secondary_index(
+            index_name="NeedOwnerIndex",
+            partition_key=dynamodb.Attribute(
+                name="owner_actor_id", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="created_at", type=dynamodb.AttributeType.STRING
+            ),
+            projection_type=dynamodb.ProjectionType.ALL,
+        )
+
         # Email verification establishes a participant account, not legal KYC.
         # Merchant-owner group membership and merchant_id are assigned by an administrator.
         user_pool = cognito.UserPool(
@@ -212,6 +223,12 @@ class MesaStack(Stack):
 
         needs = api.root.add_resource("needs")
         needs.add_method(
+            "GET",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        needs.add_method(
             "POST",
             integration,
             authorizer=authorizer,
@@ -220,6 +237,12 @@ class MesaStack(Stack):
         need = needs.add_resource("{needId}")
         need.add_resource("criticality").add_method(
             "PATCH",
+            integration,
+            authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        need.add_resource("coordinate").add_method(
+            "POST",
             integration,
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
