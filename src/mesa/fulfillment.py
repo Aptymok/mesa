@@ -137,6 +137,9 @@ class FulfillmentExecutor:
             raise FulfillmentError("Provider has not reported fulfillment.")
         if not evidence_reference.strip():
             raise FulfillmentError("Independent buyer delivery evidence is required.")
+        evidence = self._get(operation_id, f"EVIDENCE#{evidence_reference}")
+        if not evidence or self._s(evidence, "uploaded_by") != buyer.actor_id:
+            raise FulfillmentError("Buyer confirmation must reference evidence uploaded by this buyer.")
         now = datetime.now(timezone.utc).isoformat()
         self.dynamodb.update_item(TableName=self.table_name, Key={
             "operation_id": {"S": operation_id}, "record_key": {"S": f"FULFILLMENT#{fulfillment_id}"},
