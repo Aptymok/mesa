@@ -23,18 +23,23 @@ def authorize_merchant_payment_account(
     source_reference: str,
     authorized_at: datetime,
     now: datetime | None = None,
+    operation_id_scope: str,
+    offer_id_scope: str,
+    authorized_amount: str,
+    authorized_currency: str,
+    expires_at: datetime,
 ) -> None:
-    """Persist an explicit owner authorization; the original record is never overwritten."""
+    """Persist immutable, offer-scoped merchant consent for one fixed payment."""
     instant = now or datetime.now(timezone.utc)
     if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != merchant_id:
         raise MerchantAccountAuthorizationError("Actor is not an authenticated owner of this merchant.")
-    if authorized_at.utcoffset() is None or authorized_at > instant:
+    if authorized_at.utcoffset() is None or authorized_at > instant or expires_at.utcoffset() is None or not authorized_at < expires_at <= instant.replace(year=instant.year + 1):
         raise MerchantAccountAuthorizationError("Merchant consent timestamp is invalid.")
     if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > authorized_at:
         raise MerchantAccountAuthorizationError("Merchant-owner identity must be verified before account consent is issued.")
     if not merchant_owner.contact_reference.strip():
         raise MerchantAccountAuthorizationError("Merchant-owner verified contact is missing.")
-    if not all(value.strip() for value in (merchant_id, consent_id, bank_account_id, declared_legal_name, source_reference)):
+    if not all(value.strip() for value in (merchant_id, consent_id, bank_account_id, declared_legal_name, source_reference, operation_id_scope, offer_id_scope, authorized_amount, authorized_currency)): 
         raise MerchantAccountAuthorizationError("Merchant consent is missing required identity or provenance.")
 
     client.put_item(
@@ -45,10 +50,16 @@ def authorize_merchant_payment_account(
             "consent_id": {"S": consent_id},
             "merchant_id": {"S": merchant_id},
             "owner_actor_id": {"S": merchant_owner.actor_id},
+            "owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
             "bank_account_id": {"S": bank_account_id},
             "declared_legal_name": {"S": declared_legal_name},
             "authorized_at": {"S": authorized_at.astimezone(timezone.utc).isoformat()},
             "source_reference": {"S": source_reference},
+            "operation_id_scope": {"S": operation_id_scope},
+            "offer_id_scope": {"S": offer_id_scope},
+            "authorized_amount": {"S": authorized_amount},
+            "authorized_currency": {"S": authorized_currency.upper()},
+            "expires_at": {"S": expires_at.astimezone(timezone.utc).isoformat()},
             "epistemic_status": {"S": "DECLARED"},
         },
         ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)",
@@ -131,7 +142,7 @@ def load_active_merchant_payment_account_consent(
     def value(key: str) -> str:
         return consent.get(key, {}).get("S", "")
 
-    required = ("owner_actor_id", "bank_account_id", "declared_legal_name", "authorized_at", "source_reference")
+    required = ("owner_actor_id", "owner_verified_at", "bank_account_id", "declared_legal_name", "authorized_at", "source_reference", "operation_id_scope", "offer_id_scope", "authorized_amount", "authorized_currency", "expires_at")
     result = {key: value(key) for key in required}
     if any(not result[key] for key in required):
         raise MerchantAccountAuthorizationError("Merchant account consent record is incomplete.")
