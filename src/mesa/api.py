@@ -2045,9 +2045,36 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             import boto3
             table_name = os.environ["MESA_EVENTS_TABLE"]
             dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
-        return create_buyer_payment_authorization_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+        pey = None
+        try:
+            params = event.get("pathParameters") or {}
+            operation_id, offer_id = params.get("operationId"), params.get("offerId")
+            offer_record = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": operation_id}, "record_key": {"S": "OFFER#" + offer_id}
+            }, ConsistentRead=True).get("Item") if operation_id and offer_id else None
+            merchant_id = offer_record.get("merchant_id", {}).get("S") if offer_record else None
+            api_key = None
+            if merchant_id:
+                try:
+                    secret = secrets_client.get_secret_value(SecretId=f"mesa/merchants/{merchant_id}/pey/primary")
+                    credentials = json.loads(secret.get("SecretString") or "{}")
+                    api_key = credentials.get("api_key") or credentials.get("access_token")
+                except Exception as secret_error:
+                    code = getattr(secret_error, "response", {}).get("Error", {}).get("Code")
+                    if code != "ResourceNotFoundException":
+                        raise
+            if not api_key:
+                api_key = _secret_value(secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"])
+            if isinstance(api_key, str) and api_key:
+                pey = PeyClient(api_key)
+        except Exception:
+            pey = None
+        return create_buyer_payment_authorization_endpoint(
+            event, dynamodb=dynamodb, table_name=table_name, pey=pey
+        )
 
     if method == "POST" and (
         resource == "/operations/{operationId}/catalog-assessments"
