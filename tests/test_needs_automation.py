@@ -22,7 +22,8 @@ class NeedDB:
         self.owner = owner
     def get_item(self, **kwargs):
         return {"Item": {
-            "created_by": {"S": self.owner}, "need_status": {"S": "OPEN"},
+            "created_by": {"S": self.owner}, "owner_role": {"S": "buyer"},
+            "owner_organization_id": {"S": ""}, "need_status": {"S": "OPEN"},
             "criticality": {"S": "RED"}, "description": {"S": "20 cajas de papel"},
             "quantity": {"N": "20"}, "unit": {"S": "cajas"},
             "currency": {"S": "MXN"}, "search_status": {"S": "IN_PROGRESS"},
