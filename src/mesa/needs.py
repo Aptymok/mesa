@@ -233,6 +233,7 @@ def create_need(
             "created_at": instant.isoformat(), "search_started_at": instant.isoformat(),
             "search_deadline_at": (instant + timedelta(minutes=10)).isoformat() if criticality == "RED" else None,
             "search_status": "IN_PROGRESS", "event_hash": event_hash,
+            "coordination_lane": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED",
             "operation_id": linked_operation_id,
             "operation_link_status": "CREATED_ATOMICALLY" if linked_operation_id else "NOT_LINKED"}
 
@@ -389,16 +390,16 @@ def change_criticality(
     )
     event_hash = calculate_event_hash(event, previous_hash)
     if criticality == "RED":
-        priority_update = "SET criticality = :priority, search_started_at = :search_started, search_deadline_at = :search_deadline, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated"
+        priority_update = "SET criticality = :priority, coordination_lane = :lane, search_started_at = :search_started, search_deadline_at = :search_deadline, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated"
     else:
-        priority_update = "SET criticality = :priority, search_started_at = :search_started, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated REMOVE search_deadline_at"
+        priority_update = "SET criticality = :priority, coordination_lane = :lane, search_started_at = :search_started, search_due_partition = :due_partition, search_status = :search_status, updated_at = :updated REMOVE search_deadline_at"
     client.transact_write_items(TransactItems=[
         {"Update": {"TableName": table_name,
                     "Key": {"operation_id": {"S": partition}, "record_key": {"S": "NEED_STATE"}},
                     "UpdateExpression": priority_update,
                     "ConditionExpression": "created_by = :actor AND owner_role = :owner_role AND owner_organization_id = :owner_org AND need_status = :open AND criticality = :previous",
                     "ExpressionAttributeValues": {
-                        ":priority": {"S": criticality}, ":updated": {"S": instant.isoformat()},
+                        ":priority": {"S": criticality}, ":lane": {"S": "URGENT_10_MIN" if criticality == "RED" else "EXPEDITED" if criticality == "ORANGE" else "SCHEDULED"}, ":updated": {"S": instant.isoformat()},
                         ":search_started": {"S": instant.isoformat()},
                         **({":search_deadline": {"S": (instant + timedelta(minutes=10)).isoformat()}} if criticality == "RED" else {}),
                         ":due_partition": {"S": "RED_ACTIVE" if criticality == "RED" else "NOT_RED"},
