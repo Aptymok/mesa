@@ -13,6 +13,7 @@ def test_url_discovery_is_metadata_only_and_detects_shopify():
     "http://example.com", "https://localhost", "https://127.0.0.1",
     "https://10.0.0.4", "https://169.254.169.254/latest/meta-data",
     "https://user:pass@example.com", "https://example.com:8443",
+    "https://example.com:invalid", "https://example.com/?access_token=secret",
 ])
 def test_unsafe_or_non_https_urls_are_rejected(url):
     with pytest.raises(ConnectorError):
@@ -75,3 +76,9 @@ def test_mcp_tool_cannot_expand_server_scopes():
     tool = MCPTool("place_order", "Place order", {"type": "object"}, ("orders.create",))
     with pytest.raises(ConnectorError):
         hub.register_discovered_tools(owner_id="owner", connector_id=registered["connector_id"], tools=(tool,))
+
+
+def test_woocommerce_rest_path_is_detected_without_assuming_the_store_domain():
+    candidate = discover_connector_url("https://merchant.example.com/wp-json/wc/v3")
+    assert candidate.provider_hint == "woocommerce"
+    assert candidate.discovery_status == "METADATA_ONLY"
