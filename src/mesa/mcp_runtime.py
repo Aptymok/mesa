@@ -208,15 +208,6 @@ class MCPRuntime:
                   operation_id: str, tool_name: str,
                   principal_type: str, principal_id: str, required_scopes: tuple[str, ...],
                   arguments: Mapping[str, Any]) -> dict[str, Any]:
-        server = self.server_loader(owner_id, connector_id)
-        if server.get("status") != "DISCOVERED":
-            raise ConnectorError("MCP server must complete handshake and discovery before tool execution.")
-        stored_server = self.hub.client.get_item(TableName=self.hub.table_name, Key={
-            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
-            "record_key": {"S": f"MCP#{connector_id}"},
-        }, ConsistentRead=True).get("Item")
-        if not stored_server or stored_server.get("status", {}).get("S") != "DISCOVERED":
-            raise ConnectorError("MCP server is not in the discovered state.")
         tool = self.hub.client.get_item(TableName=self.hub.table_name, Key={
             "operation_id": {"S": f"CONNECTOR#{owner_id}"},
             "record_key": {"S": f"MCP_TOOL#{connector_id}#{tool_name}"},
@@ -230,6 +221,16 @@ class MCPRuntime:
             required_scopes=required_scopes,
         ):
             raise ConnectorError("MCP tool execution is not authorized for this principal and scope.")
+        stored_server = self.hub.client.get_item(TableName=self.hub.table_name, Key={
+            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
+            "record_key": {"S": f"MCP#{connector_id}"},
+        }, ConsistentRead=True).get("Item")
+        if not stored_server or stored_server.get("status", {}).get("S") != "DISCOVERED":
+            raise ConnectorError("MCP server is not in the discovered state.")
+        # Secret retrieval and outbound network access happen only after the exact permission check.
+        server = self.server_loader(owner_id, connector_id)
+        if server.get("status") != "DISCOVERED":
+            raise ConnectorError("MCP server must complete handshake and discovery before tool execution.")
         schema = json.loads(tool["input_schema_json"]["S"])
         _validate_arguments(schema, arguments)
         response = self.transport.post(str(server["server_url"]), {
