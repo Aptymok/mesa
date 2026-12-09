@@ -1,5 +1,22 @@
 # Estado operativo vigente — 9 de diciembre de 2026
 
+## Actualización del Lote 2
+
+Esta actualización prevalece sobre las secciones históricas inferiores. La implementación nueva está en `main`; la presencia de código no acredita una integración comercial en vivo.
+
+- **Motor de estados:** implementada la secuencia REQUESTED → IN_RESEARCH → OFFERED → AUTHORIZED → IN_EXECUTION → PAID → IN_FULFILLMENT → COMPLETED. Las transiciones actualizan estado, evento y HEAD de la cadena en una transacción DynamoDB; las guardas verifican identidad, autorización, pago observado y evidencia de cumplimiento.
+- **Runtime multiagente:** doce agentes registrados; gateway de modelos desacoplado; contexto, prompts, evaluación, handoffs, reintentos acotados y persistencia de prompts/respuestas/modelo/versiones en el Pasaporte. El endpoint autenticado existe. **La llamada real al proveedor sigue pendiente** de provisionar `mesa/model-gateway/credentials` en Secrets Manager.
+- **HUB de conectores:** descubrimiento de URL con validación HTTPS y rechazo de destinos locales/privados; registro MCP con consentimiento y permisos declarados. El registro queda PENDING_VERIFICATION. **No se ha ejecutado handshake MCP, descubrimiento real de herramientas ni ejecución de herramientas.**
+- **Bóveda de evidencia:** endpoints autenticados, bucket S3 privado y versionado, Object Lock governance con retención predeterminada de 365 días, metadatos y SHA-256; el Pasaporte reconstruye evidencias, agentes y fulfillment. Integridad del archivo no equivale a verdad del contenido.
+- **Fulfillment:** executor con autorización persistida, pago/QR exacto, clave de idempotencia, reconciliación de resultados desconocidos y confirmación independiente del comprador. **Falta un adaptador real de ejecución de pedidos para Shopify/WooCommerce y sus credenciales.**
+- **Límite operativo:** no hay despliegue AWS observado, pago CoDi real ejecutado por MESA, llamada LLM de producción, servidor MCP conectado ni fulfillment comercial observado. Los contratos y pruebas no sustituyen esos ejercicios.
+- **Documentación detallada:** [docs/OPERATIONS_RUNTIME.md](docs/OPERATIONS_RUNTIME.md).
+
+La CI de GitHub ejecuta pruebas Python y síntesis CDK. El último resultado debe leerse por SHA exacto en Actions; no se declara éxito por el mero hecho de que el run haya comenzado.
+
+**Nota de publicación:** aunque el workflow personalizado de Pages quedó manual, se han observado ejecuciones nativas llamadas `pages build and deployment` disparadas por pushes a `main`. Por tanto, la configuración de Pages del repositorio puede publicar automáticamente. No he ejecutado un despliegue AWS ni Vercel; no afirmo que Pages haya permanecido sin publicar.
+
+
 Esta sección prevalece sobre las notas históricas de verificación que aparecen más abajo. El estado se limita a lo observado en el repositorio y GitHub Actions; código presente no equivale a integración desplegada.
 
 - **Código y CI:** el commit `44800c00de6fbed509d92d1c31dcc3fe4b92940d012ceae80895d8e8b8d6228e` tiene ejecuciones exitosas de `MESA Python CI` (run `48292113946`) y `Publish MESA web` (run `48292113948`). La ejecución de publicación confirma que Pages publicó; no valida que la interfaz esté conectada a una API.
