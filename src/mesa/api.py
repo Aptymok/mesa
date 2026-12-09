@@ -919,6 +919,56 @@ def register_mcp_server_endpoint(
     })
 
 
+def revoke_connection_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not actor.has_role("merchant_owner"):
+        return _response(403, {"error": "merchant_owner_role_required"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    provider, connection_id = payload.get("provider"), payload.get("connection_id")
+    if provider not in {"shopify", "woocommerce", "pey", "mcp"} or not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
+        return _response(400, {"error": "connection_identity_invalid"})
+    key = {"operation_id": {"S": f"CONNECTOR#{actor.actor_id}"},
+           "record_key": {"S": f"CONNECTION#{provider}#{connection_id}"}}
+    try:
+        existing = dynamodb.get_item(TableName=table_name, Key=key, ConsistentRead=True).get("Item")
+        if not existing or existing.get("owner_actor_id", {}).get("S") != actor.actor_id:
+            return _response(404, {"error": "connection_not_found_for_owner"})
+        dynamodb.update_item(
+            TableName=table_name, Key=key,
+            UpdateExpression="SET connection_status = :revoked, revoked_at = :now",
+            ExpressionAttributeValues={":revoked": {"S": "REVOKED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
+            ConditionExpression="owner_actor_id = :owner",
+            ExpressionAttributeValues={":revoked": {"S": "REVOKED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":owner": {"S": actor.actor_id}},
+        )
+        if provider in {"shopify", "woocommerce"}:
+            registered = dynamodb.query(
+                TableName=table_name,
+                KeyConditionExpression="operation_id = :partition",
+                ExpressionAttributeValues={":partition": {"S": f"CONNECTOR#{actor.actor_id}"}},
+                ConsistentRead=True,
+            ).get("Items", [])
+            for item in registered:
+                if item.get("record_key", {}).get("S", "").startswith("STORE#") and item.get("platform", {}).get("S") == provider:
+                    dynamodb.update_item(
+                        TableName=table_name,
+                        Key={"operation_id": item["operation_id"], "record_key": item["record_key"]},
+                        UpdateExpression="SET #status = :revoked",
+                        ExpressionAttributeNames={"#status": "status"},
+                        ExpressionAttributeValues={":revoked": {"S": "REVOKED"}},
+                    )
+    except Exception:
+        return _response(500, {"error": "connection_revocation_not_durably_recorded"})
+    return _response(200, {"provider": provider, "connection_id": connection_id, "connection_status": "REVOKED"})
+
+
 def list_connections_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
     try:
         actor = actor_from_apigateway_event(event)
@@ -1606,6 +1656,15 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return create_merchant_offer_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (path == "/connectors/revoke" or resource == "/connectors/revoke"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "connection_registry_not_configured"})
+        return revoke_connection_endpoint(event, dynamodb=dynamodb, table_name=table_name)
 
     if method == "GET" and (path == "/connectors" or resource == "/connectors"):
         try:
