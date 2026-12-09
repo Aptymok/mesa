@@ -49,7 +49,7 @@ def test_iot_simulator_returns_signed_telemetry_and_appends_both_directions():
     simulator = DeterministicIoTSimulator(device_secret="device-secret-at-least-16")
     result = service.dispatch(
         operation_id="op-1", authorization_id="auth-1", actor=actor(),
-        device_id="relay-01", action="turn_on", payload={"duration_ms": 500},
+        device_id="relay-01", action="turn_on", payload={"duration_ms": 500, "api_key": "should-not-leak", "contact_email": "person@example.com"},
         adapter=simulator, device_secret="device-secret-at-least-16",
     )
     assert result["status"] == "RETURN_OBSERVED"
@@ -58,6 +58,8 @@ def test_iot_simulator_returns_signed_telemetry_and_appends_both_directions():
         "IOT_ACTUATION_DISPATCHED", "IOT_TELEMETRY_RETURNED"
     ]
     assert events[1]["payload"]["signature_verified"] is True
+    assert events[0]["payload"]["payload"]["api_key"] == "[REDACTED]"
+    assert events[0]["payload"]["payload"]["contact_email"] == "[REDACTED_EMAIL]"
     assert len(events[0]["payload"]["input_sha256"]) == 64
     assert len(events[1]["payload"]["return_sha256"]) == 64
     intent = next(item for (op, key), item in db.items.items() if key.startswith("IOT#COMMAND#"))
