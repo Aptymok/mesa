@@ -1,0 +1,64 @@
+# MESA operation lifecycle and runtime contracts
+
+This document records the implemented contracts separately from live integrations.
+
+## Operation lifecycle
+
+The persisted operation state machine is linear and rejects skipped or reversed transitions:
+
+| State code | Human label | Gate |
+|---|---|---|
+| REQUESTED | SOLICITADA | Buyer creates the operation |
+| IN_RESEARCH | EN INVESTIGACIÓN | Authenticated buyer starts research |
+| OFFERED | OFERTADA | Merchant owner confirms a persisted offer |
+| AUTHORIZED | AUTORIZADA | Buyer authorization is durably recorded and unrevoked |
+| IN_EXECUTION | EN EJECUCIÓN | Authorized CoDi QR creation is recorded |
+| PAID | PAGADA | Signed provider webhook is read back and payment is durably accepted |
+| IN_FULFILLMENT | EN CUMPLIMIENTO | A trusted fulfillment executor begins work after payment |
+| COMPLETED | COMPLETADA | Provider reports fulfillment and buyer confirms using buyer-owned evidence |
+
+State, event record, and hash-chain HEAD are updated in one DynamoDB transaction. A model response cannot advance a state or grant authority. A state transition that cannot be durably recorded is reported as pending/reconciliation rather than represented as complete.
+
+## Agent runtime
+
+The runtime registers twelve agents: coordinator, request analyst, catalog researcher, supplier discovery, connector inspector, offer evaluator, risk assessor, authority guard, payment observer, fulfillment planner, fulfillment executor, and evidence auditor.
+
+The model gateway is provider-neutral and currently implements an OpenAI-compatible HTTP contract. Credentials are injected from Secrets Manager; no key is committed to the repository. Expected secret name: `mesa/model-gateway/credentials`. Its JSON fields are `endpoint`, `model`, and `api_key`.
+
+Authenticated route: `POST /v1/operations/{operationId}/agent-runs`.
+
+Each run stores model/provider/version, exact prompt and response snapshots, hashes, output, errors, handoffs, and a hash-chained `AGENT_RUN_RECORDED` event. Agent output is a recommendation/work product only. It cannot authorize a payment, create an order, reserve inventory, or complete fulfillment.
+
+**Live status:** runtime, registry, gateway contract, API route, and persistence are implemented. A real provider call remains pending until the Secrets Manager credential is provisioned and a live request is exercised.
+
+## Connector hub and MCP
+
+- `POST /v1/connectors/discover` parses a submitted HTTPS URL and returns a provider hint and required setup. It does not fetch the URL, crawl a site, or bypass access controls.
+- `POST /v1/connectors/mcp` registers an owner-approved MCP server as `PENDING_VERIFICATION`.
+- MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists.
+
+**Live status:** URL safety checks, connector registry, owner consent, and scope contracts are implemented. MCP protocol handshake, server identity verification, live `tools/list`, and tool execution are not yet implemented or observed.
+
+## Evidence vault and passport
+
+Evidence is stored in a private, versioned S3 bucket with S3 Object Lock governance-mode default retention of 365 days. DynamoDB stores the object version, SHA-256 digest, source reference, uploader, timestamp, and retention metadata. Retrieval is restricted to the operation buyer, merchant participant, or evidence administrator and verifies the digest after reading the exact object version.
+
+Routes:
+- `POST /v1/operations/{operationId}/evidence`
+- `GET /v1/operations/{operationId}/evidence/{evidenceId}`
+
+The operation passport reconstructs the event chain, offers, authorizations, payment observations, webhook receipts, agent runs/executions/handoffs, evidence metadata, and fulfillment intents/receipts. Hash validity establishes integrity of the recorded bytes and sequence; it does not prove the truth of a claim or the legal validity of an uploaded document.
+
+## Fulfillment
+
+`FulfillmentExecutor` requires a trusted executor identity, explicit human authorization, an accepted payment, a persisted active buyer authorization, and a merchant-confirmed offer. It persists a deterministic idempotency intent before contacting a provider. Unknown outcomes are marked `OUTCOME_UNKNOWN` and must be reconciled by idempotency key; the create call is not blindly retried.
+
+A provider adapter must implement `create_fulfillment` and `reconcile_fulfillment`. Provider status is recorded separately from buyer confirmation. Completion requires an evidence record uploaded by the buyer on that operation and a verified receipt.
+
+**Live status:** executor/reconciliation contracts and deterministic tests are implemented. A production Shopify/WooCommerce order/fulfillment adapter, its credentials, and a live provider reconciliation have not been implemented or observed.
+
+## Deployment and validation boundary
+
+GitHub Actions runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. This validates the repository contract in GitHub-hosted CI. It does not mean the CDK stack has been deployed, that AWS resources exist, that a model provider has been called, that MCP is connected, or that a real CoDi payment or merchant fulfillment has occurred.
+
+No new MESA deployment is authorized by these code changes.
