@@ -1,4 +1,18 @@
-# MESA
+# Estado operativo vigente — 9 de diciembre de 2026
+
+Esta sección prevalece sobre las notas históricas de verificación que aparecen más abajo. El estado se limita a lo observado en el repositorio y GitHub Actions; código presente no equivale a integración desplegada.
+
+- **Código y CI:** el commit `44800c00de6fbed509d92d1c31dcc3fe4b92940d012ceae80895d8e8b8d6228e` tiene ejecuciones exitosas de `MESA Python CI` (run `48292113946`) y `Publish MESA web` (run `48292113948`). La ejecución de publicación confirma que Pages publicó; no valida que la interfaz esté conectada a una API.
+- **Base funcional presente en código:** registro de eventos encadenados en DynamoDB, reconstrucción del pasaporte, contratos y autorizaciones deterministas, creación de QR con Pey, recepción/verificación de webhook y lectura de transacción, adaptadores de catálogo Shopify/WooCommerce de solo lectura, flujo determinista de evaluación de catálogo, necesidades RED/ORANGE/YELLOW, API y definición CDK/Cognito.
+- **No observado como operación real:** despliegue de la pila AWS, Cognito activo para usuarios finales, credenciales de una tienda conectada, catálogo real consultado desde una cuenta de comerciante, pago CoDi real ejecutado por MESA, webhook de producción, cumplimiento verificado por el proveedor, runtime multiagente con LLM/MCP, ni reconstrucción histórica demostrada a seis meses.
+- **Agentes:** el flujo de catálogo existente ejecuta roles deterministas de Python; no debe describirse como un sistema de doce agentes LLM. No hay autorización financiera delegada a modelos.
+- **Publicación web:** desde el commit que incorpora este estado, GitHub Pages queda disponible únicamente mediante ejecución manual de `workflow_dispatch`. Los cambios internos en `main` ya no deben publicar automáticamente la web. La CI de código permanece separada de la decisión de publicar.
+- **Vercel:** el frontend estático que se desplegó manualmente en una cuenta nueva no acredita backend operativo; su configuración de API no está conectada a una API AWS desplegada.
+
+La cadena comercial completa sigue **sin cierre empírico**. Los siguientes gates externos son: cuenta y permisos AWS para desplegar CDK; secretos Pey de producción y habilitación comercial; credenciales OAuth/API y consentimiento de un comerciante real; y evidencia de una operación completa con cumplimiento independiente. Las tareas de código y pruebas que no dependan de esos recursos pueden avanzar sin declarar esos gates satisfechos.
+
+---
+
 
 **Los acuerdos mueven el mundo. MESA los coordina.**
 
