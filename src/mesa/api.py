@@ -1046,7 +1046,7 @@ def run_operation_agents_endpoint(
         merchant_id = state.get("merchant_id", {}).get("S")
         if not (
             (actor.has_role("buyer") and actor.actor_id == buyer_id)
-            or (actor.has_role("merchant_owner") and actor.organization_id == merchant_id and merchant_id)
+            or (actor.has_role("merchant_owner") and actor.actor_id == state.get("merchant_owner_actor_id", {}).get("S") and actor.organization_id == merchant_id and merchant_id)
         ):
             return _response(403, {"error": "operation_participant_access_required"})
         passport = build_operation_passport(
