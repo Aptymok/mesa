@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
+  <script defer src="./runtime-config.js"></script>
   <script defer src="./config.js"></script>
   <script defer src="./app.js"></script>
 </head>
@@ -25,6 +26,7 @@
         <button class="nav-item is-active" data-view="overview"><span class="nav-icon">◫</span><span>Overview</span></button>
         <button class="nav-item" data-view="requests"><span class="nav-icon">＋</span><span>Requests</span></button>
         <button class="nav-item" data-view="passport"><span class="nav-icon">▤</span><span>Operation passport</span></button>
+        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span>Settings / Connections</span></button>
       </nav>
       <div class="sidebar-divider"></div>
       <div class="workspace-label">PARTICIPATION</div>
@@ -41,7 +43,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="breadcrumb"><span>Workspace</span><span class="crumb-sep">/</span><strong id="breadcrumb-current">Overview</strong></div>
-        <div class="topbar-right"><span class="environment-tag"><span class="environment-dot"></span> LIVE DATA ONLY</span><span class="user-avatar" id="user-avatar" aria-label="No authenticated user">—</span><button class="button button-secondary" id="sign-in" type="button">Sign in</button><button class="button button-secondary" id="sign-out" type="button" hidden>Sign out</button></div>
+        <div class="topbar-right"><details class="quick-guide"><summary>Quick guide</summary><div class="quick-guide-panel"><strong>Buyer</strong><ol><li>Connect settings and store.</li><li>Declare a need.</li><li>Review the agent-prepared proposal.</li><li>Authorize the exact offer.</li><li>Review the CoDi request and pay.</li><li>Verify fulfillment and audit the passport.</li></ol><strong>Merchant</strong><ol><li>Connect store and payment credentials.</li><li>Review observed catalog data.</li><li>Confirm the prefilled offer yourself.</li><li>Record payment-destination consent.</li><li>Generate the authorized CoDi request.</li><li>Review evidence and the passport.</li></ol><p>Agents prepare and explain. Only the responsible human confirms or authorizes.</p></div></details><span class="environment-tag"><span class="environment-dot"></span> LIVE DATA ONLY</span><span class="user-avatar" id="user-avatar" aria-label="No authenticated user">—</span><button class="button button-secondary" id="sign-in" type="button">Sign in</button><button class="button button-secondary" id="sign-out" type="button" hidden>Sign out</button></div>
       </header>
 
       <section class="view is-visible" id="view-overview" aria-labelledby="overview-title">
@@ -177,6 +179,26 @@
           <article class="merchant-step"><div class="merchant-step-top"><span>04 / PAYMENT</span><span class="state-pill state-pill-muted">REQUIRED GATE</span></div><h3>Payment account consent</h3><p>Destination-account consent is separate, explicit and revocable. It cannot be inferred from a store connection.</p><span class="step-requirement">Authority · Merchant owner</span></article>
         </div>
         <div class="merchant-boundary"><strong>Authority boundary</strong><p>Store registration does not verify credentials. Catalog assessment is read-only. An offer is a separate merchant commitment; buyer authorization and payment are separate gates.</p></div>
+      </section>
+
+      <section class="view" id="view-settings" aria-labelledby="settings-title" hidden>
+        <div class="page-heading"><div><div class="eyebrow">PARTICIPANT CONTROL · CONNECTIONS</div><h1 id="settings-title">Settings.</h1><p class="page-subtitle">Connect stores and payment services without editing application files. Credentials are sent directly to AWS Secrets Manager.</p></div><span class="stage-chip">Owner authenticated</span></div>
+        <div class="status-strip"><div class="status-strip-label">ENVIRONMENT CONNECTION</div><div class="readiness-state"><span class="state-indicator state-amber" id="settings-api-dot"></span><strong id="settings-api-title">Checking configuration</strong></div><p id="settings-api-copy">Public API and Cognito settings are loaded from the published environment configuration.</p></div>
+        <form class="form-panel settings-panel" id="connection-settings-form">
+          <div class="panel-heading"><div><div class="eyebrow">SECURE CREDENTIAL VAULT</div><h2>Connect an integration</h2></div></div>
+          <label for="connection-provider">Service</label><select id="connection-provider"><option value="shopify">Shopify store</option><option value="woocommerce">WooCommerce store</option><option value="pey">Pey / CoDi account</option><option value="mcp">MCP server credentials</option></select>
+          <label for="connection-id">Connection name</label><input id="connection-id" value="primary" pattern="[A-Za-z0-9_-]{1,48}" required>
+          <label for="connection-store-url">Store URL (Shopify / WooCommerce only)</label><input id="connection-store-url" type="url" placeholder="https://your-store.example">
+          <label for="connection-api-key">API key / access token</label><input id="connection-api-key" type="password" autocomplete="new-password" required>
+          <label for="connection-api-secret">API secret (if required)</label><input id="connection-api-secret" type="password" autocomplete="new-password">
+          <label for="connection-extra">Additional credential (optional)</label><input id="connection-extra" type="password" autocomplete="new-password">
+          <label class="consent-line"><input type="checkbox" id="connection-consent" required> I authorize MESA to store these credentials in the merchant's private Secrets Manager namespace.</label>
+          <button class="button button-primary" type="submit" id="save-connection">Save securely</button>
+          <p class="form-footnote">The secret is never returned to the browser after saving. New connections remain pending verification until a real provider check succeeds.</p>
+        </form>
+        <div class="section-heading"><div><div class="eyebrow">REGISTERED SERVICES</div><h2>Connection status</h2></div><button class="text-button" id="refresh-connections" type="button">Refresh ↻</button></div>
+        <div class="needs-list" id="connection-list"><p class="empty-note">Sign in as a merchant owner to inspect registered connections.</p></div>
+        <div class="form-feedback" id="settings-feedback" role="status" aria-live="polite"></div>
       </section>
 
       <section class="view" id="view-passport" aria-labelledby="passport-title" hidden>
