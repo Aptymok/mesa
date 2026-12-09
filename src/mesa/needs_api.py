@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.needs import NeedError, change_criticality, complete_need, create_need, record_search_result
+from mesa.needs_automation import NeedAutomationError, coordinate_need
 
 
 def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -123,4 +124,65 @@ def record_need_search_result_endpoint(event: Mapping[str, Any], *, dynamodb: An
         return _response(409, {"error": "search_result_rejected", "detail": str(exc)})
     except Exception:
         return _response(409, {"error": "search_result_not_durably_recorded"})
+    return _response(200, result)
+
+
+
+def list_needs_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
+    """List only needs owned by the authenticated participant."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_human_required"})
+    try:
+        result = dynamodb.query(
+            TableName=table_name, IndexName="NeedOwnerIndex",
+            KeyConditionExpression="owner_actor_id = :owner",
+            ExpressionAttributeValues={":owner": {"S": actor.actor_id}},
+            ScanIndexForward=False, Limit=50,
+        )
+        needs = []
+        for item in result.get("Items", []):
+            needs.append({
+                "need_id": item.get("need_id", {}).get("S", ""),
+                "description": item.get("description", {}).get("S", ""),
+                "quantity": item.get("quantity", {}).get("N", ""),
+                "unit": item.get("unit", {}).get("S", ""),
+                "criticality": item.get("criticality", {}).get("S", ""),
+                "need_status": item.get("need_status", {}).get("S", ""),
+                "search_status": item.get("search_status", {}).get("S", ""),
+                "search_sla_status": item.get("search_sla_status", {}).get("S", "NOT_REPORTED"),
+                "created_at": item.get("created_at", {}).get("S", ""),
+                "search_deadline_at": item.get("search_deadline_at", {}).get("S", ""),
+                "currency": item.get("currency", {}).get("S", ""),
+                "maximum_unit_price": item.get("maximum_unit_price", {}).get("S", ""),
+            })
+    except Exception:
+        return _response(503, {"error": "owned_need_list_not_available"})
+    return _response(200, {"needs": needs, "count": len(needs), "epistemic_status": "OBSERVED"})
+
+
+def coordinate_need_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any,
+    table_name: str, model_gateway_secret_arn: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_human_required"})
+    params = event.get("pathParameters")
+    need_id = params.get("needId") if isinstance(params, dict) else None
+    if not isinstance(need_id, str) or not need_id:
+        return _response(400, {"error": "need_id_required"})
+    try:
+        result = coordinate_need(
+            client=dynamodb, table_name=table_name, secrets_client=secrets_client,
+            model_gateway_secret_arn=model_gateway_secret_arn, need_id=need_id, actor=actor,
+        )
+    except NeedAutomationError as exc:
+        message = str(exc)
+        status = 503 if "credentials" in message.lower() or "gateway" in message.lower() else 409
+        return _response(status, {"error": "need_coordination_unavailable", "detail": message})
+    except Exception:
+        return _response(503, {"error": "need_coordination_not_completed"})
     return _response(200, result)
