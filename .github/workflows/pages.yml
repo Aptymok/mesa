@@ -24,8 +24,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check out MESA
+      - name: Check out MESA main
         uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Enable and configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
