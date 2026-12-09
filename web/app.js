@@ -753,7 +753,8 @@
     const payload = {
       provider, connection_id: byId("connection-id").value.trim(),
       store_url: byId("connection-store-url").value.trim(),
-      server_url: byId("connection-server-url").value.trim(),\n      webhook_url: provider === "iot" ? byId("connection-server-url").value.trim() : "",
+      server_url: byId("connection-server-url").value.trim(),
+      webhook_url: provider === "iot" ? byId("connection-server-url").value.trim() : "",
       scopes: Array.from(document.querySelectorAll("#connection-scopes input:checked")).map((input) => input.value),
       credentials, human_consent_confirmed: byId("connection-consent").checked
     };
