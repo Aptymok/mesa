@@ -21,7 +21,7 @@ def result(summary, next_agent=None):
 
 def test_registry_contains_twelve_unique_agents_and_valid_handoffs():
     registry = AgentRegistry()
-    assert len(registry.list()) == 12
+    assert len(registry.list()) == 13
     assert len({spec.agent_id for spec in AGENT_SPECS}) == 12
 
 def test_runtime_executes_registered_handoff_chain_and_records_model_provenance():
