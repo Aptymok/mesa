@@ -93,12 +93,31 @@ class MesaStack(Stack):
         )
         user_pool.add_group("BuyersGroup", group_name="buyers")
         user_pool.add_group("MerchantOwnersGroup", group_name="merchant_owners")
+        user_pool.add_domain(
+            "MesaHostedUiDomain",
+            cognito_domain=cognito.CognitoDomainOptions(
+                domain_prefix="mesa-participants-aptmok"
+            ),
+        )
 
         user_pool_client = user_pool.add_client(
             "MesaWebClient",
             user_pool_client_name="mesa-web-client",
             generate_secret=False,
             auth_flows=cognito.AuthFlow(user_srp=True, user_password=True),
+            o_auth=cognito.OAuthSettings(
+                flows=cognito.OAuthFlows(authorization_code_grant=True),
+                scopes=[cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
+                callback_urls=[
+                    "https://aptymok.github.io/mesa/",
+                    "https://mesa-jmarin-1113.vercel.app/",
+                ],
+                logout_urls=[
+                    "https://aptymok.github.io/mesa/",
+                    "https://mesa-jmarin-1113.vercel.app/",
+                ],
+            ),
+            supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
             prevent_user_existence_errors=True,
             enable_token_revocation=True,
             access_token_validity=Duration.hours(1),
@@ -401,3 +420,7 @@ class MesaStack(Stack):
         CfnOutput(self, "MesaEventsTableName", value=table.table_name)
         CfnOutput(self, "MesaUserPoolId", value=user_pool.user_pool_id)
         CfnOutput(self, "MesaUserPoolClientId", value=user_pool_client.user_pool_client_id)
+        CfnOutput(
+            self, "MesaCognitoHostedUiUrl",
+            value=f"https://mesa-participants-aptmok.auth.{Stack.of(self).region}.amazoncognito.com",
+        )
