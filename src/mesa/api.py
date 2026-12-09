@@ -944,7 +944,6 @@ def revoke_connection_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
         dynamodb.update_item(
             TableName=table_name, Key=key,
             UpdateExpression="SET connection_status = :revoked, revoked_at = :now",
-            ExpressionAttributeValues={":revoked": {"S": "REVOKED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
             ConditionExpression="owner_actor_id = :owner",
             ExpressionAttributeValues={":revoked": {"S": "REVOKED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":owner": {"S": actor.actor_id}},
         )
