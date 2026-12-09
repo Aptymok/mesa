@@ -487,3 +487,62 @@ def test_save_connection_credentials_rejects_non_merchant_before_secret_write():
         dynamodb=NoCall(), secrets_client=NoSecrets(), table_name="mesa",
     )
     assert response["statusCode"] == 403
+
+
+def test_list_connections_returns_only_safe_metadata_for_authenticated_merchant_owner():
+    import json
+    import mesa.api as api
+    class DB:
+        def query(self, **kwargs):
+            assert kwargs["ExpressionAttributeValues"][":partition"] == {"S": "CONNECTOR#buyer-123"}
+            return {"Items": [{
+                "record_key": {"S": "CONNECTION#shopify#primary"},
+                "provider": {"S": "shopify"}, "connection_id": {"S": "primary"},
+                "connection_status": {"S": "PENDING_VERIFICATION"},
+                "secret_reference": {"S": "arn:aws:secretsmanager:region:account:secret:mesa/merchants/merchant-1/shopify/primary"},
+                "created_at": {"S": "2026-12-09T00:00:00+00:00"},
+                "api_key": {"S": "must-not-be-returned"},
+            }]}
+    response = api.list_connections_endpoint(
+        participant_event(groups=["merchant_owners"]), dynamodb=DB(), table_name="mesa",
+    )
+    body = json.loads(response["body"])
+    assert response["statusCode"] == 200
+    assert body["connections"][0]["connection_status"] == "PENDING_VERIFICATION"
+    assert "must-not-be-returned" not in response["body"]
+    assert "api_key" not in response["body"]
+
+
+def test_operation_passport_denies_nonparticipant_before_reconstruction(monkeypatch):
+    import mesa.api as api
+    class DB:
+        def get_item(self, **kwargs):
+            return {"Item": {
+                "buyer_id": {"S": "different-buyer"},
+                "merchant_id": {"S": "merchant-1"},
+                "merchant_owner_actor_id": {"S": "merchant-owner-1"},
+            }}
+        def query(self, **kwargs):
+            raise AssertionError("Unauthorized access must not enumerate operation records.")
+    monkeypatch.setattr(api, "build_operation_passport", lambda **kwargs: (_ for _ in ()).throw(
+        AssertionError("Unauthorized users must not reconstruct the passport.")
+    ))
+    event = participant_event(groups=["buyers"])
+    event["pathParameters"] = {"operationId": "private-operation"}
+    response = api.get_operation_passport(event, dynamodb=DB(), table_name="mesa")
+    assert response["statusCode"] == 403
+
+
+def test_agent_passport_trace_redacts_secrets_and_contact_values():
+    from mesa.reality_controls import sanitize_trace
+    trace = sanitize_trace({
+        "agent_id": "offer_evaluator",
+        "prompt_snapshot": "Use api_key=super-secret to inspect",
+        "tools": [{"name": "shopify", "arguments": {"access_token": "token-value"}}],
+        "response_snapshot": "contact buyer@example.test",
+    })
+    serialized = json.dumps(trace)
+    assert "super-secret" not in serialized
+    assert "token-value" not in serialized
+    assert "buyer@example.test" not in serialized
+    assert "[REDACTED]" in serialized
