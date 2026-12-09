@@ -120,18 +120,11 @@
         </div>
         <div class="merchant-intro"><div><div class="eyebrow">MERCHANT CONTROL</div><h2>MESA reads with permission. You decide what becomes an offer.</h2><p>Catalog availability is an observation. Only an authorized merchant participant can confirm price, quantity, conditions and validity as a commercial offer.</p></div><div class="merchant-lock"><span class="state-indicator state-amber"></span><strong>Setup required</strong><small>No merchant identity or store credentials are connected.</small></div></div>
         <div class="merchant-forms">
-          <form class="form-panel merchant-form" id="store-registration-form">
-            <div class="panel-heading"><div><div class="eyebrow">STORE REGISTRY</div><h2>Register a store</h2></div></div>
-            <label for="store-url">Shopify or WooCommerce URL</label>
-            <input id="store-url" name="store_url" type="url" placeholder="https://your-store.myshopify.com" required>
-            <div class="scope-list">
-              <label><input type="checkbox" name="store_scope" value="catalog.read" checked> Read catalog</label>
-              <label><input type="checkbox" name="store_scope" value="inventory.read"> Read inventory</label>
-              <label><input type="checkbox" name="store_scope" value="orders.read"> Read orders</label>
-            </div>
-            <label class="consent-line"><input type="checkbox" id="store-consent" required> I am the authenticated merchant owner and consent to register this store.</label>
-            <button class="button button-primary" type="submit" id="register-store">Register store</button>
-          </form>
+          <article class="form-panel merchant-form">
+            <div class="panel-heading"><div><div class="eyebrow">SECURE STORE CONNECTION</div><h2>Connect a store</h2></div></div>
+            <p>Store URL, API credentials, permission scopes and owner consent are now handled together in Settings. MESA stores secrets directly in AWS Secrets Manager and returns only a secure reference.</p>
+            <button class="button button-primary" type="button" data-go="settings">Open Settings / Connections</button>
+          </article>
           <form class="form-panel merchant-form" id="catalog-assessment-form">
             <div class="panel-heading"><div><div class="eyebrow">READ-ONLY CATALOG</div><h2>Assess a buyer operation</h2></div></div>
             <label for="catalog-operation-id">Operation ID</label>
