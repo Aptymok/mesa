@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 from mesa.contracts import Actor
+from mesa.operation_state import transition_operation_state
 
 
 class FulfillmentError(RuntimeError):
@@ -161,16 +162,28 @@ class FulfillmentExecutor:
         at = observation.observed_at.astimezone(timezone.utc).isoformat()
         details = json.dumps(observation.details, sort_keys=True, ensure_ascii=False)
         record_key = f"FULFILLMENT#{fulfillment_id}"
-        self.dynamodb.put_item(TableName=self.table_name, Item={
-            "operation_id": {"S": operation_id}, "record_key": {"S": record_key},
-            "fulfillment_id": {"S": fulfillment_id}, "idempotency_key": {"S": idempotency_key},
-            "external_reference": {"S": observation.external_reference},
-            "provider_status": {"S": observation.provider_status},
-            "source_reference": {"S": observation.source_reference},
-            "observed_at": {"S": at}, "details_json": {"S": details},
-            "verification_status": {"S": "PENDING_BUYER_CONFIRMATION"},
-            "epistemic_status": {"S": "OBSERVED"},
-        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        existing = self._get(operation_id, record_key)
+        if existing:
+            self.dynamodb.update_item(TableName=self.table_name, Key={
+                "operation_id": {"S": operation_id}, "record_key": {"S": record_key},
+            }, UpdateExpression="SET provider_status = :provider_status, source_reference = :source, observed_at = :at, details_json = :details",
+               ExpressionAttributeValues={
+                   ":provider_status": {"S": observation.provider_status},
+                   ":source": {"S": observation.source_reference},
+                   ":at": {"S": at},
+                   ":details": {"S": details},
+               })
+        else:
+            self.dynamodb.put_item(TableName=self.table_name, Item={
+                "operation_id": {"S": operation_id}, "record_key": {"S": record_key},
+                "fulfillment_id": {"S": fulfillment_id}, "idempotency_key": {"S": idempotency_key},
+                "external_reference": {"S": observation.external_reference},
+                "provider_status": {"S": observation.provider_status},
+                "source_reference": {"S": observation.source_reference},
+                "observed_at": {"S": at}, "details_json": {"S": details},
+                "verification_status": {"S": "PENDING_BUYER_CONFIRMATION"},
+                "epistemic_status": {"S": "OBSERVED"},
+            }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
         self.dynamodb.update_item(TableName=self.table_name, Key={
             "operation_id": {"S": operation_id}, "record_key": {"S": intent_key},
         }, UpdateExpression="SET #status = :status, external_reference = :external, fulfillment_id = :id",
@@ -186,6 +199,21 @@ class FulfillmentExecutor:
         return {"fulfillment_id": fulfillment_id, "provider_status": observation.provider_status,
                 "verification_status": "PENDING_BUYER_CONFIRMATION", "observed_at": at,
                 "epistemic_status": "OBSERVED"}
+
+    def complete_operation(self, *, operation_id: str, fulfillment_id: str,
+                            actor: Actor) -> dict[str, str]:
+        if not actor.has_role("fulfillment_executor"):
+            raise FulfillmentError("A trusted fulfillment executor identity is required.")
+        receipt = self._get(operation_id, f"FULFILLMENT#{fulfillment_id}")
+        if not receipt or self._s(receipt, "verification_status") != "VERIFIED":
+            raise FulfillmentError("Independent buyer delivery confirmation is required.")
+        result = transition_operation_state(
+            client=self.dynamodb, table_name=self.table_name, operation_id=operation_id,
+            actor=actor, target_state="COMPLETED",
+            evidence={"fulfillment_receipt_id": fulfillment_id, "fulfillment_verified": True},
+        )
+        return {"operation_id": operation_id, "fulfillment_id": fulfillment_id,
+                "operation_status": result["current_state"], "event_hash": result["event_hash"]}
 
     def _get(self, operation_id: str, record_key: str):
         return self.dynamodb.get_item(TableName=self.table_name, Key={
