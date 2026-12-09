@@ -1,0 +1,139 @@
+from datetime import datetime, timezone
+import pytest
+
+from mesa.commerce_writes import (
+    CommerceWriteError, CommerceWriteExecutor, OrderCommand, OrderObservation,
+    ShopifyOrderAdapter, WooCommerceOrderAdapter, GenericOrderWebhookAdapter,
+)
+
+
+class DB:
+    def __init__(self): self.items = {}
+    def put_item(self, **kwargs):
+        item = kwargs["Item"]
+        key = (item["operation_id"]["S"], item["record_key"]["S"])
+        if key in self.items: raise RuntimeError("duplicate")
+        self.items[key] = item
+    def get_item(self, **kwargs):
+        key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
+        return {"Item": self.items.get(key)}
+    def update_item(self, **kwargs):
+        key = (kwargs["Key"]["operation_id"]["S"], kwargs["Key"]["record_key"]["S"])
+        item = self.items[key]
+        vals = kwargs["ExpressionAttributeValues"]
+        for k, v in vals.items():
+            if k == ":unknown": item["status"] = v
+            if k == ":created": item["status"] = v
+            if k == ":external": item["external_order_id"] = v
+
+
+class Adapter:
+    def create_order(self, command):
+        return OrderObservation("provider-order-1", "PENDING", "UNFULFILLED",
+                                 "provider:create", datetime.now(timezone.utc).isoformat())
+    def get_fulfillment_status(self, external_order_id):
+        assert external_order_id == "provider-order-1"
+        return OrderObservation(external_order_id, "PROCESSING", "SHIPPED",
+                                 "provider:independent-read", datetime.now(timezone.utc).isoformat())
+
+
+def command():
+    return OrderCommand("op-1", "merchant-1", "buyer-1", "auth-1", "offer-1",
+                        "42", 2, "125.00", "MXN", "Observed product",
+                        "idempotency-key-1")
+
+
+def authority(**overrides):
+    result = {"operation_status": "PAID", "payment_status": "PAID",
+              "authorization_active": True, "merchant_consent_active": True,
+              "store_connection_status": "CONNECTED", "verified_scopes": ["orders.create"],
+              "merchant_id": "merchant-1", "buyer_id": "buyer-1"}
+    result.update(overrides)
+    return result
+
+
+def test_commerce_order_requires_all_independent_authority_gates():
+    db = DB()
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(merchant_consent_active=False),
+        append_event=lambda **kwargs: None)
+    with pytest.raises(CommerceWriteError, match="blocked"):
+        service.create_order(command=command(), adapter=Adapter())
+    assert db.items == {}
+
+
+def test_commerce_order_creation_and_independent_fulfillment_readback_are_traced():
+    db, events = DB(), []
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(),
+        append_event=lambda **event: events.append(event))
+    created = service.create_order(command=command(), adapter=Adapter())
+    assert created["external_order_id"] == "provider-order-1"
+    observed = service.reconcile(operation_id="op-1", idempotency_key="idempotency-key-1",
+                                 adapter=Adapter())
+    assert observed["fulfillment_status"] == "SHIPPED"
+    assert observed["epistemic_status"] == "OBSERVED"
+    assert [e["event_type"] for e in events] == [
+        "COMMERCE_ORDER_CREATE_REQUESTED", "COMMERCE_ORDER_CREATED",
+        "COMMERCE_FULFILLMENT_STATUS_OBSERVED",
+    ]
+
+
+def test_unknown_order_outcome_is_not_retried_blindly():
+    class Timeout:
+        def create_order(self, command): raise TimeoutError("unknown provider response")
+        def get_fulfillment_status(self, order_id): raise AssertionError("no order ID known")
+    db = DB()
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(), append_event=lambda **kwargs: None)
+    with pytest.raises(CommerceWriteError, match="unknown"):
+        service.create_order(command=command(), adapter=Timeout())
+    item = next(iter(db.items.values()))
+    assert item["status"]["S"] == "OUTCOME_UNKNOWN"
+    with pytest.raises(CommerceWriteError, match="identity is unknown"):
+        service.reconcile(operation_id="op-1", idempotency_key="idempotency-key-1", adapter=Timeout())
+
+
+class FakeHttp:
+    def __init__(self, responses): self.responses, self.calls = list(responses), []
+    def request(self, url, *, method, headers, body=None):
+        self.calls.append((url, method, headers, body))
+        return self.responses.pop(0)
+
+
+def test_shopify_order_adapter_uses_observed_variant_and_reads_status_independently():
+    http = FakeHttp([
+        {"data": {"orderCreate": {"order": {"id": "gid://shopify/Order/7",
+            "name": "#7", "displayFinancialStatus": "PENDING",
+            "displayFulfillmentStatus": "UNFULFILLED"}, "userErrors": []}}},
+        {"data": {"order": {"id": "gid://shopify/Order/7",
+            "displayFinancialStatus": "PAID", "displayFulfillmentStatus": "FULFILLED"}}},
+    ])
+    adapter = ShopifyOrderAdapter(shop_domain="shop.myshopify.com", access_token="token", http=http)
+    created = adapter.create_order(command())
+    observed = adapter.get_fulfillment_status(created.external_order_id)
+    assert observed.fulfillment_status == "FULFILLED"
+    assert http.calls[0][3]["variables"]["order"]["lineItems"][0]["variantId"] == "42"
+
+
+def test_woocommerce_and_generic_adapters_use_provider_id_and_idempotency_contracts():
+    wc_http = FakeHttp([
+        {"id": 12, "status": "pending"},
+        {"id": 12, "status": "completed"},
+    ])
+    wc = WooCommerceOrderAdapter(store_url="https://shop.example.com",
+        consumer_key="ck", consumer_secret="cs", http=wc_http)
+    order = wc.create_order(command())
+    assert order.external_order_id == "12"
+    assert wc.get_fulfillment_status("12").fulfillment_status == "completed"
+    assert wc_http.calls[0][3]["meta_data"][0]["value"] == "idempotency-key-1"
+
+    generic_http = FakeHttp([
+        {"order_id": "ext-1", "status": "accepted", "fulfillment_status": "queued"},
+        {"order_id": "ext-1", "status": "accepted", "fulfillment_status": "delivered"},
+    ])
+    generic = GenericOrderWebhookAdapter(create_endpoint="https://api.example.com/orders",
+        status_endpoint_template="https://api.example.com/orders/{order_id}",
+        bearer_token="token", http=generic_http)
+    assert generic.create_order(command()).external_order_id == "ext-1"
+    assert generic.get_fulfillment_status("ext-1").fulfillment_status == "delivered"
