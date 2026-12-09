@@ -1711,6 +1711,8 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
                 ).get("Item")
                 if saved_connection and saved_connection.get("connection_status", {}).get("S") == "REVOKED":
                     return _response(409, {"error": "merchant_pey_connection_revoked"})
+                if saved_connection and saved_connection.get("connection_status", {}).get("S") != "CONNECTED":
+                    return _response(409, {"error": "merchant_pey_connection_not_verified"})
             if merchant_id:
                 try:
                     merchant_secret = secrets_client.get_secret_value(
