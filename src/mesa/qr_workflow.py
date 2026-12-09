@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 from typing import Any
 
 from mesa.authorization import authorize_charge
@@ -23,7 +24,8 @@ def create_authorized_qr(
     actor: Actor,
     offer: Offer,
     authorization: PaymentAuthorization,
-    merchant_owner: Actor,
+    merchant_owner: Actor | None = None,
+    merchant_owner_actor_id: str | None = None,
     merchant_account_consent_id: str,
     concept: str,
     num_ref: str,
@@ -61,10 +63,12 @@ def create_authorized_qr(
     }
     if any(buyer_consent.get(key) != value for key, value in expected_buyer_consent.items()):
         raise QrCreationConflict("Persisted buyer authorization does not match the current offer and authorization.")
-    if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != offer.merchant_id:
-        raise QrCreationConflict("A separately authenticated owner of this merchant must authorize the destination account.")
-    if merchant_owner.verified_at.utcoffset() is None or merchant_owner.verified_at > instant or not merchant_owner.contact_reference.strip():
-        raise QrCreationConflict("Merchant-owner identity verification is missing or not yet valid.")
+    if merchant_owner is not None:
+        if not merchant_owner.has_role("merchant_owner") or merchant_owner.organization_id != offer.merchant_id:
+            raise QrCreationConflict("Authenticated merchant owner does not match the offer merchant.")
+        merchant_owner_actor_id = merchant_owner.actor_id
+    if not isinstance(merchant_owner_actor_id, str) or not merchant_owner_actor_id.strip():
+        raise QrCreationConflict("Persisted merchant-owner consent identity is required.")
     if not merchant_account_consent_id.strip():
         raise QrCreationConflict("A persisted merchant account consent reference is required.")
     if offer.currency.upper() != "MXN":
@@ -85,12 +89,20 @@ def create_authorized_qr(
         )
     except ValueError as exc:
         raise QrCreationConflict("Merchant account consent is missing or revoked.") from exc
-    if merchant_consent["owner_actor_id"] != merchant_owner.actor_id:
-        raise QrCreationConflict("The authenticated merchant owner does not match the stored account consent.")
+    if merchant_consent["owner_actor_id"] != merchant_owner_actor_id:
+        raise QrCreationConflict("Stored merchant account consent owner does not match the offer merchant authorization.")
+    if merchant_consent.get("operation_id_scope") != offer.operation_id or merchant_consent.get("offer_id_scope") != offer.offer_id:
+        raise QrCreationConflict("Merchant consent is not scoped to this exact operation and confirmed offer.")
+    if merchant_consent.get("authorized_amount") != format(offer.amount, "f") or merchant_consent.get("authorized_currency") != offer.currency.upper():
+        raise QrCreationConflict("Merchant consent amount or currency does not exactly match the confirmed offer.")
+    merchant_consent_expiry = datetime.fromisoformat(merchant_consent["expires_at"])
+    if merchant_consent_expiry.utcoffset() is None or not instant < merchant_consent_expiry:
+        raise QrCreationConflict("Merchant account consent is expired or has an invalid expiry.")
     merchant_bank_account_id = merchant_consent["bank_account_id"]
     merchant_declared_legal_name = merchant_consent["declared_legal_name"]
     merchant_account_authorized_at = datetime.fromisoformat(merchant_consent["authorized_at"])
-    if merchant_account_authorized_at.utcoffset() is None or merchant_account_authorized_at > instant:
+    merchant_owner_verified_at = datetime.fromisoformat(merchant_consent["owner_verified_at"])
+    if merchant_account_authorized_at.utcoffset() is None or merchant_account_authorized_at > instant or merchant_owner_verified_at.utcoffset() is None or merchant_owner_verified_at > merchant_account_authorized_at:
         raise QrCreationConflict("Merchant account consent timestamp is invalid.")
     merchant_account_authorization_source = merchant_consent["source_reference"]
     buyer_authorization_source_reference = buyer_consent["source_reference"]
@@ -120,15 +132,16 @@ def create_authorized_qr(
         "operation_id": {"S": offer.operation_id},
         "record_key": {"S": "PAYMENT#INTENT"},
     }
+    idempotency_key = hashlib.sha256(f"mesa:codi-qr:{offer.operation_id}:{authorization.authorization_id}:{offer.offer_id}:{merchant_account_consent_id}".encode()).hexdigest()
     state_item = {
         **state_key,
         "merchant_id": {"S": offer.merchant_id},
         "buyer_id": {"S": actor.actor_id},
-        "merchant_owner_actor_id": {"S": merchant_owner.actor_id},
+        "merchant_owner_actor_id": {"S": merchant_owner_actor_id},
         "merchant_account_consent_id": {"S": merchant_account_consent_id},
         "merchant_account_authorized_at": {"S": merchant_account_authorized_at.astimezone(timezone.utc).isoformat()},
         "merchant_account_authorization_source": {"S": merchant_account_authorization_source},
-        "merchant_owner_verified_at": {"S": merchant_owner.verified_at.astimezone(timezone.utc).isoformat()},
+        "merchant_owner_verified_at": {"S": merchant_owner_verified_at.astimezone(timezone.utc).isoformat()},
         "buyer_verified_at": {"S": actor.verified_at.astimezone(timezone.utc).isoformat()},
         "buyer_authorization_source_reference": {"S": buyer_authorization_source_reference},
         "authorization_id": {"S": authorization.authorization_id},
@@ -145,6 +158,7 @@ def create_authorized_qr(
     intent_item = {
         **intent_key,
         "intent_status": {"S": "CREATING"},
+        "idempotency_key": {"S": idempotency_key},
         "operation_id": {"S": offer.operation_id},
         "merchant_id": {"S": offer.merchant_id},
         "buyer_id": {"S": actor.actor_id},
@@ -222,7 +236,7 @@ def create_authorized_qr(
                             "AND declared_legal_name = :legal_name"
                         ),
                         "ExpressionAttributeValues": {
-                            ":owner": {"S": merchant_owner.actor_id},
+                            ":owner": {"S": merchant_owner_actor_id},
                             ":bank": {"S": merchant_bank_account_id},
                             ":legal_name": {"S": merchant_declared_legal_name},
                         },
@@ -298,6 +312,7 @@ def create_authorized_qr(
             num_ref=num_ref,
             expiration_seconds=expiration_seconds,
             verified_bank_account=bank_account,
+            idempotency_key=idempotency_key,
         )
     except Exception as exc:
         # Explicit client-side validation and provider 4xx/429/503 responses are known failures.
