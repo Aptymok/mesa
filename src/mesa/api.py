@@ -839,14 +839,16 @@ def create_catalog_assessment_endpoint(
                 Key={"operation_id": {"S": connector_partition}, "record_key": store_connector["record_key"]},
                 UpdateExpression="SET #status = :connected, verified_at = :now",
                 ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
+                ConditionExpression="#status <> :revoked",
+                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":revoked": {"S": "REVOKED"}},
             )
             dynamodb.update_item(
                 TableName=table_name,
                 Key={"operation_id": {"S": connector_partition},
                      "record_key": {"S": f"CONNECTION#{provider}#primary"}},
                 UpdateExpression="SET connection_status = :connected, verified_at = :now",
-                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}},
+                ConditionExpression="connection_status <> :revoked",
+                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":revoked": {"S": "REVOKED"}},
             )
             connection_status = "CONNECTED"
         except Exception:
@@ -980,8 +982,8 @@ def verify_merchant_pey_connection_endpoint(
         dynamodb.update_item(
             TableName=table_name, Key=key,
             UpdateExpression="SET connection_status = :connected, verified_at = :now",
-            ConditionExpression="owner_actor_id = :owner",
-            ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":owner": {"S": actor.actor_id}},
+            ConditionExpression="owner_actor_id = :owner AND connection_status <> :revoked",
+            ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":owner": {"S": actor.actor_id}, ":revoked": {"S": "REVOKED"}},
         )
     except Exception:
         return _response(502, {"error": "pey_connection_verification_failed"})
