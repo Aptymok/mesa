@@ -386,6 +386,7 @@
         executions.forEach((execution) => {
           const block = element("div", "agent-execution");
           block.append(element("strong", "", (execution.agent_version || "Version not reported") + " · " + (execution.status || "Status not reported")));
+          block.append(element("p", "need-meta", "Agent role · " + (execution.agent_id || "Not reported") + " · Responsibility · " + (execution.agent_responsibility || "Not reported")));
           block.append(element("p", "need-meta", "Model · " + [execution.provider, execution.model, execution.model_version].filter(Boolean).join(" / ")));
           block.append(element("p", "need-meta", "Executed · " + (execution.executed_at || "Timestamp not reported") + " · Run · " + (execution.run_id || "Not reported")));
           block.append(element("p", "need-meta", "Prompt SHA-256 · " + (execution.prompt_sha256 || "Not reported") + " · Response SHA-256 · " + (execution.response_sha256 || "Not reported")));
@@ -393,6 +394,7 @@
           if (execution.response_snapshot) block.append(element("pre", "agent-snapshot", "Model response snapshot\\n" + execution.response_snapshot));
           if (execution.output_json) block.append(element("pre", "agent-snapshot", "Structured output\\n" + execution.output_json));
           block.append(element("p", "need-meta", "Tool / MCP calls · NOT_REPORTED_BY_CURRENT_RUNTIME · no tool execution is asserted by this record."));
+          block.append(element("p", "need-meta", "Evidence linkage · operation-level passport and run ID; per-execution evidence IDs are not separately persisted by this runtime."));
           card.append(block);
         });
         root.append(card);
