@@ -140,7 +140,7 @@ def create_need(
         "record_key": {"S": "NEED_STATE"},
         "need_id": {"S": need_id},
         "created_by": {"S": actor.actor_id},
-        "owner_actor_id": {"S": actor.actor_id},
+        "need_owner_actor_id": {"S": actor.actor_id},
         "owner_role": {"S": actor.role},
         "owner_organization_id": {"S": owner_organization_id or ""},
         "description": {"S": description},
