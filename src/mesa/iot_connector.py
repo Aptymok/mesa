@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping
 from uuid import uuid4
 
 from mesa.connector_hub import validate_public_https_url
+from mesa.reality_controls import sanitize_trace
 
 
 class IoTError(RuntimeError):
@@ -180,12 +181,16 @@ class IoTActuator:
             raise IoTError("An IoT command already exists or its persistence is uncertain; do not dispatch again.") from exc
         command = IoTCommand(operation_id, authorization_id, actor.actor_id,
                              device_id, action, dict(payload), idempotency_key)
+        input_hash = hashlib.sha256(_canonical({
+            "device_id": device_id, "action": action, "payload": dict(payload),
+            "authorization_id": authorization_id, "agent_id": actor.actor_id,
+        })).hexdigest()
         self.append_event(operation_id=operation_id, event_type="IOT_ACTUATION_DISPATCHED",
-                          actor_id=actor.actor_id, payload={
+                          actor_id=actor.actor_id, payload=sanitize_trace({
                               "device_id": device_id, "action": action, "payload": dict(payload),
-                              "idempotency_key": idempotency_key,
+                              "input_sha256": input_hash, "idempotency_key": idempotency_key,
                               "authorization_id": authorization_id, "agent_id": actor.actor_id,
-                          })
+                          }))
         try:
             telemetry = dict(adapter.dispatch(command))
         except Exception as exc:
@@ -226,19 +231,24 @@ class IoTActuator:
             "operation_id": {"S": f"DEVICE#{device_id}"}, "record_key": {"S": nonce_key},
             "command_id": {"S": idempotency_key}, "received_at": {"S": self.clock().isoformat()},
         }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        return_hash = hashlib.sha256(_canonical(telemetry)).hexdigest()
+        safe_telemetry = sanitize_trace(telemetry)
         self.append_event(operation_id=operation_id, event_type="IOT_TELEMETRY_RETURNED",
-                          actor_id="device:" + device_id, payload={
+                          actor_id="device:" + device_id, payload=sanitize_trace({
                               **telemetry, "device_signature": signature,
                               "signature_verified": True, "authorization_id": authorization_id,
-                          })
+                              "return_sha256": return_hash,
+                          }))
         self.db.update_item(TableName=self.table,
             Key={"operation_id": {"S": operation_id}, "record_key": {"S": intent_key}},
-            UpdateExpression="SET #status = :returned, telemetry_json = :telemetry, telemetry_signature = :signature",
+            UpdateExpression="SET #status = :returned, telemetry_json = :telemetry, telemetry_signature = :signature, input_sha256 = :input_hash, return_sha256 = :return_hash",
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={
                 ":returned": {"S": "RETURN_OBSERVED"},
-                ":telemetry": {"S": json.dumps(telemetry, sort_keys=True)},
+                ":telemetry": {"S": json.dumps(safe_telemetry, sort_keys=True)},
                 ":signature": {"S": signature},
+                ":input_hash": {"S": input_hash},
+                ":return_hash": {"S": return_hash},
             })
         return {"status": "RETURN_OBSERVED", "idempotency_key": idempotency_key,
                 "telemetry": telemetry, "signature_verified": True}
