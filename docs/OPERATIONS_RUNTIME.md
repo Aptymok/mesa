@@ -46,7 +46,7 @@ Each run stores the authenticated initiating actor and role, agent identifier/ve
 
 - `POST /v1/connectors/discover` parses a submitted HTTPS URL and returns a provider hint and required setup. It rejects IP literals, private/local hosts, query parameters, non-HTTPS URLs, and nonstandard ports. It does not fetch the URL, crawl a site, or bypass access controls.
 - `POST /v1/connectors/mcp` registers an owner-approved MCP server as `PENDING_VERIFICATION`.
-- `POST /v1/connectors/store` registers a merchant-owned Shopify/WooCommerce store after explicit merchant-owner consent. It stores the normalized URL, detected platform, declared scopes, and a Secrets Manager reference; credentials remain out-of-band and unverified until provisioned.
+- `POST /v1/connectors/store` registers a merchant-owned Shopify/WooCommerce store after explicit merchant-owner consent. The catalog-assessment endpoint now requires this registered connector under the same authenticated merchant owner and rejects a credential provider that does not match the registered platform. It stores the normalized URL, detected platform, declared scopes, and a Secrets Manager reference; credentials remain out-of-band and unverified until provisioned.
 - Store capabilities distinguish declared read access from write scopes. Even if `orders.create` or `fulfillment.create` is declared, write execution remains `NOT_AUTHORIZED` until a separate authority and provider verification path exists.
 - MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists.
 
