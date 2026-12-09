@@ -735,7 +735,7 @@
       provider, connection_id: byId("connection-id").value.trim(),
       store_url: byId("connection-store-url").value.trim(),
       server_url: byId("connection-server-url").value.trim(),
-      scopes: ["catalog.read"],
+      scopes: Array.from(document.querySelectorAll("#connection-scopes input:checked")).map((input) => input.value),
       credentials, human_consent_confirmed: byId("connection-consent").checked
     };
     const button = byId("save-connection"); button.disabled = true;
@@ -895,15 +895,33 @@
     }
   });
 
+  async function refreshEnvironmentStatus() {
+    if (!apiBase()) {
+      byId("settings-api-title").textContent = "Environment configuration missing";
+      byId("settings-api-copy").textContent = "The published environment has no API Gateway URL. Configure the public GitHub Actions variables after an authorized AWS deployment.";
+      return;
+    }
+    try {
+      const response = await fetch(apiBase() + "/health", { headers: { "Accept": "application/json" } });
+      const data = await response.json();
+      if (!response.ok) throw new Error("Health check returned HTTP " + response.status);
+      byId("settings-api-title").textContent = "API reachable · " + (data.readiness || "readiness not reported");
+      byId("settings-api-copy").textContent = "The endpoint responded. This does not mean payment processing or provider operations are enabled.";
+      setConnection("connected", "API reachable", "Readiness: " + (data.readiness || "not reported"));
+    } catch (error) {
+      byId("settings-api-title").textContent = "API connection failed";
+      byId("settings-api-copy").textContent = error.message;
+      setConnection("error", "API connection failed", error.message);
+    }
+  }
+
   async function initialize() {
     try {
       await completeSignInCallback();
     } catch (error) {
       feedback("request-feedback", error.message, "is-error");
     }
-    setConnection(apiBase() ? "unknown" : "error",
-      apiBase() ? "API not checked" : "API not configured",
-      apiBase() ? "Check the deployed API connection" : "Set apiBaseUrl in web/config.js");
+    await refreshEnvironmentStatus();
     updateActionAvailability();
     if (session && apiBase()) {
       await refreshNeeds();
