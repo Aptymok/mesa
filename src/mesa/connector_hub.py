@@ -140,6 +140,57 @@ class ConnectorHub:
         return {"connector_id": connector_id, "status": "PENDING_VERIFICATION",
                 "server_url": normalized, "epistemic_status": "DECLARED"}
 
+    def register_store_connector(self, *, owner_actor_id: str, merchant_id: str,
+                                 actor_id: str, store_url: str, scopes: tuple[str, ...],
+                                 human_consent_confirmed: bool,
+                                 secret_reference: str) -> dict[str, Any]:
+        """Register a merchant store with explicit consent; writes remain unauthorized."""
+        if not owner_actor_id or actor_id != owner_actor_id or not merchant_id:
+            raise ConnectorError("Authenticated merchant owner and merchant identity are required.")
+        if not human_consent_confirmed:
+            raise ConnectorError("Explicit merchant-owner consent is required.")
+        candidate = discover_connector_url(store_url)
+        if candidate.provider_hint not in {"shopify", "woocommerce"}:
+            raise ConnectorError("Store platform could not be identified as Shopify or WooCommerce.")
+        if not scopes or not set(scopes).issubset(ALLOWED_SCOPES):
+            raise ConnectorError("Requested store scopes are outside the MESA allowlist.")
+        if not secret_reference.startswith("secretsmanager:"):
+            raise ConnectorError("Store credentials must be referenced through Secrets Manager.")
+        connector_id = str(uuid4())
+        created_at = datetime.now(timezone.utc).isoformat()
+        capabilities = {
+            "catalog_read": "catalog.read" in scopes,
+            "inventory_read": "inventory.read" in scopes,
+            "orders_read": "orders.read" in scopes,
+            "orders_create_declared": "orders.create" in scopes,
+            "fulfillment_create_declared": "fulfillment.create" in scopes,
+            "write_execution": "NOT_AUTHORIZED",
+            "credential_verification": "PENDING",
+        }
+        self.client.put_item(TableName=self.table_name, Item={
+            "operation_id": {"S": f"CONNECTOR#{owner_actor_id}"},
+            "record_key": {"S": f"STORE#{connector_id}"},
+            "connector_id": {"S": connector_id},
+            "connector_type": {"S": "MERCHANT_STORE"},
+            "owner_actor_id": {"S": owner_actor_id},
+            "merchant_id": {"S": merchant_id},
+            "store_url": {"S": candidate.normalized_url},
+            "store_host": {"S": candidate.host},
+            "platform": {"S": candidate.provider_hint},
+            "scopes_json": {"S": json.dumps(sorted(scopes))},
+            "capabilities_json": {"S": json.dumps(capabilities, sort_keys=True)},
+            "secret_reference": {"S": secret_reference},
+            "status": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
+            "human_consent": {"BOOL": True},
+            "created_at": {"S": created_at},
+            "epistemic_status": {"S": "DECLARED"},
+        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        return {"connector_id": connector_id, "merchant_id": merchant_id,
+                "store_url": candidate.normalized_url, "platform": candidate.provider_hint,
+                "status": "PENDING_CREDENTIAL_VERIFICATION",
+                "capabilities": capabilities, "write_execution_authorized": False,
+                "epistemic_status": "DECLARED"}
+
     def grant_tool_permission(self, *, owner_id: str, actor_id: str,
                                connector_id: str, tool_name: str,
                                principal_type: str, principal_id: str,
