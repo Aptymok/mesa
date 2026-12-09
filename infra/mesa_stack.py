@@ -209,7 +209,7 @@ class MesaStack(Stack):
         model_gateway_secret.grant_read(api_function)
         api_function.add_to_role_policy(
             iam.PolicyStatement(
-                actions=["secretsmanager:CreateSecret"],
+                actions=["secretsmanager:CreateSecret", "secretsmanager:TagResource"],
                 resources=["*"],
                 conditions={"StringLike": {"secretsmanager:Name": "mesa/merchants/*"}},
             )
