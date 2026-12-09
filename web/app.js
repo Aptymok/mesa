@@ -693,6 +693,28 @@
       card.append(element("p", "need-meta", "Status · " + connection.connection_status));
       card.append(element("p", "need-meta", "Secure reference · " + (connection.secret_reference || "Not reported")));
       card.append(element("p", "need-meta", "Saved · " + (connection.created_at || "Not reported")));
+      if (connection.provider === "pey" && connection.connection_status !== "REVOKED") {
+        const verify = element("button", "button button-secondary", "Verify Pey account");
+        verify.type = "button";
+        verify.addEventListener("click", async () => {
+          verify.disabled = true;
+          try {
+            const result = await requestJson("/connectors/verify", { method: "POST", body: JSON.stringify({
+              provider: "pey", connection_id: connection.connection_id
+            }) });
+            feedback("settings-feedback", "Pey account verified from provider read-back · " + result.codi_status + ".", "is-success");
+            await refreshConnections();
+          } catch (error) {
+            feedback("settings-feedback", error.message, "is-error");
+            verify.disabled = false;
+          }
+        });
+        card.append(verify);
+      } else if (["shopify", "woocommerce"].includes(connection.provider) && connection.connection_status !== "CONNECTED") {
+        card.append(element("p", "need-meta", "Verification occurs when a real catalog assessment succeeds."));
+      } else if (connection.provider === "mcp") {
+        card.append(element("p", "need-meta", "MCP handshake and tool discovery are not yet implemented; this remains pending."));
+      }
       if (connection.connection_status !== "REVOKED") {
         const revoke = element("button", "button button-secondary", "Revoke connection");
         revoke.type = "button";
@@ -730,6 +752,8 @@
     const credentials = { api_key: byId("connection-api-key").value.trim() };
     if (byId("connection-api-secret").value.trim()) credentials.api_secret = byId("connection-api-secret").value.trim();
     if (byId("connection-extra").value.trim()) credentials.additional_credential = byId("connection-extra").value.trim();
+    if (byId("connection-bank-account-id").value.trim()) credentials.bank_account_id = byId("connection-bank-account-id").value.trim();
+    if (byId("connection-legal-name").value.trim()) credentials.declared_legal_name = byId("connection-legal-name").value.trim();
     const payload = {
       provider, connection_id: byId("connection-id").value.trim(),
       store_url: byId("connection-store-url").value.trim(),
@@ -743,6 +767,8 @@
       byId("connection-api-key").value = "";
       byId("connection-api-secret").value = "";
       byId("connection-extra").value = "";
+      byId("connection-bank-account-id").value = "";
+      byId("connection-legal-name").value = "";
       byId("connection-consent").checked = false;
       feedback("settings-feedback", "Credentials saved in Secrets Manager. Status: " + result.connection_status + ". Provider verification has not yet been performed.", "is-success");
       await refreshConnections();
