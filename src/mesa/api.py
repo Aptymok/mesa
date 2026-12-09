@@ -941,6 +941,127 @@ def register_mcp_server_endpoint(
     })
 
 
+def _mcp_operation_access(actor: Any, dynamodb: Any, table_name: str, operation_id: str) -> bool:
+    state = dynamodb.get_item(TableName=table_name, Key={
+        "operation_id": {"S": operation_id}, "record_key": {"S": "STATE"},
+    }, ConsistentRead=True).get("Item")
+    if not state:
+        return False
+    buyer_id = state.get("buyer_id", {}).get("S")
+    merchant_id = state.get("merchant_id", {}).get("S")
+    return actor.actor_id == buyer_id or (
+        actor.has_role("merchant_owner") and actor.organization_id == merchant_id
+    )
+
+
+def mcp_handshake_endpoint(event: Mapping[str, Any], *, dynamodb: Any,
+                           secrets_client: Any, table_name: str) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict) or not all(isinstance(payload.get(k), str) for k in ("connector_id", "operation_id")):
+        return _response(400, {"error": "connector_and_operation_identity_required"})
+    if not _mcp_operation_access(actor, dynamodb, table_name, payload["operation_id"]):
+        return _response(404, {"error": "operation_not_found_for_participant"})
+    from mesa.connector_hub import ConnectorHub
+    from mesa.mcp_runtime import MCPHttpTransport, MCPRuntime
+    from mesa.passport_events import append_operation_event
+    def server_loader(owner_id: str, connector_id: str) -> dict[str, Any]:
+        record = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
+            "record_key": {"S": f"MCP#{connector_id}"},
+        }, ConsistentRead=True).get("Item")
+        if not record or record.get("owner_id", {}).get("S") != owner_id:
+            raise ValueError("MCP server not found for owner")
+        secret_ref = record.get("secret_reference", {}).get("S", "")
+        secret_id = secret_ref.split(":", 1)[1] if secret_ref.startswith("secretsmanager:") else ""
+        credentials = json.loads(secrets_client.get_secret_value(SecretId=secret_id)["SecretString"])
+        token = credentials.get("bearer_token") or credentials.get("access_token") or credentials.get("api_key")
+        if not isinstance(token, str) or not token:
+            raise ValueError("MCP bearer credential is unavailable")
+        return {"status": record.get("status", {}).get("S"),
+                "server_url": record.get("server_url", {}).get("S"), "bearer_token": token}
+    def trace_writer(**trace: Any) -> None:
+        operation = trace.get("operation_id")
+        if not operation:
+            return
+        append_operation_event(
+            dynamodb=dynamodb, table_name=table_name, operation_id=operation,
+            event_type=str(trace["event_type"]), actor_id=str(trace.get("owner_id") or actor.actor_id),
+            payload=sanitize_trace(trace),
+        )
+    try:
+        runtime = MCPRuntime(hub=ConnectorHub(client=dynamodb, table_name=table_name),
+            transport=MCPHttpTransport(timeout_seconds=12), server_loader=server_loader,
+            trace_writer=trace_writer)
+        result = runtime.handshake_and_discover(
+            owner_id=actor.actor_id, connector_id=payload["connector_id"],
+            operation_id=payload["operation_id"])
+    except Exception:
+        return _response(502, {"error": "mcp_handshake_or_discovery_failed"})
+    return _response(200, result)
+
+
+def mcp_tool_call_endpoint(event: Mapping[str, Any], *, dynamodb: Any,
+                           secrets_client: Any, table_name: str) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_participant_required"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    required = ("connector_id", "operation_id", "tool_name", "arguments")
+    if not isinstance(payload, dict) or any(k not in payload for k in required):
+        return _response(400, {"error": "mcp_tool_call_fields_required"})
+    if not isinstance(payload["arguments"], dict):
+        return _response(400, {"error": "mcp_tool_arguments_must_be_object"})
+    if not _mcp_operation_access(actor, dynamodb, table_name, payload["operation_id"]):
+        return _response(404, {"error": "operation_not_found_for_participant"})
+    from mesa.connector_hub import ConnectorHub
+    from mesa.mcp_runtime import MCPHttpTransport, MCPRuntime
+    from mesa.passport_events import append_operation_event
+    def server_loader(owner_id: str, connector_id: str) -> dict[str, Any]:
+        record = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": f"CONNECTOR#{owner_id}"},
+            "record_key": {"S": f"MCP#{connector_id}"},
+        }, ConsistentRead=True).get("Item")
+        if not record or record.get("owner_id", {}).get("S") != owner_id:
+            raise ValueError("MCP server not found for owner")
+        secret_ref = record.get("secret_reference", {}).get("S", "")
+        secret_id = secret_ref.split(":", 1)[1] if secret_ref.startswith("secretsmanager:") else ""
+        credentials = json.loads(secrets_client.get_secret_value(SecretId=secret_id)["SecretString"])
+        token = credentials.get("bearer_token") or credentials.get("access_token") or credentials.get("api_key")
+        if not isinstance(token, str) or not token:
+            raise ValueError("MCP bearer credential is unavailable")
+        return {"status": record.get("status", {}).get("S"),
+                "server_url": record.get("server_url", {}).get("S"), "bearer_token": token}
+    def trace_writer(**trace: Any) -> None:
+        append_operation_event(
+            dynamodb=dynamodb, table_name=table_name, operation_id=payload["operation_id"],
+            event_type=str(trace["event_type"]), actor_id=actor.actor_id,
+            payload=sanitize_trace(trace),
+        )
+    try:
+        runtime = MCPRuntime(hub=ConnectorHub(client=dynamodb, table_name=table_name),
+            transport=MCPHttpTransport(timeout_seconds=12), server_loader=server_loader,
+            trace_writer=trace_writer)
+        result = runtime.call_tool(
+            owner_id=actor.actor_id, connector_id=payload["connector_id"],
+            operation_id=payload["operation_id"], tool_name=payload["tool_name"],
+            principal_type="user", principal_id=actor.actor_id,
+            required_scopes=(), arguments=payload["arguments"])
+    except Exception:
+        return _response(409, {"error": "mcp_tool_call_rejected_or_unavailable"})
+    return _response(200, result)
+
+
 def verify_merchant_pey_connection_endpoint(
     event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
 ) -> dict[str, Any]:
