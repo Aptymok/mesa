@@ -743,15 +743,17 @@
   byId("connection-settings-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const provider = byId("connection-provider").value;
-    const credentials = { api_key: byId("connection-api-key").value.trim() };
-    if (byId("connection-api-secret").value.trim()) credentials.api_secret = byId("connection-api-secret").value.trim();
+    const credentials = provider === "iot"
+      ? { bearer_token: byId("connection-api-key").value.trim(), device_secret: byId("connection-api-secret").value.trim() }
+      : { api_key: byId("connection-api-key").value.trim() };
+    if (provider !== "iot" && byId("connection-api-secret").value.trim()) credentials.api_secret = byId("connection-api-secret").value.trim();
     if (byId("connection-extra").value.trim()) credentials.additional_credential = byId("connection-extra").value.trim();
     if (byId("connection-bank-account-id").value.trim()) credentials.bank_account_id = byId("connection-bank-account-id").value.trim();
     if (byId("connection-legal-name").value.trim()) credentials.declared_legal_name = byId("connection-legal-name").value.trim();
     const payload = {
       provider, connection_id: byId("connection-id").value.trim(),
       store_url: byId("connection-store-url").value.trim(),
-      server_url: byId("connection-server-url").value.trim(),
+      server_url: byId("connection-server-url").value.trim(),\n      webhook_url: provider === "iot" ? byId("connection-server-url").value.trim() : "",
       scopes: Array.from(document.querySelectorAll("#connection-scopes input:checked")).map((input) => input.value),
       credentials, human_consent_confirmed: byId("connection-consent").checked
     };
