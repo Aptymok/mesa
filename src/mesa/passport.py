@@ -331,6 +331,10 @@ def build_operation_passport(
                 "model_version": _string(item, "model_version"),
                 "prompt_sha256": _string(item, "prompt_sha256"),
                 "response_sha256": _string(item, "response_sha256"),
+                "prompt_snapshot": _string(item, "prompt_snapshot"),
+                "response_snapshot": _string(item, "response_snapshot"),
+                "output_json": _string(item, "output_json"),
+                "error_code": _string(item, "error_code"),
                 "executed_at": _string(item, "executed_at"),
             })
         elif key.startswith("AGENT_HANDOFF#"):
