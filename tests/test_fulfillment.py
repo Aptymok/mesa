@@ -122,6 +122,7 @@ def test_completion_requires_buyer_confirmation_and_closes_operation_state():
     with pytest.raises(FulfillmentError, match="confirmation"):
         service.complete_operation(operation_id="op", fulfillment_id=result["fulfillment_id"],
                                    actor=actor("fulfillment_executor", "worker"))
+    db.items[("op", "EVIDENCE#buyer-confirmation")] = {"uploaded_by": {"S": "buyer"}}
     service.confirm_buyer_delivery(operation_id="op", fulfillment_id=result["fulfillment_id"],
         buyer=actor("buyer", "buyer"), evidence_reference="buyer-confirmation")
     completed = service.complete_operation(operation_id="op", fulfillment_id=result["fulfillment_id"],
