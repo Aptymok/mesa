@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 aws = ["boto3>=1.35", "aws-cdk-lib>=2.170", "constructs>=10.4"]
-test = ["pytest>=8.3", "pytest-cov>=6.0"]
+test = ["pytest>=8.3", "pytest-cov>=6.0", "boto3>=1.35"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
