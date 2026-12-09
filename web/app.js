@@ -208,6 +208,53 @@
     });
     root.append(grid);
 
+    if (Array.isArray(data.offers) && data.offers.length) {
+      root.append(element("h3", "passport-section-title", "Merchant-confirmed offers"));
+      data.offers.forEach((offer) => {
+        const offerCard = element("article", "need-card");
+        offerCard.append(element("h3", "", offer.description + " · " + offer.amount + " " + offer.currency));
+        offerCard.append(element("p", "need-meta", "Merchant " + offer.merchant_id + " · " + offer.offer_status + " · expires " + offer.expires_at));
+        const existing = (data.buyer_authorizations || []).find((authorization) => authorization.offer_id === offer.offer_id);
+        if (existing) {
+          offerCard.append(element("p", "form-feedback is-success", "Buyer authorization recorded · " + existing.authorization_id));
+        } else if (offer.offer_status === "CONFIRMED_BY_MERCHANT") {
+          const authForm = element("form", "need-actions");
+          const purpose = document.createElement("input");
+          purpose.placeholder = "Purpose of this authorization";
+          purpose.required = true;
+          const expiry = document.createElement("input");
+          expiry.type = "datetime-local";
+          expiry.required = true;
+          const submit = element("button", "button button-primary", "Authorize exact offer");
+          submit.type = "submit";
+          authForm.append(purpose, expiry, submit);
+          authForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const expiresAt = new Date(expiry.value);
+            if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
+              feedback("passport-feedback", "Authorization expiry must be a valid future date and time.", "is-error");
+              return;
+            }
+            submit.disabled = true;
+            try {
+              const result = await requestJson("/operations/" + encodeURIComponent(id) + "/offers/" + encodeURIComponent(offer.offer_id) + "/authorizations", {
+                method: "POST",
+                body: JSON.stringify({ purpose: purpose.value.trim(), expires_at: expiresAt.toISOString() })
+              });
+              feedback("passport-feedback", "Authorization persisted for this exact offer · " + result.authorization_id + ". Payment is not yet initiated.", "is-success");
+              await loadPassport(id);
+            } catch (error) {
+              feedback("passport-feedback", error.message, "is-error");
+            } finally {
+              submit.disabled = false;
+            }
+          });
+          offerCard.append(authForm);
+        }
+        root.append(offerCard);
+      });
+    }
+
     const details = element("details", "passport-json");
     const summary = element("summary", "", "Inspect complete returned record");
     const pre = element("pre", "", JSON.stringify(data, null, 2));
