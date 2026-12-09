@@ -34,6 +34,7 @@ class AgentSpec:
     allowed_handoffs: tuple[str, ...]
     model_profile: str = "default"
     max_output_chars: int = 12000
+    version: str = "1.0.0"
 
 
 AGENT_SPECS = (
@@ -177,6 +178,8 @@ class AgentExecution:
     response_sha256: str = ""
     prompt_snapshot: str = ""
     response_snapshot: str = ""
+    agent_version: str = "NOT_REPORTED"
+    agent_responsibility: str = "NOT_REPORTED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +292,7 @@ class AgentRuntime:
                         datetime.now(timezone.utc).isoformat(),
                         hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
                         hashlib.sha256(response.content.encode("utf-8")).hexdigest(),
-                        prompt, response.content)
+                        prompt, response.content, spec.version, spec.purpose)
                     executions.append(execution)
                     successful = True
                     final_output = output
@@ -301,7 +304,8 @@ class AgentRuntime:
                     executions.append(AgentExecution(
                         str(uuid4()), current, "FAILED", attempt, "unknown", "unknown", "NOT_OBSERVED",
                         {}, error_code, datetime.now(timezone.utc).isoformat(),
-                        hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "", prompt, ""))
+                        hashlib.sha256(prompt.encode("utf-8")).hexdigest(), "", prompt, "",
+                        spec.version, spec.purpose))
                     if isinstance(exc, AgentOutputRejected):
                         blockers.append(f"{current}:{error_code}")
                         return AgentRun(run_id, "BLOCKED", tuple(executions), tuple(handoffs), final_output, tuple(blockers))
@@ -349,6 +353,8 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
         "run_id": run.run_id, "status": run.status,
         "executions": [{
             "execution_id": item["item"].execution_id, "agent_id": item["item"].agent_id,
+            "agent_version": item["item"].agent_version,
+            "agent_responsibility": item["item"].agent_responsibility,
             "status": item["item"].status, "attempt": item["item"].attempt,
             "provider": item["item"].provider, "model": item["item"].model,
             "model_version": item["item"].model_version,
@@ -401,7 +407,8 @@ def persist_agent_run(*, client: Any, table_name: str, operation_id: str,
         record = {
             "operation_id": {"S": operation_id}, "record_key": {"S": f"AGENT_EXECUTION#{item.execution_id}"},
             "execution_id": {"S": item.execution_id}, "run_id": {"S": run.run_id},
-            "agent_id": {"S": item.agent_id}, "status": {"S": item.status},
+            "agent_id": {"S": item.agent_id}, "agent_version": {"S": item.agent_version},
+            "agent_responsibility": {"S": item.agent_responsibility}, "status": {"S": item.status},
             "attempt": {"N": str(item.attempt)}, "provider": {"S": item.provider},
             "model": {"S": item.model}, "model_version": {"S": item.model_version},
             "prompt_sha256": {"S": hashlib.sha256(str(safe_executions[[x["item"].execution_id for x in safe_executions].index(item.execution_id)]["prompt"]).encode("utf-8")).hexdigest()},
