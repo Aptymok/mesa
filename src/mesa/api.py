@@ -1216,7 +1216,7 @@ def save_connection_credentials_endpoint(
     provider = payload.get("provider")
     connection_id = payload.get("connection_id", "primary")
     credentials = payload.get("credentials")
-    if provider not in {"shopify", "woocommerce", "pey", "mcp"}:
+    if provider not in {"shopify", "woocommerce", "pey", "mcp", "iot"}:
         return _response(400, {"error": "unsupported_connection_provider"})
     if not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
         return _response(400, {"error": "connection_id_invalid"})
