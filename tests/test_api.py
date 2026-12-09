@@ -546,3 +546,34 @@ def test_agent_passport_trace_redacts_secrets_and_contact_values():
     assert "token-value" not in serialized
     assert "buyer@example.test" not in serialized
     assert "[REDACTED]" in serialized
+
+
+def test_merchant_owner_can_revoke_own_connection_and_status_is_persisted():
+    import json
+    import mesa.api as api
+    class DB:
+        def __init__(self): self.updates = []
+        def get_item(self, **kwargs):
+            return {"Item": {
+                "owner_actor_id": {"S": "buyer-123"},
+                "connection_status": {"S": "PENDING_VERIFICATION"},
+            }}
+        def update_item(self, **kwargs): self.updates.append(kwargs)
+    db = DB()
+    event = participant_event(
+        groups=["merchant_owners"],
+        body=json.dumps({"provider": "pey", "connection_id": "primary"}),
+    )
+    response = api.revoke_connection_endpoint(event, dynamodb=db, table_name="mesa")
+    assert response["statusCode"] == 200
+    assert len(db.updates) == 1
+    assert db.updates[0]["ExpressionAttributeValues"][":revoked"] == {"S": "REVOKED"}
+
+
+def test_connection_revocation_rejects_non_owner_before_database_access():
+    import mesa.api as api
+    response = api.revoke_connection_endpoint(
+        participant_event(groups=["buyers"], body='{"provider":"pey","connection_id":"primary"}'),
+        dynamodb=NoCall(), table_name="mesa",
+    )
+    assert response["statusCode"] == 403
