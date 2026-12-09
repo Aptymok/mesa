@@ -216,7 +216,7 @@ class MesaStack(Stack):
         )
         api_function.add_to_role_policy(
             iam.PolicyStatement(
-                actions=["secretsmanager:PutSecretValue"],
+                actions=["secretsmanager:PutSecretValue", "secretsmanager:DescribeSecret"],
                 resources=[
                     Stack.of(self).format_arn(
                         service="secretsmanager", resource="secret",
