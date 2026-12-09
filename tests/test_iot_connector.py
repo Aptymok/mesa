@@ -58,6 +58,8 @@ def test_iot_simulator_returns_signed_telemetry_and_appends_both_directions():
         "IOT_ACTUATION_DISPATCHED", "IOT_TELEMETRY_RETURNED"
     ]
     assert events[1]["payload"]["signature_verified"] is True
+    assert len(events[0]["payload"]["input_sha256"]) == 64
+    assert len(events[1]["payload"]["return_sha256"]) == 64
     intent = next(item for (op, key), item in db.items.items() if key.startswith("IOT#COMMAND#"))
     assert intent["status"]["S"] == "RETURN_OBSERVED"
 
