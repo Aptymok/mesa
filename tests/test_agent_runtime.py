@@ -89,3 +89,28 @@ def test_agent_run_persistence_records_prompts_responses_and_chain_event():
     assert execution["prompt_sha256"]["S"]
     event = next(item for item in records if item["record_key"]["S"].startswith("EVENT#"))
     assert event["event_type"]["S"] == "AGENT_RUN_RECORDED"
+
+
+def test_agent_persistence_redacts_credentials_before_hashing_snapshots():
+    from mesa.agent_runtime import persist_agent_run
+    gateway = SequenceGateway([result("provider returned Bearer abcdefghijklmnop")])
+    run = AgentRuntime().run(
+        gateway=gateway,
+        task="Inspect catalog with api_key=sk_test_123456789012345",
+        initial_agent="request_analyst",
+    )
+    class PersistenceDB:
+        def __init__(self):
+            self.transaction = None
+        def get_item(self, **kwargs):
+            return {"Item": {"head_hash": {"S": "previous-hash"}}}
+        def transact_write_items(self, **kwargs):
+            self.transaction = kwargs["TransactItems"]
+    db = PersistenceDB()
+    persist_agent_run(client=db, table_name="mesa", operation_id="op-2", run=run)
+    records = [entry["Put"]["Item"] for entry in db.transaction if "Put" in entry]
+    execution = next(item for item in records if item["record_key"]["S"].startswith("AGENT_EXECUTION#"))
+    assert "sk_test_123456789012345" not in execution["prompt_snapshot"]["S"]
+    assert "abcdefghijklmnop" not in execution["response_snapshot"]["S"]
+    assert "[REDACTED]" in execution["prompt_snapshot"]["S"]
+    assert "[REDACTED]" in execution["response_snapshot"]["S"]
