@@ -541,12 +541,14 @@ def test_agent_passport_trace_redacts_secrets_and_contact_values():
     trace = sanitize_trace({
         "agent_id": "offer_evaluator",
         "prompt_snapshot": "Use api_key=super-secret to inspect",
+        "serialized_context": "{\"access_token\":\"json-secret-value\"}",
         "tools": [{"name": "shopify", "arguments": {"access_token": "token-value"}}],
         "response_snapshot": "contact buyer@example.test",
     })
     serialized = json.dumps(trace)
     assert "super-secret" not in serialized
     assert "token-value" not in serialized
+    assert "json-secret-value" not in serialized
     assert "buyer@example.test" not in serialized
     assert "[REDACTED]" in serialized
 
