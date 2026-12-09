@@ -24,10 +24,15 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Check out MESA main
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Download MESA source archive
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.sha }}
+        run: |
+          curl --fail --silent --show-error --location \
+            "https://github.com/${SOURCE_REPOSITORY}/archive/${SOURCE_REF}.tar.gz" \
+            --output /tmp/mesa-source.tar.gz
+          tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - name: Enable and configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
