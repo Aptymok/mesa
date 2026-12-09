@@ -70,3 +70,15 @@ def test_observatory_api_reads_persisted_authorization_revocation_records():
     from mesa.product_evidence_api import decode_event
     record = {"operation_id":{"S":"op"},"record_key":{"S":"AUTH_REVOCATION#auth"},"revoked_at":{"S":"2026-12-01T10:00:00+00:00"}}
     assert decode_event(record)["event_type"] == "AUTHORIZATION_REVOKED"
+
+
+def test_financial_evidence_is_persisted_as_private_passport_record():
+    from mesa.financial_evidence import persist_financial_evidence
+    class DB:
+        def __init__(self): self.item = None
+        def put_item(self, **kwargs): self.item = kwargs["Item"]
+    db = DB()
+    persist_financial_evidence(client=db, table_name="mesa", operation_id="op", evidence_id="cep-1",
+        evidence={"level":2,"type":"SPEI_CEP","evidence_status":"STRUCTURALLY_VALID_NOT_CRYPTOGRAPHICALLY_VERIFIED","cryptographic_status":"NOT_VERIFIED"})
+    assert db.item["record_key"]["S"] == "FINANCIAL_EVIDENCE#cep-1"
+    assert db.item["evidence_status"]["S"] == "STRUCTURALLY_VALID_NOT_CRYPTOGRAPHICALLY_VERIFIED"
