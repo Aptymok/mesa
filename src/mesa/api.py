@@ -1130,7 +1130,7 @@ def revoke_connection_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     if not isinstance(payload, dict):
         return _response(400, {"error": "request_body_must_be_object"})
     provider, connection_id = payload.get("provider"), payload.get("connection_id")
-    if provider not in {"shopify", "woocommerce", "pey", "mcp"} or not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
+    if provider not in {"shopify", "woocommerce", "pey", "mcp", "iot"} or not isinstance(connection_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", connection_id):
         return _response(400, {"error": "connection_identity_invalid"})
     key = {"operation_id": {"S": f"CONNECTOR#{actor.actor_id}"},
            "record_key": {"S": f"CONNECTION#{provider}#{connection_id}"}}
@@ -1257,6 +1257,21 @@ def save_connection_credentials_endpoint(
         from mesa.connector_hub import ALLOWED_SCOPES
         if not isinstance(scopes, list) or not scopes or any(not isinstance(scope, str) for scope in scopes) or not set(scopes).issubset(ALLOWED_SCOPES):
             return _response(400, {"error": "connector_scopes_invalid"})
+    if provider == "iot":
+        endpoint = payload.get("webhook_url")
+        if not isinstance(endpoint, str):
+            return _response(400, {"error": "iot_webhook_url_required"})
+        try:
+            from mesa.connector_hub import validate_public_https_url
+            validate_public_https_url(endpoint)
+        except ConnectorError as exc:
+            return _response(400, {"error": "iot_webhook_url_rejected", "detail": str(exc)})
+        bearer = credentials.get("bearer_token") or credentials.get("api_key")
+        device_secret = credentials.get("device_secret") or credentials.get("api_secret")
+        if not isinstance(bearer, str) or not isinstance(device_secret, str) or len(device_secret) < 16:
+            return _response(400, {"error": "iot_bearer_and_device_signing_secrets_required"})
+        stored_credentials = {"provider": "iot", "endpoint_url": endpoint,
+                              "bearer_token": bearer, "device_secret": device_secret}
     if provider == "mcp":
         if not isinstance(payload.get("server_url"), str):
             return _response(400, {"error": "mcp_server_url_required"})
