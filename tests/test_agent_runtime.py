@@ -1,7 +1,7 @@
 import json
 import pytest
 from mesa.agent_runtime import (
-    AGENT_SPECS, AgentEvaluator, AgentOutputRejected, AgentRegistry, AgentRuntime,
+    AGENT_SPECS, AgentEvaluator, AgentOutputRejected, AgentRegistry, AgentRuntime, AgentRuntimeError,
     ContextManager, ModelGatewayError, ModelResponse,
 )
 
