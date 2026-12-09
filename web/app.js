@@ -337,6 +337,22 @@
         });
         card.append(linked);
       }
+      const historyButton = element("button", "text-button", "View need evidence and agent history");
+      historyButton.type = "button";
+      const historyPanel = element("div", "need-history");
+      historyButton.addEventListener("click", async () => {
+        historyButton.disabled = true;
+        try {
+          const history = await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/passport", { method: "GET" });
+          historyPanel.replaceChildren(
+            element("p", "need-meta", "Evidence chain · " + history.chain_status + " · " + history.events.length + " events · " + history.agent_runs.length + " agent runs"),
+            element("pre", "", JSON.stringify(history, null, 2))
+          );
+        } catch (error) {
+          historyPanel.replaceChildren(element("p", "form-feedback is-error", error.message));
+        } finally { historyButton.disabled = false; }
+      });
+      card.append(historyButton, historyPanel);
       if (need.search_deadline_at) card.append(element("p", "need-deadline", "RED deadline: " + need.search_deadline_at + " · " + need.search_sla_status));
       const actions = element("div", "need-actions");
       const coordinate = element("button", "button button-primary", "Coordinate with agents");
