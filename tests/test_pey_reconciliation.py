@@ -56,3 +56,17 @@ def test_bank_account_reconciliation_matches_persisted_operation_metadata_and_re
         "op-1", "merchant-1", None, "125.00", "MXN", bank_account_id="bank-1")])
     assert result["accepted_transaction_ids"] == ["tx-bank"]
     assert pey.readbacks == 1
+
+
+
+def test_reconciliation_records_distinct_second_payment_as_overpayment():
+    db, pey, events = DB(), Pey(), []
+    service = PeyPaymentReconciler(
+        dynamodb=db, table_name="mesa", client_loader=lambda merchant: pey,
+        append_event=lambda **event: events.append(event),
+        payment_recorder=lambda target, observed: "OVERPAYMENT_RECORDED",
+    )
+    result = service.reconcile(targets=[PeyReconciliationTarget(
+        "op-1", "merchant-1", "qr-1", "125.00", "MXN")])
+    assert result["accepted_transaction_ids"] == ["tx-1"]
+    assert events[0]["event_type"] == "PEY_ADDITIONAL_PAYMENT_CLASSIFIED_AS_OVERPAYMENT"
