@@ -72,3 +72,14 @@ def test_rejects_nonmatching_transaction_readback(changes):
         normalize_qr_payment(
             webhook(), transaction(**changes), operation_id="op-1", merchant_id="merchant-1", expected_bank_account_id="pey-bank-001"
         )
+
+
+
+def test_normalizes_when_optional_bank_account_id_is_omitted():
+    payload = webhook()
+    payload.pop("bankAccountId")
+    result = normalize_qr_payment(
+        payload, transaction(), operation_id="op-1", merchant_id="merchant-1",
+        expected_bank_account_id="pey-bank-001",
+    )
+    assert result.bank_account_id == "pey-bank-001"
