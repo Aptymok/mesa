@@ -77,11 +77,19 @@ class PeyPaymentReconciler:
                         raise RuntimeError("Pey individual transaction read-back did not match the candidate.")
                     if self.payment_recorder is not None:
                         classification = self.payment_recorder(target, observed)
-                        if classification not in {"PAYMENT_ACCEPTED", "DUPLICATE_ACCEPTED"}:
+                        if classification not in {
+                            "PAYMENT_ACCEPTED", "DUPLICATE_ACCEPTED",
+                            "OVERPAYMENT_RECORDED", "DUPLICATE_OVERPAYMENT",
+                        }:
                             ignored.append(observed.transaction_id)
                             continue
+                        event_type = (
+                            "PEY_ADDITIONAL_PAYMENT_CLASSIFIED_AS_OVERPAYMENT"
+                            if classification in {"OVERPAYMENT_RECORDED", "DUPLICATE_OVERPAYMENT"}
+                            else "PEY_PAYMENT_RECOVERED_BY_RECONCILIATION"
+                        )
                         self.append_event(operation_id=target.operation_id,
-                            event_type="PEY_PAYMENT_RECOVERED_BY_RECONCILIATION",
+                            event_type=event_type,
                             actor_id="provider:pey", payload={
                                 "merchant_id": target.merchant_id, "transaction_id": observed.transaction_id,
                                 "qr_id": target.qr_id, "bank_account_id": target.bank_account_id,
