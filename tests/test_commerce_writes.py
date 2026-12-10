@@ -22,8 +22,7 @@ class DB:
         item = self.items[key]
         vals = kwargs["ExpressionAttributeValues"]
         for k, v in vals.items():
-            if k == ":unknown": item["status"] = v
-            if k == ":created": item["status"] = v
+            if k in {":unknown", ":created", ":recovered"}: item["status"] = v
             if k == ":external": item["external_order_id"] = v
 
 
@@ -99,6 +98,51 @@ class FakeHttp:
     def request(self, url, *, method, headers, body=None):
         self.calls.append((url, method, headers, body))
         return self.responses.pop(0)
+
+
+def test_unknown_order_identity_is_recovered_by_provider_idempotency_lookup_before_any_retry():
+    class Recoverable:
+        def __init__(self): self.created = 0; self.lookups = 0
+        def create_order(self, command):
+            self.created += 1
+            raise TimeoutError("provider accepted but response was lost")
+        def find_order_by_idempotency_key(self, key):
+            self.lookups += 1
+            assert key == "idempotency-key-1"
+            return OrderObservation("provider-order-recovered", "PENDING", "UNFULFILLED",
+                                    "provider:idempotency-search", datetime.now(timezone.utc).isoformat())
+        def get_fulfillment_status(self, order_id):
+            assert order_id == "provider-order-recovered"
+            return OrderObservation(order_id, "PROCESSING", "SHIPPED",
+                                    "provider:readback", datetime.now(timezone.utc).isoformat())
+    db, events, adapter = DB(), [], Recoverable()
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(), append_event=lambda **event: events.append(event))
+    with pytest.raises(CommerceWriteError, match="unknown"):
+        service.create_order(command=command(), adapter=adapter)
+    observed = service.reconcile(operation_id="op-1", idempotency_key="idempotency-key-1", adapter=adapter)
+    assert observed["external_order_id"] == "provider-order-recovered"
+    assert observed["fulfillment_status"] == "SHIPPED"
+    assert adapter.created == 1
+    assert adapter.lookups == 1
+    assert [event["event_type"] for event in events][-2:] == [
+        "COMMERCE_ORDER_IDENTITY_RECOVERED", "COMMERCE_FULFILLMENT_STATUS_OBSERVED",
+    ]
+
+
+def test_unknown_order_identity_remains_blocked_when_provider_search_finds_nothing():
+    class NotFound:
+        def create_order(self, command): raise TimeoutError("unknown")
+        def find_order_by_idempotency_key(self, key): return None
+        def get_fulfillment_status(self, order_id): raise AssertionError("no identity")
+    db = DB()
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(), append_event=lambda **kwargs: None)
+    with pytest.raises(CommerceWriteError, match="unknown"):
+        service.create_order(command=command(), adapter=NotFound())
+    result = service.reconcile(operation_id="op-1", idempotency_key="idempotency-key-1", adapter=NotFound())
+    assert result["status"] == "OUTCOME_UNKNOWN"
+    assert result["retry_allowed"] is False
 
 
 def test_shopify_order_adapter_uses_observed_variant_and_reads_status_independently():

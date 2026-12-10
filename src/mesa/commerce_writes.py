@@ -49,6 +49,9 @@ class CommerceOrderAdapter:
         raise NotImplementedError
     def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
         raise NotImplementedError
+    def find_order_by_idempotency_key(self, idempotency_key: str) -> OrderObservation | None:
+        """Find a prior provider-side order before any retry; None means not observed."""
+        return None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -138,6 +141,30 @@ class ShopifyOrderAdapter(CommerceOrderAdapter):
             str(order.get("displayFulfillmentStatus", "NOT_REPORTED")), "shopify:order-query",
             datetime.now(timezone.utc).isoformat())
 
+    def find_order_by_idempotency_key(self, idempotency_key: str) -> OrderObservation | None:
+        if not idempotency_key.strip():
+            raise CommerceWriteError("Shopify idempotency key is required for reconciliation.")
+        tag = "mesa-idempotency-" + idempotency_key[:24]
+        query = """query MesaFindOrderByIdempotency($query: String!) {
+          orders(first: 3, query: $query) {
+            nodes { id tags displayFinancialStatus displayFulfillmentStatus }
+          }
+        }"""
+        data = self._graphql(query, {"query": "tag:" + tag})
+        connection = data.get("orders", {}) if isinstance(data, dict) else {}
+        nodes = connection.get("nodes", []) if isinstance(connection, dict) else []
+        matches = [item for item in nodes if isinstance(item, dict) and tag in item.get("tags", [])]
+        if len(matches) > 1:
+            raise CommerceWriteError("Multiple Shopify orders share the MESA idempotency tag; manual reconciliation is required.")
+        if not matches:
+            return None
+        order = matches[0]
+        if not order.get("id"):
+            raise CommerceWriteError("Shopify idempotency search returned an order without an identity.")
+        return OrderObservation(str(order["id"]), str(order.get("displayFinancialStatus", "NOT_REPORTED")),
+            str(order.get("displayFulfillmentStatus", "NOT_REPORTED")), "shopify:idempotency-search",
+            datetime.now(timezone.utc).isoformat())
+
 
 class WooCommerceOrderAdapter(CommerceOrderAdapter):
     def __init__(self, *, store_url: str, consumer_key: str, consumer_secret: str,
@@ -161,7 +188,7 @@ class WooCommerceOrderAdapter(CommerceOrderAdapter):
             raise CommerceWriteError("WooCommerce order requires an observed numeric product ID.") from exc
         result = self._request("orders", "POST", {
             "status": "pending", "currency": command.currency,
-            "customer_note": "MESA operation " + command.operation_id,
+            "customer_note": "MESA operation " + command.operation_id + " idempotency " + command.idempotency_key,
             "line_items": [{"product_id": product_id, "quantity": command.quantity}],
             "meta_data": [{"key": "_mesa_idempotency_key", "value": command.idempotency_key}],
         })
@@ -179,6 +206,32 @@ class WooCommerceOrderAdapter(CommerceOrderAdapter):
             raise CommerceWriteError("WooCommerce order status was not independently observable.")
         return OrderObservation(str(result["id"]), str(result.get("status", "NOT_REPORTED")),
             str(result.get("status", "NOT_REPORTED")), "woocommerce:order-readback",
+            datetime.now(timezone.utc).isoformat())
+
+    def find_order_by_idempotency_key(self, idempotency_key: str) -> OrderObservation | None:
+        if not idempotency_key.strip():
+            raise CommerceWriteError("WooCommerce idempotency key is required for reconciliation.")
+        path = "orders?" + urllib.parse.urlencode({"search": idempotency_key, "per_page": 100})
+        result = self._request(path, "GET")
+        if not isinstance(result, list):
+            raise CommerceWriteError("WooCommerce idempotency search returned an invalid collection.")
+        matches = []
+        for order in result:
+            if not isinstance(order, dict):
+                continue
+            metadata = order.get("meta_data", [])
+            if any(isinstance(entry, dict) and entry.get("key") == "_mesa_idempotency_key"
+                   and str(entry.get("value")) == idempotency_key for entry in metadata):
+                matches.append(order)
+        if len(matches) > 1:
+            raise CommerceWriteError("Multiple WooCommerce orders share the MESA idempotency key; manual reconciliation is required.")
+        if not matches:
+            return None
+        order = matches[0]
+        if not order.get("id"):
+            raise CommerceWriteError("WooCommerce idempotency search returned an order without an identity.")
+        return OrderObservation(str(order["id"]), str(order.get("status", "NOT_REPORTED")),
+            str(order.get("status", "NOT_REPORTED")), "woocommerce:idempotency-search",
             datetime.now(timezone.utc).isoformat())
 
 
@@ -246,6 +299,9 @@ class CommerceWriteExecutor:
                 "idempotency_key": {"S": command.idempotency_key},
                 "authorization_id": {"S": command.authorization_id},
                 "merchant_id": {"S": command.merchant_id}, "buyer_id": {"S": command.buyer_id},
+                "offer_id": {"S": command.offer_id},
+                "source_reference": {"S": command.source_reference},
+                "amount": {"S": command.amount}, "currency": {"S": command.currency},
                 "status": {"S": "CREATE_PENDING"},
                 "created_at": {"S": datetime.now(timezone.utc).isoformat()},
             }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
@@ -294,7 +350,40 @@ class CommerceWriteExecutor:
             raise CommerceWriteError("No persisted order intent exists to reconcile.")
         external = item.get("external_order_id", {}).get("S")
         if not external:
-            raise CommerceWriteError("Order identity is unknown; provider-specific idempotency lookup is required.")
+            lookup = getattr(adapter, "find_order_by_idempotency_key", None)
+            if not callable(lookup):
+                raise CommerceWriteError("Order identity is unknown; provider idempotency lookup is unavailable.")
+            recovered = lookup(idempotency_key)
+            if recovered is None:
+                self.db.update_item(TableName=self.table,
+                    Key={"operation_id": {"S": operation_id}, "record_key": {"S": key}},
+                    UpdateExpression="SET #status = :unknown",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={":unknown": {"S": "OUTCOME_UNKNOWN"}})
+                self.append_event(operation_id=operation_id, event_type="COMMERCE_ORDER_IDENTITY_NOT_OBSERVED",
+                    actor_id="agent:fulfillment_executor", payload={
+                        "idempotency_key": idempotency_key,
+                        "epistemic_status": "UNKNOWN",
+                        "retry_allowed": False,
+                    })
+                return {"status": "OUTCOME_UNKNOWN", "fulfillment_status": "UNKNOWN",
+                        "epistemic_status": "UNKNOWN", "retry_allowed": False}
+            external = recovered.external_order_id
+            self.db.update_item(TableName=self.table,
+                Key={"operation_id": {"S": operation_id}, "record_key": {"S": key}},
+                UpdateExpression="SET #status = :recovered, external_order_id = :external",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":recovered": {"S": "IDENTITY_RECOVERED"},
+                    ":external": {"S": external},
+                })
+            self.append_event(operation_id=operation_id, event_type="COMMERCE_ORDER_IDENTITY_RECOVERED",
+                actor_id="provider:" + recovered.source_reference, payload={
+                    "external_order_id": external,
+                    "idempotency_key": idempotency_key,
+                    "observed_at": recovered.observed_at,
+                    "epistemic_status": "OBSERVED",
+                })
         observation = adapter.get_fulfillment_status(external)
         self.append_event(operation_id=operation_id, event_type="COMMERCE_FULFILLMENT_STATUS_OBSERVED",
             actor_id="provider:" + observation.source_reference, payload={

@@ -72,7 +72,9 @@ The API creates a CoDi QR only after the existing buyer authorization and mercha
 
 A provider adapter must implement `create_fulfillment` and `reconcile_fulfillment`. The executor checks the active persisted buyer authorization, its expiry/revocation, and the exact accepted QR transaction, amount, currency, and merchant before starting. Provider status is recorded separately from buyer confirmation. Completion requires an evidence record uploaded by the buyer on that operation and a verified receipt. Authenticated buyer route: `POST /v1/operations/{operationId}/fulfillment/{fulfillmentId}/confirm`.
 
-**Live status:** executor/reconciliation contracts and deterministic tests are implemented. Shopify and WooCommerce order adapters plus a guarded commerce-write bridge exist in `src/mesa/commerce_writes.py`; they are not yet connected to the normal authorized fulfillment API path. Provider credentials, live order creation, and independent live reconciliation have not been observed.
+The commerce adapters expose provider-side idempotency lookup for reconciliation: Shopify searches the MESA order tag; WooCommerce searches candidate orders and accepts only an exact `_mesa_idempotency_key` metadata match. When a create response is lost, MESA can recover an external order identity and independently read its status. A zero-result search remains `OUTCOME_UNKNOWN` and is explicitly not permission to retry. Duplicate provider matches require manual reconciliation.
+
+**Live status:** deterministic adapter/executor contracts cover idempotency lookup and unknown-outcome recovery. The guarded commerce bridge still is not connected to the normal authorized fulfillment API path; persisted merchant write-consent/scope verification, independent price verification, signed Shopify/WooCommerce webhook receivers, and live provider credentials remain unimplemented or unobserved. No live order creation or reconciliation has been performed.
 
 ## Deployment and validation boundary
 
