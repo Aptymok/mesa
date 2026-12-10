@@ -12,7 +12,7 @@ from mesa.pey_client import PeyClient, PeyTransaction
 class PeyReconciliationTarget:
     operation_id: str
     merchant_id: str
-    qr_id: str
+    qr_id: str | None
     expected_amount: str
     currency: str
     bank_account_id: str | None = None
@@ -41,7 +41,7 @@ class PeyPaymentReconciler:
             return False
         if transaction.currency.upper() != target.currency.upper():
             return False
-        if transaction.payable_id == target.qr_id:
+        if target.qr_id and transaction.payable_id == target.qr_id:
             return True
         return self._operation_reference(transaction) == target.operation_id
 

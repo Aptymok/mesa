@@ -35,3 +35,24 @@ def test_pey_reconciliation_requires_individual_readback_and_persists_payment():
     assert pey.readbacks==1
     assert db.items[("op-1","PAYMENT#TX#tx-1")]["classification"]["S"]=="ACCEPTED"
     assert events[0]["event_type"]=="PEY_PAYMENT_RECOVERED_BY_RECONCILIATION"
+
+
+
+def test_bank_account_reconciliation_matches_persisted_operation_metadata_and_readback():
+    db, events = DB(), []
+    class BankPey(Pey):
+        def iter_bank_account_transactions(self, account_id, max_pages=10):
+            yield PeyTransaction("tx-bank", "PAID", Decimal("125.00"), "MXN", "CODI",
+                "BANK_TRANSFER", "", 1, {"metadata": {"mesaOperationId": "op-1"}})
+        def get_transaction(self, transaction_id):
+            self.readbacks += 1
+            return PeyTransaction(transaction_id, "PAID", Decimal("125.00"), "MXN",
+                "CODI", "BANK_TRANSFER", "", 1,
+                {"metadata": {"mesaOperationId": "op-1"}})
+    pey = BankPey()
+    service = PeyPaymentReconciler(dynamodb=db, table_name="mesa",
+        client_loader=lambda merchant: pey, append_event=lambda **event: events.append(event))
+    result = service.reconcile(targets=[PeyReconciliationTarget(
+        "op-1", "merchant-1", None, "125.00", "MXN", bank_account_id="bank-1")])
+    assert result["accepted_transaction_ids"] == ["tx-bank"]
+    assert pey.readbacks == 1
