@@ -169,12 +169,27 @@ def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_na
             break
 
     def client_loader(merchant_id: str) -> PeyClient:
-        secret = secrets_client.get_secret_value(
-            SecretId=f"mesa/merchants/{merchant_id}/pey/primary")
-        credentials = json.loads(secret.get("SecretString") or "{}")
-        api_key = credentials.get("api_key") or credentials.get("access_token")
+        # Prefer a merchant-owned credential. The hackathon integration key is
+        # the shared fallback already provisioned as mesa/pey/api-key.
+        try:
+            secret = secrets_client.get_secret_value(
+                SecretId=f"mesa/merchants/{merchant_id}/pey/primary")
+            raw = secret.get("SecretString") or ""
+            credentials = json.loads(raw) if raw.lstrip().startswith("{") else {}
+            api_key = credentials.get("api_key") or credentials.get("access_token")
+        except Exception as secret_error:
+            code = getattr(secret_error, "response", {}).get("Error", {}).get("Code")
+            if code != "ResourceNotFoundException":
+                raise
+            api_key = None
         if not isinstance(api_key, str) or not api_key:
-            raise RuntimeError("Persisted merchant Pey credential is missing.")
+            global_secret_arn = __import__("os").environ.get("PEY_API_KEY_SECRET_ARN")
+            if not global_secret_arn:
+                raise RuntimeError("Shared Pey API key secret is not configured.")
+            global_secret = secrets_client.get_secret_value(SecretId=global_secret_arn)
+            api_key = global_secret.get("SecretString")
+        if not isinstance(api_key, str) or not api_key:
+            raise RuntimeError("Pey API key is missing.")
         return PeyClient(api_key)
 
     def append_event(**entry: Any) -> Any:
