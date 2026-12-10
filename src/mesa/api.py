@@ -23,6 +23,10 @@ from mesa.agent_runtime import AgentRuntime, OpenAICompatibleGateway, persist_ag
 from mesa.operation_state import TransitionRejected, transition_operation_state
 from mesa.evidence_vault import EvidenceVault, EvidenceVaultError
 from mesa.fulfillment import FulfillmentExecutor, FulfillmentError
+from mesa.merchant_write_authority import MerchantWriteAuthority, MerchantWriteAuthorityError
+from mesa.commerce_writes import CommerceWriteExecutor, ShopifyOrderAdapter, WooCommerceOrderAdapter
+from mesa.commerce_webhooks import CommerceWebhookProcessor, CommerceWebhookError
+from mesa.passport_events import append_operation_event
 from mesa.connector_hub import ConnectorHub, ConnectorError, discover_connector_url
 from mesa.payment_authorizations import BuyerAuthorizationError, load_active_payment_authorization, persist_payment_authorization, revoke_payment_authorization
 from mesa.merchant_accounts import MerchantAccountAuthorizationError, authorize_merchant_payment_account, revoke_merchant_payment_account
@@ -252,6 +256,322 @@ def process_pey_webhook(
         return _response(500, {"error": "webhook_processing_not_durably_completed"})
 
 
+
+
+
+
+def _merchant_write_audit_writer(dynamodb: Any, table_name: str, merchant_id: str):
+    def write(*, event_type: str, actor_id: str, payload: Mapping[str, Any]) -> None:
+        record_id = str(uuid4())
+        dynamodb.put_item(TableName=table_name, Item={
+            "operation_id": {"S": "MERCHANT#" + merchant_id},
+            "record_key": {"S": "WRITE_AUDIT#" + record_id},
+            "event_type": {"S": event_type}, "actor_id": {"S": actor_id},
+            "payload_json": {"S": json.dumps(dict(payload), sort_keys=True)},
+            "occurred_at": {"S": datetime.now(timezone.utc).isoformat()},
+            "epistemic_status": {"S": "OBSERVED"},
+        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+    return write
+
+
+def _provider_scope_verifier(secrets_client: Any, merchant_id: str):
+    def verify(provider: str, details: Mapping[str, Any]) -> Mapping[str, Any]:
+        import urllib.request
+        import urllib.error
+        secret = secrets_client.get_secret_value(
+            SecretId=f"mesa/merchants/{merchant_id}/store-connection"
+        )
+        connection = json.loads(secret.get("SecretString") or "{}")
+        if not isinstance(connection, dict) or connection.get("provider") != provider:
+            return {"credential_valid": False, "effective_scopes": [], "source_reference": "provider:identity-mismatch"}
+        if provider == "shopify":
+            shop = connection.get("shop_domain")
+            token = connection.get("access_token")
+            if not isinstance(shop, str) or not shop.endswith(".myshopify.com") or not isinstance(token, str) or not token:
+                return {"credential_valid": False, "effective_scopes": [], "source_reference": "shopify:credentials-missing"}
+            request = urllib.request.Request(
+                f"https://{shop}/admin/oauth/access_scopes.json",
+                headers={"X-Shopify-Access-Token": token, "Accept": "application/json"},
+                method="GET",
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                payload = json.loads(response.read(262145).decode("utf-8"))
+            scopes = payload.get("access_scopes") if isinstance(payload, dict) else None
+            if not isinstance(scopes, list):
+                raise RuntimeError("Shopify did not return effective access scopes.")
+            effective = [item.get("handle") for item in scopes if isinstance(item, dict) and isinstance(item.get("handle"), str)]
+            return {"credential_valid": True, "effective_scopes": effective,
+                    "source_reference": "shopify:access_scopes_readback"}
+        if provider == "woocommerce":
+            store_url = connection.get("store_url")
+            consumer_key, consumer_secret = connection.get("consumer_key"), connection.get("consumer_secret")
+            if not all(isinstance(v, str) and v for v in (store_url, consumer_key, consumer_secret)):
+                return {"credential_valid": False, "effective_scopes": [], "source_reference": "woocommerce:credentials-missing"}
+            import base64
+            auth = base64.b64encode((consumer_key + ":" + consumer_secret).encode("utf-8")).decode("ascii")
+            request = urllib.request.Request(
+                store_url.rstrip("/") + "/wp-json/mesa/v1/credential-scope",
+                headers={"Authorization": "Basic " + auth, "Accept": "application/json"},
+                method="GET",
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                payload = json.loads(response.read(65537).decode("utf-8"))
+            effective = payload.get("effective_scopes") if isinstance(payload, dict) else None
+            if not isinstance(effective, list) or not all(isinstance(v, str) for v in effective):
+                raise RuntimeError("WooCommerce scope bridge did not return verified permissions.")
+            return {"credential_valid": True, "effective_scopes": effective,
+                    "source_reference": "woocommerce:api-key-permission-readback"}
+        return {"credential_valid": False, "effective_scopes": [], "source_reference": "provider:unsupported"}
+    return verify
+
+
+def create_merchant_write_consent_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    params = event.get("pathParameters") or {}
+    merchant_id = params.get("merchantId") if isinstance(params, dict) else None
+    if not actor.has_role("merchant_owner") or merchant_id != actor.organization_id:
+        return _response(403, {"error": "merchant_owner_identity_mismatch"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    if not isinstance(payload, dict):
+        return _response(400, {"error": "request_body_must_be_object"})
+    provider = payload.get("provider")
+    scopes = payload.get("declared_scopes")
+    consent_id = payload.get("consent_id")
+    expires_text = payload.get("expires_at")
+    if (provider not in {"shopify", "woocommerce"} or not isinstance(scopes, list)
+            or not all(isinstance(v, str) for v in scopes)
+            or not isinstance(consent_id, str) or not consent_id
+            or not isinstance(expires_text, str)):
+        return _response(400, {"error": "provider_consent_scopes_and_expiry_required"})
+    try:
+        expires_at = datetime.fromisoformat(expires_text.replace("Z", "+00:00"))
+        connection_secret = secrets_client.get_secret_value(
+            SecretId=f"mesa/merchants/{merchant_id}/store-connection"
+        )
+        connection = json.loads(connection_secret.get("SecretString") or "{}")
+        if not isinstance(connection, dict) or connection.get("provider") != provider:
+            return _response(409, {"error": "registered_store_connection_mismatch"})
+        token_mode = connection.get("token_mode", "")
+        authority = MerchantWriteAuthority(
+            dynamodb=dynamodb, table_name=table_name,
+            provider_scope_verifier=_provider_scope_verifier(secrets_client, merchant_id),
+            append_event=_merchant_write_audit_writer(dynamodb, table_name, merchant_id),
+        )
+        result = authority.record_consent(
+            merchant_id=merchant_id, owner_actor_id=actor.actor_id, provider=provider,
+            consent_id=consent_id, confirmed=payload.get("confirmed") is True,
+            credential_reference=f"secretsmanager:mesa/merchants/{merchant_id}/store-connection",
+            declared_scopes=tuple(scopes), token_mode=token_mode, expires_at=expires_at,
+        )
+    except (ValueError, MerchantWriteAuthorityError) as exc:
+        return _response(409, {"error": "merchant_write_consent_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(503, {"error": "provider_scope_or_credential_verification_unavailable",
+                               "write_execution": "NOT_AUTHORIZED"})
+    return _response(201, result)
+
+
+def revoke_merchant_write_consent_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    params = event.get("pathParameters") or {}
+    merchant_id = params.get("merchantId") if isinstance(params, dict) else None
+    consent_id = params.get("consentId") if isinstance(params, dict) else None
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    provider = payload.get("provider") if isinstance(payload, dict) else None
+    if (not actor.has_role("merchant_owner") or merchant_id != actor.organization_id
+            or provider not in {"shopify", "woocommerce"} or not isinstance(consent_id, str) or not consent_id):
+        return _response(403, {"error": "merchant_write_consent_revocation_identity_mismatch"})
+    try:
+        authority = MerchantWriteAuthority(
+            dynamodb=dynamodb, table_name=table_name,
+            provider_scope_verifier=lambda _provider, _details: {"credential_valid": False, "effective_scopes": []},
+            append_event=_merchant_write_audit_writer(dynamodb, table_name, merchant_id),
+        )
+        authority.revoke_consent(merchant_id=merchant_id, owner_actor_id=actor.actor_id,
+            provider=provider, consent_id=consent_id, revocation_id=str(uuid4()))
+    except Exception:
+        return _response(500, {"error": "merchant_write_consent_revocation_not_persisted"})
+    return _response(200, {"merchant_id": merchant_id, "provider": provider,
+                           "write_execution": "NOT_AUTHORIZED", "consent_status": "REVOKED"})
+
+
+def execute_commerce_fulfillment_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    try:
+        owner = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    if not owner.has_role("merchant_owner") or not owner.organization_id:
+        return _response(403, {"error": "merchant_owner_role_required"})
+    params = event.get("pathParameters") or {}
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    authorization_id = payload.get("authorization_id") if isinstance(payload, dict) else None
+    if not isinstance(operation_id, str) or not operation_id or not isinstance(authorization_id, str) or not authorization_id:
+        return _response(400, {"error": "operation_and_authorization_ids_required"})
+    try:
+        state = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": "STATE"},
+        }, ConsistentRead=True).get("Item")
+        if (not state or state.get("merchant_id", {}).get("S") != owner.organization_id
+                or state.get("merchant_owner_actor_id", {}).get("S") != owner.actor_id):
+            return _response(403, {"error": "operation_not_owned_by_authenticated_merchant"})
+        auth = load_active_payment_authorization(client=dynamodb, table_name=table_name,
+            operation_id=operation_id, authorization_id=authorization_id)
+        offer_id = auth.get("offer_id")
+        offer = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": "OFFER#" + offer_id},
+        }, ConsistentRead=True).get("Item")
+        if not offer:
+            return _response(409, {"error": "persisted_merchant_offer_missing"})
+        merchant_id = owner.organization_id
+        connection_record = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": "CONNECTOR#" + owner.actor_id},
+            "record_key": {"S": "CONNECTION#shopify#primary"},
+        }, ConsistentRead=True).get("Item")
+        provider = "shopify"
+        if not connection_record:
+            connection_record = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": "CONNECTOR#" + owner.actor_id},
+                "record_key": {"S": "CONNECTION#woocommerce#primary"},
+            }, ConsistentRead=True).get("Item")
+            provider = "woocommerce"
+        if not connection_record or connection_record.get("connection_status", {}).get("S") != "CONNECTED":
+            return _response(409, {"error": "merchant_store_connection_not_verified",
+                                   "write_execution": "NOT_AUTHORIZED"})
+        connection_secret = secrets_client.get_secret_value(
+            SecretId=f"mesa/merchants/{merchant_id}/store-connection")
+        connection = json.loads(connection_secret.get("SecretString") or "{}")
+        if not isinstance(connection, dict) or connection.get("provider") != provider:
+            return _response(409, {"error": "merchant_store_provider_mismatch",
+                                   "write_execution": "NOT_AUTHORIZED"})
+        authority = MerchantWriteAuthority(
+            dynamodb=dynamodb, table_name=table_name,
+            provider_scope_verifier=_provider_scope_verifier(secrets_client, merchant_id),
+            append_event=_merchant_write_audit_writer(dynamodb, table_name, merchant_id),
+        )
+        def authority_loader(op_id: str, auth_id: str) -> Mapping[str, Any]:
+            persisted = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": op_id}, "record_key": {"S": "STATE"},
+            }, ConsistentRead=True).get("Item") or {}
+            buyer_auth = load_active_payment_authorization(client=dynamodb, table_name=table_name,
+                operation_id=op_id, authorization_id=auth_id)
+            write = authority.resolve(merchant_id=merchant_id, provider=provider)
+            return {
+                **write, "provider": provider,
+                "operation_status": persisted.get("operation_status", {}).get("S"),
+                "payment_status": persisted.get("payment_status", {}).get("S"),
+                "authorization_active": buyer_auth.get("authorization_id") == auth_id,
+                "store_connection_status": connection_record.get("connection_status", {}).get("S"),
+                "merchant_id": persisted.get("merchant_id", {}).get("S"),
+                "buyer_id": persisted.get("buyer_id", {}).get("S"),
+            }
+        commerce_executor = CommerceWriteExecutor(
+            dynamodb=dynamodb, table_name=table_name, authority_loader=authority_loader,
+            append_event=lambda **event: append_operation_event(
+                dynamodb=dynamodb, table_name=table_name, **event),
+        )
+        if provider == "shopify":
+            provider_adapter = ShopifyOrderAdapter(
+                shop_domain=connection.get("shop_domain"), access_token=connection.get("access_token"))
+        else:
+            provider_adapter = WooCommerceOrderAdapter(
+                store_url=connection.get("store_url"), consumer_key=connection.get("consumer_key"),
+                consumer_secret=connection.get("consumer_secret"))
+        executor_actor = Actor(
+            actor_id="mesa-fulfillment:" + owner.actor_id, role="fulfillment_executor",
+            verified_at=datetime.now(timezone.utc), contact_reference="authenticated-merchant-owner",
+            identity_provider="internal:mesa", roles=frozenset({"fulfillment_executor"}),
+        )
+        result = FulfillmentExecutor(dynamodb=dynamodb, table_name=table_name).execute_commerce(
+            operation_id=operation_id, authorization_id=authorization_id, actor=executor_actor,
+            commerce_executor=commerce_executor, provider_adapter=provider_adapter,
+            source_reference=offer.get("source_reference", {}).get("S", ""),
+        )
+    except Exception as exc:
+        return _response(409, {"error": "commerce_fulfillment_blocked_or_unknown",
+                               "detail": type(exc).__name__, "write_execution": "NOT_AUTHORIZED"})
+    return _response(200, {"operation_id": operation_id, **result})
+
+
+def commerce_webhook_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+    provider: str,
+) -> dict[str, Any]:
+    headers = event.get("headers") if isinstance(event.get("headers"), dict) else {}
+    source = headers.get("X-Shopify-Shop-Domain") if provider == "shopify" else headers.get("X-WC-Webhook-Source")
+    if not isinstance(source, str) or not source:
+        return _response(400, {"error": "provider_store_identity_header_required"})
+    from urllib.parse import urlsplit
+    host = (urlsplit(source).hostname or source.split("/")[0]).lower()
+    try:
+        matches = []
+        response = dynamodb.scan(TableName=table_name,
+            FilterExpression="connector_type = :kind AND platform = :provider AND store_host = :host AND #status = :connected",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"}, ":provider": {"S": provider},
+                ":host": {"S": host}, ":connected": {"S": "CONNECTED"}})
+        matches.extend(response.get("Items", []))
+        while response.get("LastEvaluatedKey"):
+            response = dynamodb.scan(TableName=table_name,
+                FilterExpression="connector_type = :kind AND platform = :provider AND store_host = :host AND #status = :connected",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"}, ":provider": {"S": provider},
+                    ":host": {"S": host}, ":connected": {"S": "CONNECTED"}},
+                ExclusiveStartKey=response["LastEvaluatedKey"])
+            matches.extend(response.get("Items", []))
+        if len(matches) != 1:
+            return _response(409, {"error": "merchant_store_registration_ambiguous_or_missing"})
+        merchant_id = matches[0].get("merchant_id", {}).get("S", "")
+        secret_ref = matches[0].get("secret_reference", {}).get("S", "")
+        secret_name = secret_ref.removeprefix("secretsmanager:")
+        secret = json.loads(secrets_client.get_secret_value(SecretId=secret_name).get("SecretString") or "{}")
+        webhook_secret = secret.get("webhook_secret")
+        if not isinstance(webhook_secret, str) or not webhook_secret:
+            return _response(503, {"error": "merchant_webhook_secret_not_configured"})
+        def secret_loader(_merchant_id: str, _provider: str) -> str:
+            if _merchant_id != merchant_id or _provider != provider:
+                raise RuntimeError("Webhook merchant routing mismatch.")
+            return webhook_secret
+        def adapter_loader(_merchant_id: str, _provider: str):
+            if provider == "shopify":
+                return ShopifyOrderAdapter(shop_domain=secret["shop_domain"], access_token=secret["access_token"])
+            return WooCommerceOrderAdapter(store_url=secret["store_url"],
+                consumer_key=secret["consumer_key"], consumer_secret=secret["consumer_secret"])
+        processor = CommerceWebhookProcessor(
+            dynamodb=dynamodb, table_name=table_name, secret_loader=secret_loader,
+            adapter_loader=adapter_loader,
+            append_event=lambda **entry: append_operation_event(
+                dynamodb=dynamodb, table_name=table_name, **entry),
+        )
+        return _response(200, processor.process(
+            provider=provider, merchant_id=merchant_id,
+            raw_body=api_gateway_raw_body(event), headers=headers,
+        ))
+    except CommerceWebhookError as exc:
+        return _response(401, {"error": "commerce_webhook_rejected", "detail": str(exc)})
+    except Exception:
+        return _response(503, {"error": "commerce_webhook_processing_unavailable"})
 
 
 def create_operation_endpoint(
@@ -1410,6 +1730,12 @@ def save_connection_credentials_endpoint(
             if not isinstance(access_token, str) or not access_token.strip():
                 return _response(400, {"error": "shopify_access_token_required"})
             stored_credentials = {"provider": "shopify", "shop_domain": discovered.host, "access_token": access_token}
+            token_mode = credentials.get("token_mode") or payload.get("token_mode")
+            webhook_secret = credentials.get("webhook_secret") or payload.get("webhook_secret")
+            if isinstance(token_mode, str) and token_mode:
+                stored_credentials["token_mode"] = token_mode
+            if isinstance(webhook_secret, str) and webhook_secret:
+                stored_credentials["webhook_secret"] = webhook_secret
         else:
             consumer_key = credentials.get("consumer_key") or credentials.get("api_key")
             consumer_secret = credentials.get("consumer_secret") or credentials.get("api_secret")
@@ -1417,6 +1743,9 @@ def save_connection_credentials_endpoint(
                 return _response(400, {"error": "woocommerce_consumer_key_and_secret_required"})
             stored_credentials = {"provider": "woocommerce", "store_url": discovered.normalized_url,
                                   "consumer_key": consumer_key, "consumer_secret": consumer_secret}
+            webhook_secret = credentials.get("webhook_secret") or payload.get("webhook_secret")
+            if isinstance(webhook_secret, str) and webhook_secret:
+                stored_credentials["webhook_secret"] = webhook_secret
     scopes = payload.get("scopes", ["catalog.read"] if provider in {"shopify", "woocommerce"} else ["catalog.read"])
     if provider in {"shopify", "woocommerce", "mcp"}:
         from mesa.connector_hub import ALLOWED_SCOPES
@@ -2316,6 +2645,72 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         except Exception:
             return _response(503, {"error": "operation_store_not_configured"})
         return get_operation_passport(event, dynamodb=dynamodb, table_name=table_name)
+
+
+    if method == "POST" and (
+        resource == "/merchants/{merchantId}/write-consents"
+        or (isinstance(path, str) and "/merchants/" in path and path.endswith("/write-consents"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "merchant_write_authority_not_configured",
+                                   "write_execution": "NOT_AUTHORIZED"})
+        return create_merchant_write_consent_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/merchants/{merchantId}/write-consents/{consentId}/revocations"
+        or (isinstance(path, str) and "/merchants/" in path and path.endswith("/write-consents/revocations"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+        except Exception:
+            return _response(503, {"error": "merchant_write_authority_not_configured",
+                                   "write_execution": "NOT_AUTHORIZED"})
+        return revoke_merchant_write_consent_endpoint(event, dynamodb=dynamodb, table_name=table_name)
+
+    if method == "POST" and (
+        resource == "/operations/{operationId}/fulfillment/execute"
+        or (isinstance(path, str) and "/operations/" in path and path.endswith("/fulfillment/execute"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "commerce_fulfillment_not_configured",
+                                   "write_execution": "NOT_AUTHORIZED"})
+        return execute_commerce_fulfillment_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
+
+    if method == "POST" and (path == "/webhooks/shopify" or resource == "/webhooks/shopify"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "commerce_webhook_not_configured"})
+        return commerce_webhook_endpoint(event, dynamodb=dynamodb, secrets_client=secrets_client,
+                                         table_name=table_name, provider="shopify")
+
+    if method == "POST" and (path == "/webhooks/woocommerce" or resource == "/webhooks/woocommerce"):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "commerce_webhook_not_configured"})
+        return commerce_webhook_endpoint(event, dynamodb=dynamodb, secrets_client=secrets_client,
+                                         table_name=table_name, provider="woocommerce")
 
     if method == "POST" and (path == "/webhooks/pey" or resource == "/webhooks/pey"):
         try:

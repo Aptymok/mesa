@@ -296,6 +296,8 @@ class MesaStack(Stack):
 
         webhooks = api.root.add_resource("webhooks")
         webhooks.add_resource("pey").add_method("POST", integration)
+        webhooks.add_resource("shopify").add_method("POST", integration)
+        webhooks.add_resource("woocommerce").add_method("POST", integration)
 
         needs = api.root.add_resource("needs")
         needs.add_method(
@@ -413,6 +415,10 @@ class MesaStack(Stack):
         )
 
         fulfillment = operation.add_resource("fulfillment")
+        fulfillment.add_resource("execute").add_method(
+            "POST", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
         fulfillment.add_resource("{fulfillmentId}").add_resource("confirm").add_method(
             "POST",
             integration,
@@ -492,6 +498,16 @@ class MesaStack(Stack):
             "POST",
             integration,
             authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        merchant_write_consents = merchant.add_resource("write-consents")
+        merchant_write_consents.add_method(
+            "POST", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        merchant_write_consent = merchant_write_consents.add_resource("{consentId}")
+        merchant_write_consent.add_resource("revocations").add_method(
+            "POST", integration, authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
         merchant_consent = merchant_consents.add_resource("{consentId}")

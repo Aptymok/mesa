@@ -78,13 +78,42 @@ class MerchantWriteAuthority:
                 "write_execution": "AUTHORIZED", "effective_scopes": list(effective),
                 "expires_at": item["expires_at"]["S"]}
 
-    def resolve(self, *, merchant_id: str, provider: str) -> dict[str, Any]:
-        item = self.db.get_item(TableName=self.table, Key=self._key(merchant_id, provider.lower()),
+    def revoke_consent(self, *, merchant_id: str, owner_actor_id: str,
+                       provider: str, consent_id: str, revocation_id: str) -> None:
+        provider = provider.lower()
+        item = self.db.get_item(TableName=self.table, Key=self._key(merchant_id, provider),
                                 ConsistentRead=True).get("Item")
+        if (not item or item.get("owner_actor_id", {}).get("S") != owner_actor_id
+                or item.get("consent_id", {}).get("S") != consent_id):
+            raise MerchantWriteAuthorityError("Active merchant write consent was not found for this owner.")
+        self.db.put_item(TableName=self.table, Item={
+            "operation_id": {"S": "MERCHANT#" + merchant_id},
+            "record_key": {"S": "WRITE_CONSENT_REVOCATION#" + provider},
+            "merchant_id": {"S": merchant_id}, "provider": {"S": provider},
+            "consent_id": {"S": consent_id}, "revocation_id": {"S": revocation_id},
+            "owner_actor_id": {"S": owner_actor_id},
+            "revoked_at": {"S": datetime.now(timezone.utc).isoformat()},
+            "epistemic_status": {"S": "DECLARED"},
+        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        self.append_event(event_type="MERCHANT_WRITE_CONSENT_REVOKED",
+            actor_id=owner_actor_id, payload={"merchant_id": merchant_id,
+            "provider": provider, "consent_id": consent_id,
+            "write_execution": "NOT_AUTHORIZED", "revocation_id": revocation_id})
+
+    def resolve(self, *, merchant_id: str, provider: str) -> dict[str, Any]:
+        provider = provider.lower()
+        item = self.db.get_item(TableName=self.table, Key=self._key(merchant_id, provider),
+                                ConsistentRead=True).get("Item")
+        revocation = self.db.get_item(TableName=self.table, Key={
+            "operation_id": {"S": "MERCHANT#" + merchant_id},
+            "record_key": {"S": "WRITE_CONSENT_REVOCATION#" + provider},
+        }, ConsistentRead=True).get("Item")
         reasons = []
         if not item:
             reasons.append("MERCHANT_WRITE_CONSENT_MISSING")
         else:
+            if revocation and revocation.get("consent_id", {}).get("S") == item.get("consent_id", {}).get("S"):
+                reasons.append("MERCHANT_WRITE_CONSENT_REVOKED")
             if item.get("consent_active", {}).get("BOOL") is not True:
                 reasons.append("MERCHANT_WRITE_CONSENT_REVOKED")
             if item.get("credential_valid", {}).get("BOOL") is not True:
