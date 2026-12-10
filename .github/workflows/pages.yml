@@ -44,9 +44,9 @@ jobs:
               "userPoolClientId": os.environ.get("MESA_USER_POOL_CLIENT_ID", ""),
           }
           with open("web/runtime-config.js", "w", encoding="utf-8") as output:
-              output.write("window.MESA_PUBLIC_CONFIG = " + json.dumps(config) + ";\\n")
+              output.write("window.MESA_PUBLIC_CONFIG = " + json.dumps(config) + ";\n")
           PY
-      - name: Enable and configure GitHub Pages
+      - name: Validate generated browser configuration\n        run: node --check web/runtime-config.js\n      - name: Enable and configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
