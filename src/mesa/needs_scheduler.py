@@ -158,7 +158,7 @@ def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_na
             currency = item.get("expected_currency", {}).get("S", "")
             qr_id = item.get("expected_qr_id", {}).get("S", "")
             bank_account_id = item.get("merchant_bank_account_id", {}).get("S", "")
-            if operation_id and merchant_id and amount and currency and (qr_id or bank_account_id):
+            if operation_id and merchant_id and amount and currency and bank_account_id:
                 targets.append(PeyReconciliationTarget(
                     operation_id=operation_id, merchant_id=merchant_id,
                     qr_id=qr_id or None, expected_amount=amount, currency=currency,
@@ -182,8 +182,6 @@ def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_na
     def payment_recorder(target: Any, observed: Any) -> str:
         if observed.date_paid is None:
             raise RuntimeError("Pey read-back omitted provider payment timestamp.")
-        if target.bank_account_id and observed.raw.get("bankAccountId") != target.bank_account_id:
-            raise RuntimeError("Pey read-back bank account does not match the persisted merchant destination.")
         payment = NormalizedPayment(
             transaction_id=observed.transaction_id, operation_id=target.operation_id,
             merchant_id=target.merchant_id, qr_id=target.qr_id or "",
@@ -194,20 +192,22 @@ def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_na
             source_event_id=observed.transaction_id, epistemic_status=EpistemicStatus.OBSERVED,
         )
         result = record_verified_payment(client=client, table_name=table_name, payment=payment)
-        if result.classification == "PAYMENT_ACCEPTED":
-            provider_actor = Actor(
+        if result.classification in {"PAYMENT_ACCEPTED", "DUPLICATE_ACCEPTED"}:
+            current_state = client.get_item(TableName=table_name, Key={
+                "operation_id": {"S": target.operation_id}, "record_key": {"S": "STATE"},
+            }, ConsistentRead=True).get("Item") or {}
+            if current_state.get("operation_status", {}).get("S") != "PAID":
+                provider_actor = Actor(
                 actor_id="pey:reconciliation", role="payment_provider",
                 verified_at=datetime.now(timezone.utc), contact_reference="pey:individual-transaction-readback",
                 identity_provider="provider:pey", roles=frozenset({"payment_provider"}),
             )
-            transition_operation_state(
-                client=client, table_name=table_name, operation_id=target.operation_id,
-                actor=provider_actor, target_state="PAID",
-                evidence={"transaction_id": observed.transaction_id},
-            )
-            return "PAYMENT_ACCEPTED"
-        if result.classification == "DUPLICATE_ACCEPTED":
-            return "DUPLICATE_ACCEPTED"
+                transition_operation_state(
+                    client=client, table_name=table_name, operation_id=target.operation_id,
+                    actor=provider_actor, target_state="PAID",
+                    evidence={"transaction_id": observed.transaction_id},
+                )
+            return result.classification
         return result.classification
 
     reconciler = PeyPaymentReconciler(

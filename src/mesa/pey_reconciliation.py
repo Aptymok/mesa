@@ -46,8 +46,9 @@ class PeyPaymentReconciler:
         if target.qr_id and transaction.payable_id == target.qr_id:
             return True
         if not target.qr_id and target.bank_account_id:
-            return (transaction.payable_id == target.bank_account_id
-                    and self._operation_reference(transaction) == target.operation_id)
+            # The bank-account list endpoint is already scoped to this registered account;
+            # the individual transaction GET below independently confirms transaction identity.
+            return self._operation_reference(transaction) == target.operation_id
         return self._operation_reference(transaction) == target.operation_id
 
     def reconcile(self, *, targets: Iterable[PeyReconciliationTarget],

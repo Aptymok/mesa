@@ -1189,9 +1189,9 @@ def create_catalog_assessment_endpoint(
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
         return _response(401, {"error": "authenticated_participant_required"})
-    if not (actor.has_role("merchant_owner") or actor.has_role("buyer")):
-        return _response(403, {"error": "operation_participant_role_required"})
     params = event.get("pathParameters") or {}
+    if not actor.has_role("merchant_owner") and not (actor.has_role("buyer") and isinstance(params, dict) and params.get("operationId")):
+        return _response(403, {"error": "operation_participant_role_required"})
     operation_id = params.get("operationId") if isinstance(params, dict) else None
     if not isinstance(operation_id, str) or not operation_id:
         return _response(400, {"error": "operation_id_required"})
@@ -1205,8 +1205,8 @@ def create_catalog_assessment_endpoint(
         if actor.has_role("buyer") and actor.actor_id != buyer_id:
             return _response(403, {"error": "operation_participant_access_required"})
         if actor.has_role("merchant_owner") and (
-            actor.organization_id != state.get("merchant_id", {}).get("S")
-            or actor.actor_id != state.get("merchant_owner_actor_id", {}).get("S")
+            (state.get("merchant_id", {}).get("S") and actor.organization_id != state.get("merchant_id", {}).get("S"))
+            or (state.get("merchant_owner_actor_id", {}).get("S") and actor.actor_id != state.get("merchant_owner_actor_id", {}).get("S"))
         ):
             return _response(403, {"error": "operation_participant_access_required"})
         passport = build_operation_passport(client=dynamodb, table_name=table_name, operation_id=operation_id)
@@ -1219,20 +1219,23 @@ def create_catalog_assessment_endpoint(
             return _response(409, {"error": "persisted_buyer_request_incomplete"})
 
         connector_items = []
-        if hasattr(dynamodb, "scan"):
+        if actor.has_role("merchant_owner"):
+            connector_items = dynamodb.query(TableName=table_name,
+                KeyConditionExpression="operation_id = :partition",
+                ExpressionAttributeValues={":partition": {"S": "CONNECTOR#" + actor.actor_id}},
+                ConsistentRead=True).get("Items", [])
+        elif hasattr(dynamodb, "scan"):
             scan = dynamodb.scan(TableName=table_name,
-                FilterExpression="connector_type = :kind AND #status IN (:pending, :connected)",
+                FilterExpression="connector_type = :kind AND #status = :connected",
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"},
-                    ":pending": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
                     ":connected": {"S": "CONNECTED"}})
             connector_items.extend(scan.get("Items", []))
             while scan.get("LastEvaluatedKey"):
                 scan = dynamodb.scan(TableName=table_name,
-                    FilterExpression="connector_type = :kind AND #status IN (:pending, :connected)",
+                    FilterExpression="connector_type = :kind AND #status = :connected",
                     ExpressionAttributeNames={"#status": "status"},
                     ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"},
-                        ":pending": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
                         ":connected": {"S": "CONNECTED"}},
                     ExclusiveStartKey=scan["LastEvaluatedKey"])
                 connector_items.extend(scan.get("Items", []))
@@ -1257,7 +1260,14 @@ def create_catalog_assessment_endpoint(
             provider = item.get("platform", {}).get("S", "")
             if not merchant_id or merchant_id in seen_merchants or provider not in {"shopify", "woocommerce"}:
                 continue
-            if item.get("status", {}).get("S") not in {"PENDING_CREDENTIAL_VERIFICATION", "CONNECTED"}:
+            allowed_statuses = {"PENDING_CREDENTIAL_VERIFICATION", "CONNECTED"} if actor.has_role("merchant_owner") else {"CONNECTED"}
+            if item.get("status", {}).get("S") not in allowed_statuses:
+                continue
+            try:
+                connector_scopes = json.loads(item.get("scopes_json", {}).get("S", "[]"))
+            except (TypeError, ValueError):
+                connector_scopes = []
+            if "catalog.read" not in connector_scopes:
                 continue
             secret_ref = item.get("secret_reference", {}).get("S", "").removeprefix("secretsmanager:")
             if not secret_ref:
