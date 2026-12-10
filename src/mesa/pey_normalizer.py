@@ -31,11 +31,19 @@ def normalize_qr_payment(
         raise PeyPayloadError("Webhook transactionId is missing.")
     if not isinstance(qr_id, str) or not qr_id:
         raise PeyPayloadError("Webhook codiQrId is missing.")
+    # Pey includes bankAccountId only when it was supplied at QR creation.
+    # MESA always validates against the destination persisted on the operation;
+    # when Pey omits the optional webhook field, that persisted value remains canonical.
     bank_account_id = webhook.get("bankAccountId")
-    if not isinstance(bank_account_id, str) or not bank_account_id:
-        raise PeyPayloadError("Webhook bankAccountId is missing.")
-    if bank_account_id != expected_bank_account_id:
+    if bank_account_id is not None and (
+        not isinstance(bank_account_id, str) or not bank_account_id
+    ):
+        raise PeyPayloadError("Webhook bankAccountId is invalid.")
+    if bank_account_id is not None and bank_account_id != expected_bank_account_id:
         raise PeyPayloadError("Webhook bankAccountId does not match the merchant authorized destination.")
+    bank_account_id = expected_bank_account_id
+    if not isinstance(bank_account_id, str) or not bank_account_id:
+        raise PeyPayloadError("Persisted merchant bank-account identity is missing.")
     if transaction.transaction_id != transaction_id:
         raise PeyPayloadError("Webhook and Pey transaction read-back IDs differ.")
     if transaction.status != "PAID":
