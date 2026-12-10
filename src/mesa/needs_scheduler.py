@@ -144,9 +144,10 @@ def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_na
     while len(targets) < max_operations:
         request = {
             "TableName": table_name, "Limit": min(100, max_operations - len(targets)),
-            "FilterExpression": "#record = :state AND payment_status = :pending AND attribute_exists(expected_amount)",
+            "FilterExpression": "#record = :state AND payment_status IN (:pending, :paid) AND operation_status = :in_execution AND attribute_exists(expected_amount)",
             "ExpressionAttributeNames": {"#record": "record_key"},
-            "ExpressionAttributeValues": {":state": {"S": "STATE"}, ":pending": {"S": "PENDING"}},
+            "ExpressionAttributeValues": {":state": {"S": "STATE"}, ":pending": {"S": "PENDING"},
+                ":paid": {"S": "PAID"}, ":in_execution": {"S": "IN_EXECUTION"}},
         }
         if last_key:
             request["ExclusiveStartKey"] = last_key
