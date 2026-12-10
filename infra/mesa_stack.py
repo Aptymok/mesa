@@ -293,7 +293,10 @@ class MesaStack(Stack):
             ),
             cloud_watch_role=True,
         )
-        integration = apigateway.LambdaIntegration(api_function)
+        integration = apigateway.LambdaIntegration(
+            api_function,
+            scope_permission_to_method=False,
+        )
         api.root.add_resource("health").add_method("GET", integration)
 
         observatory = api.root.add_resource("observatory")
