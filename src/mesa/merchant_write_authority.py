@@ -105,7 +105,25 @@ class MerchantWriteAuthority:
                 reasons.append("EFFECTIVE_WRITE_SCOPE_MISSING")
             if provider.lower() == "shopify" and item.get("token_mode", {}).get("S") != "offline":
                 reasons.append("SHOPIFY_OFFLINE_TOKEN_REQUIRED")
+            if not reasons:
+                fresh = self.verify_provider(provider.lower(), {
+                    "credential_reference": item.get("credential_reference", {}).get("S", ""),
+                    "declared_scopes": __import__("json").loads(item.get("declared_scopes_json", {}).get("S", "[]")),
+                    "token_mode": item.get("token_mode", {}).get("S", ""),
+                    "merchant_id": merchant_id,
+                })
+                current_scopes = set(fresh.get("effective_scopes", []))
+                if fresh.get("credential_valid") is not True:
+                    reasons.append("PROVIDER_CREDENTIAL_NOT_VALID")
+                if required not in current_scopes:
+                    reasons.append("EFFECTIVE_WRITE_SCOPE_REVOKED")
+                scopes = sorted(current_scopes)
         authorized = not reasons
+        if not authorized:
+            self.append_event(event_type="MERCHANT_WRITE_AUTHORITY_BLOCKED",
+                actor_id=item.get("owner_actor_id", {}).get("S", "system") if item else "system",
+                payload={"merchant_id": merchant_id, "provider": provider.lower(),
+                         "write_execution": "NOT_AUTHORIZED", "reasons": reasons})
         return {
             "merchant_consent_active": authorized,
             "write_execution_authorized": authorized,

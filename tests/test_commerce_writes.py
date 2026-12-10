@@ -85,6 +85,7 @@ def test_commerce_order_creation_and_independent_fulfillment_readback_are_traced
 
 def test_unknown_order_outcome_is_not_retried_blindly():
     class Timeout:
+        def get_item_price(self, source_reference): return ("62.50", "MXN")
         def create_order(self, command): raise TimeoutError("unknown provider response")
         def get_fulfillment_status(self, order_id): raise AssertionError("no order ID known")
     db = DB()
@@ -108,6 +109,7 @@ class FakeHttp:
 def test_unknown_order_identity_is_recovered_by_provider_idempotency_lookup_before_any_retry():
     class Recoverable:
         def __init__(self): self.created = 0; self.lookups = 0
+        def get_item_price(self, source_reference): return ("62.50", "MXN")
         def create_order(self, command):
             self.created += 1
             raise TimeoutError("provider accepted but response was lost")
@@ -137,6 +139,7 @@ def test_unknown_order_identity_is_recovered_by_provider_idempotency_lookup_befo
 
 def test_unknown_order_identity_remains_blocked_when_provider_search_finds_nothing():
     class NotFound:
+        def get_item_price(self, source_reference): return ("62.50", "MXN")
         def create_order(self, command): raise TimeoutError("unknown")
         def find_order_by_idempotency_key(self, key): return None
         def get_fulfillment_status(self, order_id): raise AssertionError("no identity")
