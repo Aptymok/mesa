@@ -41,6 +41,50 @@ def _header(headers: Mapping[str, str], name: str) -> str:
     raise WebhookVerificationError(f"Missing required header: {name}.")
 
 
+def _verify_provider_hmac(
+    *, raw_body: bytes, headers: Mapping[str, str], secret: str,
+    signature_header: str, identity_header: str, provider: str,
+) -> VerifiedWebhook:
+    if not secret:
+        raise WebhookVerificationError(f"{provider} webhook secret is required.")
+    signature = _header(headers, signature_header)
+    webhook_id = _header(headers, identity_header)
+    expected = base64.b64encode(
+        hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()
+    ).decode("ascii")
+    supplied = signature.removeprefix("sha256=").strip()
+    if not hmac.compare_digest(supplied, expected):
+        raise WebhookVerificationError(f"{provider} webhook signature is invalid.")
+    return VerifiedWebhook(
+        webhook_id=webhook_id,
+        timestamp=int(time.time()),
+        raw_body=raw_body,
+        body_sha256=hashlib.sha256(raw_body).hexdigest(),
+    )
+
+
+def verify_shopify_webhook(
+    *, raw_body: bytes, headers: Mapping[str, str], secret: str,
+) -> VerifiedWebhook:
+    """Verify Shopify X-Shopify-Hmac-Sha256 over the exact raw request bytes."""
+    return _verify_provider_hmac(
+        raw_body=raw_body, headers=headers, secret=secret,
+        signature_header="X-Shopify-Hmac-Sha256",
+        identity_header="X-Shopify-Webhook-Id", provider="Shopify",
+    )
+
+
+def verify_woocommerce_webhook(
+    *, raw_body: bytes, headers: Mapping[str, str], secret: str,
+) -> VerifiedWebhook:
+    """Verify WooCommerce X-WC-Webhook-Signature over the exact raw request bytes."""
+    return _verify_provider_hmac(
+        raw_body=raw_body, headers=headers, secret=secret,
+        signature_header="X-WC-Webhook-Signature",
+        identity_header="X-WC-Webhook-Delivery-ID", provider="WooCommerce",
+    )
+
+
 def verify_standard_webhook(
     *,
     raw_body: bytes,

@@ -86,3 +86,8 @@ No new MESA deployment is authorized by these code changes.
 ## Pey payment reconciliation client
 
 The Pey client implements the documented paginated read endpoints for paid transactions by merchant bank account (up to 80 records per page) and by CoDi QR (up to 20 records per page). Iterators have a bounded page limit and expose only provider-read transaction records. These methods support recovery research when a webhook was not received; they do not, by themselves, associate a transaction with an operation or advance payment state. The caller must match persisted QR/account/metadata and amount, currency, merchant, and transaction identity, then perform an individual GET transaction read-back before accepting payment. The current API does not yet schedule or invoke this reconciliation automatically.
+
+
+## Commerce webhook signature primitives
+
+The webhook module now verifies Shopify and WooCommerce HMAC-SHA256 signatures against the exact API Gateway request bytes and requires each provider's delivery identifier header. These are verification primitives with unit coverage; no Shopify/WooCommerce webhook routes, per-store secret resolution, durable receipt processing, or provider read-back handlers are wired into the deployed API yet. A verified signature alone does not establish that an order belongs to a MESA operation.

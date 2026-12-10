@@ -8,6 +8,8 @@ from mesa.webhooks import (
     WebhookVerificationError,
     api_gateway_raw_body,
     verify_standard_webhook,
+    verify_shopify_webhook,
+    verify_woocommerce_webhook,
 )
 
 
@@ -65,3 +67,27 @@ def test_api_gateway_base64_decodes_original_bytes():
         "isBase64Encoded": True,
     })
     assert recovered == original
+
+
+@pytest.mark.parametrize("verifier,signature_header,identity_header", [
+    (verify_shopify_webhook, "X-Shopify-Hmac-Sha256", "X-Shopify-Webhook-Id"),
+    (verify_woocommerce_webhook, "X-WC-Webhook-Signature", "X-WC-Webhook-Delivery-ID"),
+])
+def test_verifies_commerce_provider_hmac_over_exact_raw_body(verifier, signature_header, identity_header):
+    body = b'{ "id": 12, "status": "completed" }'
+    secret = "provider-webhook-secret"
+    signature = base64.b64encode(hmac.new(secret.encode(), body, hashlib.sha256).digest()).decode()
+    result = verifier(raw_body=body, headers={
+        signature_header: signature, identity_header: "delivery-123",
+    }, secret=secret)
+    assert result.webhook_id == "delivery-123"
+    assert result.body_sha256 == hashlib.sha256(body).hexdigest()
+
+
+def test_rejects_invalid_commerce_provider_hmac():
+    with pytest.raises(WebhookVerificationError):
+        verify_shopify_webhook(
+            raw_body=b'{"id":12}',
+            headers={"X-Shopify-Hmac-Sha256": "invalid", "X-Shopify-Webhook-Id": "delivery"},
+            secret="secret",
+        )
