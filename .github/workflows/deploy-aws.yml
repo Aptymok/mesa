@@ -103,5 +103,5 @@ jobs:
           }
 
       - name: Deploy MESA stack
-        run: cdk deploy MesaStack --app "python app.py" --require-approval never
+        run: cdk deploy MesaStack --app "python app.py" --require-approval broadening
         working-directory: infra
