@@ -1,0 +1,13 @@
+{
+  "name": "mesa-shopify-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Shopify CLI configuration for the MESA merchant integration",
+  "scripts": {
+    "shopify:app:dev": "shopify app dev",
+    "shopify:app:deploy": "shopify app deploy"
+  },
+  "devDependencies": {
+    "@shopify/cli": "latest"
+  }
+}

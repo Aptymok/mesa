@@ -1,0 +1,19 @@
+client_id = "SET_IN_SHOPIFY_DEV_DASHBOARD"
+name = "MESA"
+application_url = "https://SET_MESA_API_HOST"
+embedded = false
+
+[access_scopes]
+scopes = "read_products,write_orders"
+
+[auth]
+redirect_urls = [
+  "https://SET_MESA_API_HOST/connectors/shopify/callback"
+]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["orders/create", "orders/updated"]
+uri = "/webhooks/shopify"

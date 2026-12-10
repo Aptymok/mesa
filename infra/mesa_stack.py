@@ -136,6 +136,9 @@ class MesaStack(Stack):
 
         # Create these two secrets manually in Secrets Manager before enabling
         # payment processing. Their values are never stored in source or CDK context.
+        shopify_app_credentials = secretsmanager.Secret.from_secret_name_v2(
+            self, "ShopifyAppCredentials", "mesa/shopify/app-credentials"
+        )
         pey_api_key = secretsmanager.Secret.from_secret_name_v2(
             self, "PeyApiKey", "mesa/pey/api-key"
         )
@@ -210,6 +213,7 @@ class MesaStack(Stack):
             description="Detect and record expired RED need-search deadlines.",
         )
 
+        shopify_app_credentials.grant_read(api_function)
         pey_api_key.grant_read(api_function)
         pey_webhook_secret.grant_read(api_function)
         model_gateway_secret.grant_read(api_function)
@@ -390,6 +394,8 @@ class MesaStack(Stack):
             authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
+        shopify_connector = connectors.add_resource("shopify")
+        shopify_connector.add_resource("callback").add_method("GET", integration)
         mcp_connector = connectors.add_resource("mcp")
         mcp_connector.add_method(
             "POST",
@@ -506,6 +512,10 @@ class MesaStack(Stack):
             "POST",
             integration,
             authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+        merchant.add_resource("shopify").add_resource("install").add_method(
+            "POST", integration, authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
         merchant_write_consents = merchant.add_resource("write-consents")

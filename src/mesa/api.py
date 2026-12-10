@@ -574,6 +574,218 @@ def commerce_webhook_endpoint(
         return _response(503, {"error": "commerce_webhook_processing_unavailable"})
 
 
+
+
+def start_shopify_oauth_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    """Begin Shopify's offline OAuth flow for an authenticated merchant owner."""
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_merchant_owner_required"})
+    params = event.get("pathParameters") or {}
+    merchant_id = params.get("merchantId") if isinstance(params, dict) else None
+    if not actor.has_role("merchant_owner") or merchant_id != actor.organization_id:
+        return _response(403, {"error": "merchant_owner_identity_mismatch"})
+    try:
+        payload = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid_json_body"})
+    shop = payload.get("shop_domain") if isinstance(payload, dict) else None
+    if not isinstance(shop, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com", shop.lower()):
+        return _response(400, {"error": "valid_shopify_myshopify_domain_required"})
+    try:
+        app_config = json.loads(_secret_value(secrets_client, os.environ["SHOPIFY_APP_CREDENTIALS_SECRET_ARN"]))
+        client_id = app_config.get("client_id")
+        redirect_uri = app_config.get("redirect_uri")
+        if not all(isinstance(v, str) and v for v in (client_id, redirect_uri, app_config.get("client_secret"))):
+            return _response(503, {"error": "shopify_app_credentials_incomplete"})
+        state = uuid4().hex
+        expires = datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=10)
+        dynamodb.put_item(TableName=table_name, Item={
+            "operation_id": {"S": "SHOPIFY_OAUTH#" + state},
+            "record_key": {"S": "STATE"},
+            "merchant_id": {"S": merchant_id}, "owner_actor_id": {"S": actor.actor_id},
+            "shop_domain": {"S": shop.lower()}, "status": {"S": "PENDING"},
+            "redirect_uri": {"S": redirect_uri},
+            "expires_at": {"S": expires.isoformat()},
+            "created_at": {"S": datetime.now(timezone.utc).isoformat()},
+        }, ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+        from urllib.parse import urlencode
+        query = urlencode({
+            "client_id": client_id,
+            "scope": "read_products,write_orders",
+            "redirect_uri": redirect_uri,
+            "state": state,
+        })
+        return {"statusCode": 302, "headers": {"Location": f"https://{shop.lower()}/admin/oauth/authorize?{query}",
+                "Cache-Control": "no-store"}, "body": ""}
+    except Exception:
+        return _response(503, {"error": "shopify_oauth_install_not_started"})
+
+
+def finish_shopify_oauth_endpoint(
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
+) -> dict[str, Any]:
+    """Validate Shopify OAuth HMAC/state, exchange the code, and persist an offline token."""
+    import hmac
+    import urllib.request
+    from urllib.parse import urlencode
+    query = event.get("queryStringParameters")
+    if not isinstance(query, dict):
+        return _response(400, {"error": "shopify_oauth_query_required"})
+    shop, code, state, received_hmac = (query.get("shop"), query.get("code"),
+        query.get("state"), query.get("hmac"))
+    if not all(isinstance(v, str) and v for v in (shop, code, state, received_hmac)):
+        return _response(400, {"error": "shopify_oauth_callback_fields_required"})
+    shop = shop.lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com", shop):
+        return _response(400, {"error": "shopify_shop_domain_invalid"})
+    try:
+        app_config = json.loads(_secret_value(secrets_client, os.environ["SHOPIFY_APP_CREDENTIALS_SECRET_ARN"]))
+        app_secret = app_config.get("client_secret")
+        client_id = app_config.get("client_id")
+        if not isinstance(app_secret, str) or not app_secret or not isinstance(client_id, str) or not client_id:
+            return _response(503, {"error": "shopify_app_credentials_incomplete"})
+        message = "&".join(f"{key}={query[key]}" for key in sorted(query) if key not in {"hmac", "signature"})
+        expected_hmac = hmac.new(app_secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_hmac, received_hmac):
+            return _response(401, {"error": "shopify_oauth_hmac_invalid"})
+        oauth_state = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": "SHOPIFY_OAUTH#" + state}, "record_key": {"S": "STATE"},
+        }, ConsistentRead=True).get("Item")
+        if not oauth_state or oauth_state.get("status", {}).get("S") != "PENDING":
+            return _response(409, {"error": "shopify_oauth_state_missing_or_consumed"})
+        if oauth_state.get("shop_domain", {}).get("S") != shop:
+            return _response(409, {"error": "shopify_oauth_shop_mismatch"})
+        expires_at = datetime.fromisoformat(oauth_state.get("expires_at", {}).get("S", ""))
+        if expires_at.tzinfo is None or datetime.now(timezone.utc) >= expires_at.astimezone(timezone.utc):
+            return _response(409, {"error": "shopify_oauth_state_expired"})
+        redirect_uri = oauth_state.get("redirect_uri", {}).get("S", "")
+        token_request = urllib.request.Request(
+            f"https://{shop}/admin/oauth/access_token",
+            data=json.dumps({"client_id": client_id, "client_secret": app_secret, "code": code}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(token_request, timeout=15) as response:
+            token_payload = json.loads(response.read(65537).decode("utf-8"))
+        access_token = token_payload.get("access_token") if isinstance(token_payload, dict) else None
+        if not isinstance(access_token, str) or not access_token:
+            return _response(502, {"error": "shopify_offline_token_exchange_failed"})
+        scope_request = urllib.request.Request(
+            f"https://{shop}/admin/oauth/access_scopes.json",
+            headers={"X-Shopify-Access-Token": access_token, "Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(scope_request, timeout=10) as response:
+            scope_payload = json.loads(response.read(262145).decode("utf-8"))
+        scope_items = scope_payload.get("access_scopes") if isinstance(scope_payload, dict) else None
+        if not isinstance(scope_items, list):
+            return _response(502, {"error": "shopify_effective_scopes_unavailable"})
+        effective_scopes = sorted({item.get("handle") for item in scope_items
+                                    if isinstance(item, dict) and isinstance(item.get("handle"), str)})
+        if "read_products" not in effective_scopes:
+            return _response(409, {"error": "shopify_catalog_read_scope_missing"})
+        merchant_id = oauth_state.get("merchant_id", {}).get("S", "")
+        owner_id = oauth_state.get("owner_actor_id", {}).get("S", "")
+        if not merchant_id or not owner_id:
+            return _response(409, {"error": "shopify_oauth_owner_binding_missing"})
+        connector_scopes = ["catalog.read"]
+        if "write_orders" in effective_scopes:
+            connector_scopes.append("orders.create")
+        secret_name = f"mesa/merchants/{merchant_id}/store-connection"
+        credentials = {
+            "provider": "shopify", "shop_domain": shop, "access_token": access_token,
+            "token_mode": "offline", "provider_scopes": effective_scopes,
+            "webhook_secret": app_secret,
+        }
+        secret_text = json.dumps(credentials, separators=(",", ":"), ensure_ascii=False)
+        try:
+            secret_result = secrets_client.create_secret(
+                Name=secret_name, SecretString=secret_text,
+                Description="MESA Shopify offline OAuth connection; merchant-owner initiated.",
+                Tags=[{"Key": "mesa-owner", "Value": merchant_id}, {"Key": "mesa-provider", "Value": "shopify"}],
+            )
+        except Exception as create_error:
+            if "ResourceExistsException" not in type(create_error).__name__:
+                raise
+            secrets_client.put_secret_value(SecretId=secret_name, SecretString=secret_text)
+            secret_result = secrets_client.describe_secret(SecretId=secret_name)
+        secret_arn = secret_result.get("ARN")
+        if not isinstance(secret_arn, str) or not secret_arn:
+            raise RuntimeError("Shopify credential secret reference was not returned.")
+        from mesa.connector_hub import ConnectorHub
+        hub = ConnectorHub(client=dynamodb, table_name=table_name)
+        existing = dynamodb.query(TableName=table_name,
+            KeyConditionExpression="operation_id = :owner",
+            ExpressionAttributeValues={":owner": {"S": "CONNECTOR#" + owner_id}},
+            ConsistentRead=True).get("Items", [])
+        store_record = next((item for item in existing
+            if item.get("connector_type", {}).get("S") == "MERCHANT_STORE"
+            and item.get("merchant_id", {}).get("S") == merchant_id
+            and item.get("platform", {}).get("S") == "shopify"
+            and item.get("store_host", {}).get("S") == shop), None)
+        if store_record:
+            dynamodb.update_item(TableName=table_name, Key={
+                "operation_id": store_record["operation_id"], "record_key": store_record["record_key"],
+            }, UpdateExpression="SET secret_reference = :secret, scopes_json = :scopes, #status = :connected, verified_at = :now",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":secret": {"S": "secretsmanager:" + secret_name},
+                    ":scopes": {"S": json.dumps(connector_scopes)},
+                    ":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}})
+        else:
+            hub.register_store_connector(
+                owner_actor_id=owner_id, merchant_id=merchant_id, actor_id=owner_id,
+                store_url="https://" + shop, scopes=tuple(connector_scopes),
+                human_consent_confirmed=True,
+                secret_reference="secretsmanager:" + secret_name,
+            )
+            created = dynamodb.query(TableName=table_name,
+                KeyConditionExpression="operation_id = :owner",
+                ExpressionAttributeValues={":owner": {"S": "CONNECTOR#" + owner_id}},
+                ConsistentRead=True).get("Items", [])
+            for item in created:
+                if item.get("merchant_id", {}).get("S") == merchant_id and item.get("platform", {}).get("S") == "shopify":
+                    dynamodb.update_item(TableName=table_name,
+                        Key={"operation_id": item["operation_id"], "record_key": item["record_key"]},
+                        UpdateExpression="SET #status = :connected, verified_at = :now",
+                        ExpressionAttributeNames={"#status": "status"},
+                        ExpressionAttributeValues={":connected": {"S": "CONNECTED"},
+                            ":now": {"S": datetime.now(timezone.utc).isoformat()}})
+        dynamodb.put_item(TableName=table_name, Item={
+            "operation_id": {"S": "CONNECTOR#" + owner_id},
+            "record_key": {"S": "CONNECTION#shopify#primary"},
+            "owner_actor_id": {"S": owner_id}, "merchant_id": {"S": merchant_id},
+            "provider": {"S": "shopify"}, "connection_id": {"S": "primary"},
+            "secret_reference": {"S": secret_arn}, "connection_status": {"S": "CONNECTED"},
+            "created_at": {"S": datetime.now(timezone.utc).isoformat()},
+            "human_consent_confirmed": {"BOOL": True},
+            "token_mode": {"S": "offline"},
+            "effective_scopes_json": {"S": json.dumps(effective_scopes)},
+        })
+        dynamodb.update_item(TableName=table_name, Key={
+            "operation_id": {"S": "SHOPIFY_OAUTH#" + state}, "record_key": {"S": "STATE"},
+        }, UpdateExpression="SET #status = :consumed, consumed_at = :now",
+            ConditionExpression="#status = :pending",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":consumed": {"S": "CONSUMED"},
+                ":pending": {"S": "PENDING"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}})
+        _merchant_write_audit_writer(dynamodb, table_name, merchant_id)(
+            event_type="SHOPIFY_OFFLINE_OAUTH_CONNECTED", actor_id=owner_id,
+            payload={"merchant_id": merchant_id, "shop_domain": shop,
+                     "effective_scopes": effective_scopes, "token_mode": "offline",
+                     "credential_valid": True})
+        return _response(200, {"provider": "shopify", "shop_domain": shop,
+            "connection_status": "CONNECTED", "token_mode": "offline",
+            "effective_scopes": effective_scopes,
+            "write_execution": "NOT_AUTHORIZED",
+            "merchant_write_consent_required": "write_orders" in effective_scopes})
+    except Exception:
+        return _response(502, {"error": "shopify_oauth_callback_not_durably_completed"})
+
+
 def create_operation_endpoint(
     event: Mapping[str, Any],
     *,
@@ -2803,6 +3015,35 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             return _response(503, {"error": "commerce_fulfillment_not_configured",
                                    "write_execution": "NOT_AUTHORIZED"})
         return execute_commerce_fulfillment_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
+
+
+    if method == "POST" and (
+        resource == "/merchants/{merchantId}/shopify/install"
+        or (isinstance(path, str) and "/merchants/" in path and path.endswith("/shopify/install"))
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "shopify_oauth_not_configured"})
+        return start_shopify_oauth_endpoint(
+            event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
+
+    if method == "GET" and (
+        resource == "/connectors/shopify/callback"
+        or path == "/connectors/shopify/callback"
+    ):
+        try:
+            import boto3
+            table_name = os.environ["MESA_EVENTS_TABLE"]
+            dynamodb = boto3.client("dynamodb")
+            secrets_client = boto3.client("secretsmanager")
+        except Exception:
+            return _response(503, {"error": "shopify_oauth_not_configured"})
+        return finish_shopify_oauth_endpoint(
             event, dynamodb=dynamodb, secrets_client=secrets_client, table_name=table_name)
 
     if method == "POST" and (path == "/webhooks/shopify" or resource == "/webhooks/shopify"):
