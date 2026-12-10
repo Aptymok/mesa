@@ -42,6 +42,8 @@ class OrderObservation:
     fulfillment_status: str
     source_reference: str
     observed_at: str
+    total_amount: str | None = None
+    currency: str | None = None
 
 
 class CommerceOrderAdapter:
@@ -106,6 +108,17 @@ class ShopifyOrderAdapter(CommerceOrderAdapter):
             raise CommerceWriteError("Shopify GraphQL request was not accepted.")
         return result.get("data", {})
 
+    def get_item_price(self, source_reference: str) -> tuple[str, str]:
+        query = """query MesaVariantPrice($id: ID!) {
+          node(id: $id) { ... on ProductVariant { id price { amount currencyCode } } }
+        }"""
+        data = self._graphql(query, {"id": source_reference})
+        node = data.get("node") if isinstance(data, dict) else None
+        price = node.get("price") if isinstance(node, dict) else None
+        if not isinstance(price, dict) or not price.get("amount") or not price.get("currencyCode"):
+            raise CommerceWriteError("Shopify current variant price could not be independently observed.")
+        return str(price["amount"]), str(price["currencyCode"])
+
     def create_order(self, command: OrderCommand) -> OrderObservation:
         query = """mutation MesaOrderCreate($order: OrderCreateOrderInput!) {
           orderCreate(order: $order) {
@@ -131,15 +144,21 @@ class ShopifyOrderAdapter(CommerceOrderAdapter):
 
     def get_fulfillment_status(self, external_order_id: str) -> OrderObservation:
         query = """query MesaOrderStatus($id: ID!) {
-          order(id: $id) { id displayFinancialStatus displayFulfillmentStatus }
+          order(id: $id) {
+            id displayFinancialStatus displayFulfillmentStatus
+            totalPriceSet { shopMoney { amount currencyCode } }
+          }
         }"""
         data = self._graphql(query, {"id": external_order_id})
         order = data.get("order") if isinstance(data, dict) else None
         if not isinstance(order, dict) or not order.get("id"):
             raise CommerceWriteError("Shopify order status was not independently observable.")
+        money = (order.get("totalPriceSet") or {}).get("shopMoney") or {}
         return OrderObservation(str(order["id"]), str(order.get("displayFinancialStatus", "NOT_REPORTED")),
             str(order.get("displayFulfillmentStatus", "NOT_REPORTED")), "shopify:order-query",
-            datetime.now(timezone.utc).isoformat())
+            datetime.now(timezone.utc).isoformat(),
+            str(money.get("amount")) if money.get("amount") is not None else None,
+            str(money.get("currencyCode")) if money.get("currencyCode") else None)
 
     def find_order_by_idempotency_key(self, idempotency_key: str) -> OrderObservation | None:
         if not idempotency_key.strip():
@@ -180,6 +199,15 @@ class WooCommerceOrderAdapter(CommerceOrderAdapter):
             headers={"Authorization": self.auth, "Content-Type": "application/json",
                      "Accept": "application/json"}, body=body)
 
+    def get_item_price(self, source_reference: str) -> tuple[str, str]:
+        raw_product_id = str(source_reference).rsplit(":", 1)[-1]
+        if not raw_product_id.isdigit():
+            raise CommerceWriteError("WooCommerce product reference is not numeric.")
+        result = self._request("products/" + raw_product_id, "GET")
+        if not isinstance(result, dict) or result.get("price") is None or not result.get("currency"):
+            raise CommerceWriteError("WooCommerce current product price could not be independently observed.")
+        return str(result["price"]), str(result["currency"])
+
     def create_order(self, command: OrderCommand) -> OrderObservation:
         raw_product_id = str(command.source_reference).rsplit(":", 1)[-1]
         try:
@@ -206,7 +234,9 @@ class WooCommerceOrderAdapter(CommerceOrderAdapter):
             raise CommerceWriteError("WooCommerce order status was not independently observable.")
         return OrderObservation(str(result["id"]), str(result.get("status", "NOT_REPORTED")),
             str(result.get("status", "NOT_REPORTED")), "woocommerce:order-readback",
-            datetime.now(timezone.utc).isoformat())
+            datetime.now(timezone.utc).isoformat(),
+            str(result.get("total")) if result.get("total") is not None else None,
+            str(result.get("currency")) if result.get("currency") else None)
 
     def find_order_by_idempotency_key(self, idempotency_key: str) -> OrderObservation | None:
         if not idempotency_key.strip():
@@ -283,15 +313,56 @@ class CommerceWriteExecutor:
 
     def create_order(self, *, command: OrderCommand, adapter: CommerceOrderAdapter) -> dict[str, Any]:
         authority = self.authority_loader(command.operation_id, command.authorization_id)
-        if (authority.get("operation_status") != "PAID"
-            or authority.get("payment_status") != "PAID"
-            or authority.get("authorization_active") is not True
-            or authority.get("merchant_consent_active") is not True
-            or authority.get("store_connection_status") != "CONNECTED"
-            or "orders.create" not in authority.get("verified_scopes", [])
-            or authority.get("merchant_id") != command.merchant_id
-            or authority.get("buyer_id") != command.buyer_id):
-            raise CommerceWriteError("Order write blocked: paid operation, active buyer authorization, verified merchant consent and store scope are all required.")
+        provider = str(authority.get("provider", "")).lower()
+        required_scope = "write_orders" if provider == "shopify" else "write" if provider == "woocommerce" else ""
+        reasons = []
+        if authority.get("operation_status") != "PAID" or authority.get("payment_status") != "PAID":
+            reasons.append("OPERATION_NOT_PAID")
+        if authority.get("authorization_active") is not True:
+            reasons.append("BUYER_AUTHORIZATION_INACTIVE")
+        if authority.get("merchant_consent_active") is not True:
+            reasons.append("MERCHANT_WRITE_CONSENT_MISSING")
+        if authority.get("write_execution_authorized") is not True:
+            reasons.append("WRITE_EXECUTION_NOT_AUTHORIZED")
+        if authority.get("store_connection_status") != "CONNECTED":
+            reasons.append("STORE_CONNECTION_NOT_VERIFIED")
+        if not required_scope or required_scope not in authority.get("verified_scopes", []):
+            reasons.append("EFFECTIVE_WRITE_SCOPE_NOT_VERIFIED")
+        if provider == "shopify" and authority.get("token_mode") != "offline":
+            reasons.append("SHOPIFY_OFFLINE_TOKEN_REQUIRED")
+        if authority.get("credential_valid") is not True:
+            reasons.append("PROVIDER_CREDENTIAL_NOT_VERIFIED")
+        if authority.get("merchant_id") != command.merchant_id or authority.get("buyer_id") != command.buyer_id:
+            reasons.append("AUTHORITY_IDENTITY_MISMATCH")
+        if reasons:
+            self.append_event(operation_id=command.operation_id, event_type="COMMERCE_WRITE_BLOCKED",
+                actor_id="agent:fulfillment_executor", payload={
+                    "write_execution": "NOT_AUTHORIZED", "reasons": reasons,
+                    "merchant_id": command.merchant_id, "provider": provider,
+                    "authorization_id": command.authorization_id,
+                })
+            raise CommerceWriteError("Order write blocked: " + ",".join(reasons) + ".")
+        try:
+            unit_price, price_currency = adapter.get_item_price(command.source_reference)
+            expected_total = Decimal(command.amount)
+            observed_total = Decimal(unit_price) * command.quantity
+        except (AttributeError, InvalidOperation, ValueError, TypeError) as exc:
+            self.append_event(operation_id=command.operation_id, event_type="COMMERCE_PRICE_VERIFICATION_BLOCKED",
+                actor_id="agent:fulfillment_executor", payload={
+                    "reason": "PRE_WRITE_PRICE_NOT_INDEPENDENTLY_VERIFIABLE",
+                    "write_execution": "NOT_AUTHORIZED",
+                })
+            raise CommerceWriteError("Order write blocked: provider price cannot be independently verified.") from exc
+        if (not observed_total.is_finite() or not expected_total.is_finite()
+            or observed_total != expected_total or price_currency.upper() != command.currency.upper()):
+            self.append_event(operation_id=command.operation_id, event_type="COMMERCE_PRICE_MISMATCH",
+                actor_id="provider:independent-catalog-read", payload={
+                    "expected_total": command.amount, "observed_unit_price": unit_price,
+                    "observed_total": str(observed_total), "expected_currency": command.currency,
+                    "observed_currency": price_currency, "phase": "BEFORE_WRITE",
+                    "write_execution": "NOT_AUTHORIZED",
+                })
+            raise CommerceWriteError("Order write blocked: independently observed provider price differs from the authorized amount.")
         key = "COMMERCE#ORDER#" + command.idempotency_key
         try:
             self.db.put_item(TableName=self.table, Item={
@@ -324,12 +395,35 @@ class CommerceWriteExecutor:
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={":unknown": {"S": "OUTCOME_UNKNOWN"}})
             raise CommerceWriteError("Order creation outcome unknown; perform independent provider read-back before retrying.") from exc
+        try:
+            readback = adapter.get_fulfillment_status(observation.external_order_id)
+            if (readback.external_order_id != observation.external_order_id
+                or readback.total_amount is None or readback.currency is None
+                or Decimal(readback.total_amount) != expected_total
+                or readback.currency.upper() != command.currency.upper()):
+                raise CommerceWriteError("Post-write order total/currency differs from the authorized offer.")
+        except Exception as exc:
+            self.db.update_item(TableName=self.table,
+                Key={"operation_id": {"S": command.operation_id}, "record_key": {"S": key}},
+                UpdateExpression="SET #status = :mismatch",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":mismatch": {"S": "PRICE_MISMATCH_OR_READBACK_UNKNOWN"}})
+            self.append_event(operation_id=command.operation_id, event_type="COMMERCE_PRICE_VERIFICATION_FAILED",
+                actor_id="provider:independent-order-readback", payload={
+                    "external_order_id": observation.external_order_id,
+                    "expected_total": command.amount, "expected_currency": command.currency,
+                    "failure_class": type(exc).__name__, "write_execution": "NOT_AUTHORIZED",
+                })
+            raise CommerceWriteError("Order persisted externally but post-write price verification failed; manual reconciliation required.") from exc
         self.db.update_item(TableName=self.table,
             Key={"operation_id": {"S": command.operation_id}, "record_key": {"S": key}},
-            UpdateExpression="SET #status = :created, external_order_id = :external",
+            UpdateExpression="SET #status = :created, external_order_id = :external, verified_total = :total, verified_currency = :currency",
+
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={":created": {"S": "CREATED"},
-                                       ":external": {"S": observation.external_order_id}})
+                                       ":external": {"S": observation.external_order_id},
+                                       ":total": {"S": readback.total_amount},
+                                       ":currency": {"S": readback.currency}})
         self.append_event(operation_id=command.operation_id, event_type="COMMERCE_ORDER_CREATED",
             actor_id="provider:" + observation.source_reference, payload={
                 "external_order_id": observation.external_order_id,

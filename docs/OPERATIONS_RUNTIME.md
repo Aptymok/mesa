@@ -91,3 +91,10 @@ The Pey client implements the documented paginated read endpoints for paid trans
 ## Commerce webhook signature primitives
 
 The webhook module now verifies Shopify and WooCommerce HMAC-SHA256 signatures against the exact API Gateway request bytes and requires each provider's delivery identifier header. These are verification primitives with unit coverage; no Shopify/WooCommerce webhook routes, per-store secret resolution, durable receipt processing, or provider read-back handlers are wired into the deployed API yet. A verified signature alone does not establish that an order belongs to a MESA operation.
+
+
+## Merchant commerce write authority and price verification
+
+Commerce writes now require an authority loader to return explicit persisted consent, effective provider write scope, verified credentials, and the provider-specific token mode. Shopify requires the effective `write_orders` scope and an offline token; WooCommerce requires an independently verified read/write credential scope. A missing condition records `COMMERCE_WRITE_BLOCKED` with `write_execution: NOT_AUTHORIZED` and exact reason codes.
+
+Before creating an order, the executor independently reads the provider's current item price and compares the quantity-adjusted total and currency with the buyer-authorized offer. After creation, it performs an independent order read-back and compares the actual order total and currency. A mismatch or unavailable read-back blocks MESA's acceptance and leaves an explicit reconciliation state. This does not claim that a provider order can be rolled back after an external write.

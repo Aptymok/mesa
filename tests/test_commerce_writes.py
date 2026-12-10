@@ -27,13 +27,16 @@ class DB:
 
 
 class Adapter:
+    def get_item_price(self, source_reference):
+        return ("62.50", "MXN")
     def create_order(self, command):
         return OrderObservation("provider-order-1", "PENDING", "UNFULFILLED",
                                  "provider:create", datetime.now(timezone.utc).isoformat())
     def get_fulfillment_status(self, external_order_id):
         assert external_order_id == "provider-order-1"
         return OrderObservation(external_order_id, "PROCESSING", "SHIPPED",
-                                 "provider:independent-read", datetime.now(timezone.utc).isoformat())
+                                 "provider:independent-read", datetime.now(timezone.utc).isoformat(),
+                                 "125.00", "MXN")
 
 
 def command():
@@ -46,7 +49,9 @@ def authority(**overrides):
     result = {"operation_status": "PAID", "payment_status": "PAID",
               "authorization_active": True, "merchant_consent_active": True,
               "store_connection_status": "CONNECTED", "verified_scopes": ["orders.create"],
-              "merchant_id": "merchant-1", "buyer_id": "buyer-1"}
+              "merchant_id": "merchant-1", "buyer_id": "buyer-1", "provider": "woocommerce",
+              "write_execution_authorized": True, "credential_valid": True,
+              "verified_scopes": ["write"], "token_mode": "consumer_key_read_write"}
     result.update(overrides)
     return result
 
@@ -151,7 +156,8 @@ def test_shopify_order_adapter_uses_observed_variant_and_reads_status_independen
             "name": "#7", "displayFinancialStatus": "PENDING",
             "displayFulfillmentStatus": "UNFULFILLED"}, "userErrors": []}}},
         {"data": {"order": {"id": "gid://shopify/Order/7",
-            "displayFinancialStatus": "PAID", "displayFulfillmentStatus": "FULFILLED"}}},
+            "displayFinancialStatus": "PAID", "displayFulfillmentStatus": "FULFILLED",
+            "totalPriceSet": {"shopMoney": {"amount": "125.00", "currencyCode": "MXN"}}}}},
     ])
     adapter = ShopifyOrderAdapter(shop_domain="shop.myshopify.com", access_token="token", http=http)
     created = adapter.create_order(command())
@@ -163,7 +169,7 @@ def test_shopify_order_adapter_uses_observed_variant_and_reads_status_independen
 def test_woocommerce_and_generic_adapters_use_provider_id_and_idempotency_contracts():
     wc_http = FakeHttp([
         {"id": 12, "status": "pending"},
-        {"id": 12, "status": "completed"},
+        {"id": 12, "status": "completed", "total": "125.00", "currency": "MXN"},
     ])
     wc = WooCommerceOrderAdapter(store_url="https://shop.example.com",
         consumer_key="ck", consumer_secret="cs", http=wc_http)
@@ -181,3 +187,32 @@ def test_woocommerce_and_generic_adapters_use_provider_id_and_idempotency_contra
         bearer_token="token", http=generic_http)
     assert generic.create_order(command()).external_order_id == "ext-1"
     assert generic.get_fulfillment_status("ext-1").fulfillment_status == "delivered"
+
+
+
+def test_write_is_blocked_and_passported_when_effective_consent_or_scope_is_missing():
+    db, events = DB(), []
+    service = CommerceWriteExecutor(dynamodb=db, table_name="mesa",
+        authority_loader=lambda op, auth: authority(write_execution_authorized=False, verified_scopes=[]),
+        append_event=lambda **event: events.append(event))
+    with pytest.raises(CommerceWriteError, match="WRITE_EXECUTION_NOT_AUTHORIZED"):
+        service.create_order(command=command(), adapter=Adapter())
+    assert db.items == {}
+    assert events[0]["event_type"] == "COMMERCE_WRITE_BLOCKED"
+    assert events[0]["payload"]["write_execution"] == "NOT_AUTHORIZED"
+
+
+def test_price_mismatch_blocks_before_external_order_creation():
+    class PriceMismatch(Adapter):
+        def __init__(self): self.created = 0
+        def get_item_price(self, source_reference): return ("63.00", "MXN")
+        def create_order(self, command):
+            self.created += 1
+            raise AssertionError("must not create")
+    adapter, events = PriceMismatch(), []
+    service = CommerceWriteExecutor(dynamodb=DB(), table_name="mesa",
+        authority_loader=lambda op, auth: authority(), append_event=lambda **event: events.append(event))
+    with pytest.raises(CommerceWriteError, match="price"):
+        service.create_order(command=command(), adapter=adapter)
+    assert adapter.created == 0
+    assert events[-1]["event_type"] == "COMMERCE_PRICE_MISMATCH"
