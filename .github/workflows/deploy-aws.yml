@@ -40,9 +40,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::Set production environment variable AWS_ACCOUNT_ID to the 12-digit target account."; exit 1; }
-          [[ "$AWS_REGION" =~ ^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$ ]] || { echo "::error::Set production environment variable AWS_REGION."; exit 1; }
-          [[ -n "$AWS_ROLE_NAME" ]] || { echo "::error::Set production environment variable AWS_ROLE_NAME."; exit 1; }
+          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::Provide the 12-digit AWS account ID in the workflow inputs."; exit 1; }
+          [[ "$AWS_REGION" =~ ^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$ ]] || { echo "::error::Provide a valid AWS region in the workflow inputs."; exit 1; }
+          [[ -n "$AWS_ROLE_NAME" ]] || { echo "::error::Provide the IAM deployment role name in the workflow inputs."; exit 1; }
 
       - name: Download source archive
         env:
