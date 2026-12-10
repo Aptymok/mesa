@@ -258,6 +258,9 @@ def test_agent_run_endpoint_injects_gateway_secret_and_persists_provenance(monke
             captured["gateway"] = kwargs
 
     class Runtime:
+        def __init__(self, **kwargs):
+            captured["runtime_init"] = kwargs
+
         def run(self, **kwargs):
             captured["run"] = kwargs
             return SimpleNamespace(
@@ -277,6 +280,7 @@ def test_agent_run_endpoint_injects_gateway_secret_and_persists_provenance(monke
     body = json.loads(response["body"])
     assert response["statusCode"] == 200
     assert captured["gateway"]["api_key"] == "secret-test"
+    assert captured["runtime_init"] == {"max_handoffs": 2, "max_attempts": 1}
     assert captured["run"]["initial_agent"] == "coordinator"
     assert body["event_hash"] == "event-hash"
     assert body["authority_granted"] is False
