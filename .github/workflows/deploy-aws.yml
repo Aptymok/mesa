@@ -2,6 +2,22 @@ name: Deploy MESA to AWS
 
 on:
   workflow_dispatch:
+    inputs:
+      aws_account_id:
+        description: "AWS account ID"
+        required: true
+        type: string
+        default: "726014480470"
+      aws_region:
+        description: "AWS region"
+        required: true
+        type: string
+        default: "us-east-1"
+      aws_role_name:
+        description: "GitHub OIDC deployment role"
+        required: true
+        type: string
+        default: "MESA-GitHubDeployRole"
 
 permissions:
   contents: read
@@ -15,11 +31,10 @@ jobs:
   deploy:
     name: CDK deploy
     runs-on: ubuntu-latest
-    environment: production
     env:
-      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
-      AWS_REGION: ${{ vars.AWS_REGION }}
-      AWS_ROLE_NAME: ${{ vars.AWS_ROLE_NAME }}
+      AWS_ACCOUNT_ID: ${{ inputs.aws_account_id }}
+      AWS_REGION: ${{ inputs.aws_region }}
+      AWS_ROLE_NAME: ${{ inputs.aws_role_name }}
     steps:
       - name: Validate deployment configuration
         shell: bash
@@ -50,8 +65,8 @@ jobs:
       - name: Configure short-lived AWS credentials through GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/${{ vars.AWS_ROLE_NAME }}
-          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ inputs.aws_account_id }}:role/${{ inputs.aws_role_name }}
+          aws-region: ${{ inputs.aws_region }}
           role-session-name: mesa-github-actions-deploy
 
       - name: Verify target AWS account
@@ -71,7 +86,7 @@ jobs:
       - name: Synthesize infrastructure
         run: python infra/app.py
         env:
-          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+          AWS_DEFAULT_REGION: ${{ inputs.aws_region }}
 
       - name: Bootstrap target environment
         run: cdk bootstrap "aws://${AWS_ACCOUNT_ID}/${AWS_REGION}" --app "python app.py"
