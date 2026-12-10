@@ -525,8 +525,8 @@ class GuardedCommerceFulfillmentAdapter:
     def reconcile_fulfillment(self, *, idempotency_key: str,
                               external_reference: str | None) -> Any:
         from mesa.fulfillment import FulfillmentObservation
-        if not external_reference:
-            raise CommerceWriteError("External order identity is required for independent reconciliation.")
+        # A missing provider ID is precisely the ambiguous-outcome case. The
+        # executor searches the provider's idempotency marker before any retry.
         result = self.executor.reconcile(
             operation_id=self.operation_id,
             idempotency_key=idempotency_key, adapter=self.provider_adapter,

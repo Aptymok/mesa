@@ -188,3 +188,41 @@ def test_only_fulfillment_and_exception_agents_can_request_iot_actuation():
         runtime.dispatch_iot(actuator=actuator, operation_id="op",
             authorization_id="auth", agent_id="catalog_researcher", device_id="relay",
             action="turn_on", payload={}, adapter=object(), device_secret="device-secret")
+
+
+
+def test_agent_runtime_executes_host_authorized_external_actions_and_injects_return_into_context():
+    gateway = SequenceGateway([
+        response({"summary": "Call the authorized tool", "findings": [],
+                  "next_agent_id": "evidence_auditor", "blockers": [],
+                  "requested_external_actions": [{"kind": "mcp", "tool_name": "lookup"}]}),
+        response({"summary": "Audit returned evidence", "findings": [],
+                  "next_agent_id": None, "blockers": []}),
+    ])
+    observed_contexts = []
+    class RecordingGateway:
+        def generate(self, request):
+            observed_contexts.append(request.user_prompt)
+            return gateway.generate(request)
+    actions = []
+    def execute(agent_id, action):
+        actions.append((agent_id, action))
+        return {"provider_result": "observed-42"}
+    run = AgentRuntime(max_handoffs=1, max_attempts=1).run(
+        gateway=RecordingGateway(), task="inspect", initial_agent="coordinator",
+        external_action_executor=execute)
+    assert run.status == "COMPLETED"
+    assert actions == [("coordinator", {"kind": "mcp", "tool_name": "lookup"})]
+    assert "observed-42" in observed_contexts[1]
+    assert run.executions[0].output["external_action_results"][0]["status"] == "OBSERVED"
+
+
+def test_agent_runtime_fails_closed_when_external_action_executor_is_absent():
+    gateway = SequenceGateway([response({
+        "summary": "Need tool", "findings": [], "next_agent_id": None, "blockers": [],
+        "requested_external_actions": [{"kind": "mcp"}],
+    })])
+    run = AgentRuntime(max_handoffs=0, max_attempts=1).run(
+        gateway=gateway, task="inspect", initial_agent="coordinator")
+    assert run.status == "BLOCKED"
+    assert "OUTPUT_REJECTED" in run.blockers[0]

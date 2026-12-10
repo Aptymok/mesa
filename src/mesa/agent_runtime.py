@@ -265,7 +265,8 @@ class AgentRuntime:
         self.max_attempts = max_attempts
 
     def run(self, *, gateway: ModelGateway, task: str, initial_agent: str,
-            context: Mapping[str, Any] | None = None) -> AgentRun:
+            context: Mapping[str, Any] | None = None,
+            external_action_executor: Callable[[str, Mapping[str, Any]], Mapping[str, Any]] | None = None) -> AgentRun:
         run_id = str(uuid4())
         current = initial_agent
         shared_context = dict(context or {})
@@ -291,6 +292,30 @@ class AgentRuntime:
                         system_prompt=spec.system_prompt, user_prompt=prompt,
                         run_id=run_id, attempt=attempt))
                     output = self.evaluator.parse(spec, response)
+                    requested_actions = output.get("requested_external_actions", [])
+                    if requested_actions:
+                        if not isinstance(requested_actions, list) or len(requested_actions) > 8:
+                            raise AgentOutputRejected("requested_external_actions must be a list of at most eight bounded actions.")
+                        if external_action_executor is None:
+                            raise AgentOutputRejected("External actions were requested but no host-authorized executor is configured.")
+                        action_results = []
+                        for action in requested_actions:
+                            if not isinstance(action, dict) or not isinstance(action.get("kind"), str):
+                                raise AgentOutputRejected("External action request is malformed.")
+                            try:
+                                returned = external_action_executor(current, action)
+                                if not isinstance(returned, Mapping):
+                                    raise AgentRuntimeError("External action executor returned a non-object result.")
+                                action_results.append({"status": "OBSERVED", "kind": action["kind"],
+                                                       "result": dict(returned)})
+                            except Exception as action_error:
+                                action_results.append({"status": "UNKNOWN_OR_BLOCKED", "kind": action["kind"],
+                                                       "error_code": type(action_error).__name__})
+                                blockers.append(f"{current}:external_action:{type(action_error).__name__}")
+                        output = {**output, "external_action_results": action_results}
+                        shared_context["external_action_results"] = (
+                            shared_context.get("external_action_results", []) + action_results
+                        )[-32:]
                     execution = AgentExecution(
                         str(uuid4()), current, "SUCCEEDED", attempt, response.provider,
                         response.model, response.model_version, output, None,

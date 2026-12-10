@@ -98,3 +98,8 @@ The webhook module now verifies Shopify and WooCommerce HMAC-SHA256 signatures a
 Commerce writes now require an authority loader to return explicit persisted consent, effective provider write scope, verified credentials, and the provider-specific token mode. Shopify requires the effective `write_orders` scope and an offline token; WooCommerce requires an independently verified read/write credential scope. A missing condition records `COMMERCE_WRITE_BLOCKED` with `write_execution: NOT_AUTHORIZED` and exact reason codes.
 
 Before creating an order, the executor independently reads the provider's current item price and compares the quantity-adjusted total and currency with the buyer-authorized offer. After creation, it performs an independent order read-back and compares the actual order total and currency. A mismatch or unavailable read-back blocks MESA's acceptance and leaves an explicit reconciliation state. This does not claim that a provider order can be rolled back after an external write.
+
+
+## Runtime external-action boundary
+
+The normal agent runtime accepts a host-supplied external-action executor. Agents may request bounded external actions in their structured output; the host executes them only through that injected executor, appends returned observations to subsequent agent context, and records failures as `UNKNOWN_OR_BLOCKED`. If no executor is configured, a requested external action blocks the run. The MCP runtime still independently enforces persisted server/tool/principal/scope grants; IoTActuator still independently checks paid operation, active buyer authorization, idempotency and signed physical RETURN. This hook does not itself configure a production executor or grant new permissions.

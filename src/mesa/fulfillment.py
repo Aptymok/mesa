@@ -47,6 +47,19 @@ class FulfillmentExecutor:
         self.dynamodb = dynamodb
         self.table_name = table_name
 
+    def execute_commerce(self, *, operation_id: str, authorization_id: str,
+                         actor: Actor, commerce_executor: Any,
+                         provider_adapter: Any, source_reference: str) -> dict[str, str]:
+        """Run the existing commerce bridge through the normal paid/authorized fulfillment gate."""
+        from mesa.commerce_writes import GuardedCommerceFulfillmentAdapter
+        adapter = GuardedCommerceFulfillmentAdapter(
+            executor=commerce_executor, provider_adapter=provider_adapter,
+            operation_id=operation_id, authorization_id=authorization_id,
+            source_reference=source_reference,
+        )
+        return self.execute(operation_id=operation_id, authorization_id=authorization_id,
+                            actor=actor, adapter=adapter)
+
     def execute(self, *, operation_id: str, authorization_id: str,
                 actor: Actor, adapter: FulfillmentAdapter) -> dict[str, str]:
         if not actor.has_role("fulfillment_executor"):
