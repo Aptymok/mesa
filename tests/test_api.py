@@ -128,7 +128,7 @@ class CatalogDynamo:
             "record_key": {"S": "STORE#connector-1"},
             "secret_reference": {"S": "secretsmanager:mesa/merchants/merchant-1/store-connection"},
             "status": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
-            "scopes_json": {"S": "[\\"catalog.read\\"]"},
+            "scopes_json": {"S": '["catalog.read"]'},
         }]}
 
 
