@@ -110,11 +110,9 @@ class MesaStack(Stack):
                 scopes=[cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
                 callback_urls=[
                     "https://aptymok.github.io/mesa/",
-                    "https://mesa-jmarin-1113.vercel.app/",
                 ],
                 logout_urls=[
                     "https://aptymok.github.io/mesa/",
-                    "https://mesa-jmarin-1113.vercel.app/",
                 ],
             ),
             supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
@@ -261,7 +259,6 @@ class MesaStack(Stack):
             default_cors_preflight_options=apigateway.CorsOptions(
                 allow_origins=[
                     "https://aptymok.github.io",
-                    "https://mesa-jmarin-1113.vercel.app",
                 ],
                 allow_methods=apigateway.Cors.ALL_METHODS,
                 allow_headers=["Accept", "Authorization", "Content-Type"],
