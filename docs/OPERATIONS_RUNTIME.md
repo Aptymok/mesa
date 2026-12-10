@@ -103,3 +103,16 @@ Before creating an order, the executor independently reads the provider's curren
 ## Runtime external-action boundary
 
 The normal agent runtime accepts a host-supplied external-action executor. Agents may request bounded external actions in their structured output; the host executes them only through that injected executor, appends returned observations to subsequent agent context, and records failures as `UNKNOWN_OR_BLOCKED`. If no executor is configured, a requested external action blocks the run. The MCP runtime still independently enforces persisted server/tool/principal/scope grants; IoTActuator still independently checks paid operation, active buyer authorization, idempotency and signed physical RETURN. This hook does not itself configure a production executor or grant new permissions.
+
+
+## Installable commerce integration packages
+
+- `integrations/woocommerce/mesa-evidence` is a WordPress plugin package exposing a read-only WooCommerce order evidence endpoint. It does not create or modify orders and has not been exercised against a live store.
+- `integrations/shopify` documents the merchant OAuth scope, offline-token, webhook-signature, idempotency and read-back contract. It is not yet a complete distributable Shopify app; installation and live app/webhook validation are not implemented.
+- These packages do not grant MESA write authority. Merchant consent and effective provider scopes remain independently required.
+
+## Commerce webhook and payment recovery services
+
+`CommerceWebhookProcessor` provides a service boundary for per-merchant secret resolution, exact-byte HMAC verification, durable delivery receipts, merchant/operation ownership checks, and independent order read-back. It must be called by a provider-specific HTTP route with a trusted merchant-to-secret/adapter resolver. Those public routes and production resolver are not yet connected to API Gateway.
+
+`PeyPaymentReconciler` reads persisted QR or bank-account transaction observations, matches merchant/operation references and expected amount/currency, performs individual transaction GET read-back, and writes a payment evidence record plus Passport event. It is a callable service, not yet scheduled or invoked by the production API/monitor. A production caller must supply targets reconstructed from persisted payment intents and must run the existing payment-state transition gate; a reconciliation record alone is not proof that the operation state was transitioned.
