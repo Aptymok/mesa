@@ -89,7 +89,8 @@ jobs:
           npm install --global aws-cdk
 
       - name: Synthesize infrastructure
-        run: python infra/app.py
+        run: python app.py
+        working-directory: infra
         env:
           AWS_DEFAULT_REGION: ${{ inputs.aws_region }}
 
