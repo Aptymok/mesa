@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -195,12 +195,10 @@ class PeyClient:
             qr_image_base64=qr_image if isinstance(qr_image, str) else None,
         )
 
-    def get_transaction(self, transaction_id: str) -> PeyTransaction:
-        if not transaction_id.strip():
-            raise ValueError("transaction_id is required.")
-        payload = self._request("GET", f"/transaction/{quote(transaction_id, safe='')}")
+    @staticmethod
+    def _parse_transaction(payload: Mapping[str, Any]) -> PeyTransaction:
         try:
-            result = PeyTransaction(
+            return PeyTransaction(
                 transaction_id=str(payload["id"]),
                 status=str(payload["status"]),
                 amount=Decimal(str(payload["amount"])),
@@ -213,4 +211,71 @@ class PeyClient:
             )
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise PeyApiError("Pey transaction response omitted or invalidated required fields.") from exc
-        return result
+
+    def get_transaction(self, transaction_id: str) -> PeyTransaction:
+        if not transaction_id.strip():
+            raise ValueError("transaction_id is required.")
+        payload = self._request("GET", f"/transaction/{quote(transaction_id, safe='')}")
+        return self._parse_transaction(payload)
+
+    def list_bank_account_transactions(
+        self, bank_account_id: str, *, next_token: str | None = None,
+    ) -> tuple[tuple[PeyTransaction, ...], str | None]:
+        """Read one page (up to 80 items) of paid transactions for a registered bank account."""
+        if not bank_account_id.strip():
+            raise ValueError("bank_account_id is required.")
+        query = {"nextToken": next_token} if next_token else {}
+        suffix = "?" + urlencode(query) if query else ""
+        payload = self._request("GET", f"/transaction/bank-account/{quote(bank_account_id, safe='')}{suffix}")
+        items = payload.get("items")
+        if not isinstance(items, list) or len(items) > 80:
+            raise PeyApiError("Pey bank-account transaction response has an invalid items collection.")
+        transactions = tuple(self._parse_transaction(item) for item in items if isinstance(item, dict))
+        if len(transactions) != len(items):
+            raise PeyApiError("Pey bank-account transaction response contains a malformed item.")
+        token = payload.get("nextToken")
+        if token is not None and not isinstance(token, str):
+            raise PeyApiError("Pey bank-account transaction nextToken is invalid.")
+        return transactions, token
+
+    def list_qr_transactions(
+        self, qr_id: str, *, next_token: str | None = None,
+    ) -> tuple[tuple[PeyTransaction, ...], str | None]:
+        """Read one page (up to 20 items) of transactions for a QR created by this API key."""
+        if not qr_id.strip():
+            raise ValueError("qr_id is required.")
+        query = {"nextToken": next_token} if next_token else {}
+        suffix = "?" + urlencode(query) if query else ""
+        payload = self._request("GET", f"/transaction/codi/qr/{quote(qr_id, safe='')}{suffix}")
+        items = payload.get("items")
+        if not isinstance(items, list) or len(items) > 20:
+            raise PeyApiError("Pey QR transaction response has an invalid items collection.")
+        transactions = tuple(self._parse_transaction(item) for item in items if isinstance(item, dict))
+        if len(transactions) != len(items):
+            raise PeyApiError("Pey QR transaction response contains a malformed item.")
+        token = payload.get("nextToken")
+        if token is not None and not isinstance(token, str):
+            raise PeyApiError("Pey QR transaction nextToken is invalid.")
+        return transactions, token
+
+    def iter_bank_account_transactions(
+        self, bank_account_id: str, *, max_pages: int = 10,
+    ):
+        if not 1 <= max_pages <= 100:
+            raise ValueError("max_pages must be between 1 and 100.")
+        token = None
+        for _ in range(max_pages):
+            items, token = self.list_bank_account_transactions(bank_account_id, next_token=token)
+            yield from items
+            if not token:
+                return
+
+    def iter_qr_transactions(self, qr_id: str, *, max_pages: int = 10):
+        if not 1 <= max_pages <= 100:
+            raise ValueError("max_pages must be between 1 and 100.")
+        token = None
+        for _ in range(max_pages):
+            items, token = self.list_qr_transactions(qr_id, next_token=token)
+            yield from items
+            if not token:
+                return

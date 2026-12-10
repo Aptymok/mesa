@@ -81,3 +81,8 @@ The commerce adapters expose provider-side idempotency lookup for reconciliation
 GitHub Actions runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. The synchronous API Lambda is configured for 25 seconds; model calls are bounded to 6 seconds and the HTTP agent-run paths are capped at two handoffs and one attempt to fit the API integration window. This validates the repository contract in GitHub-hosted CI. It does not mean the CDK stack has been deployed, that AWS resources exist, that a model provider has been called, that MCP is connected, or that a real CoDi payment or merchant fulfillment has occurred.
 
 No new MESA deployment is authorized by these code changes.
+
+
+## Pey payment reconciliation client
+
+The Pey client implements the documented paginated read endpoints for paid transactions by merchant bank account (up to 80 records per page) and by CoDi QR (up to 20 records per page). Iterators have a bounded page limit and expose only provider-read transaction records. These methods support recovery research when a webhook was not received; they do not, by themselves, associate a transaction with an operation or advance payment state. The caller must match persisted QR/account/metadata and amount, currency, merchant, and transaction identity, then perform an individual GET transaction read-back before accepting payment. The current API does not yet schedule or invoke this reconciliation automatically.
