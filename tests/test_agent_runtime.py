@@ -193,11 +193,11 @@ def test_only_fulfillment_and_exception_agents_can_request_iot_actuation():
 
 def test_agent_runtime_executes_host_authorized_external_actions_and_injects_return_into_context():
     gateway = SequenceGateway([
-        response({"summary": "Call the authorized tool", "findings": [],
-                  "next_agent_id": "evidence_auditor", "blockers": [],
-                  "requested_external_actions": [{"kind": "mcp", "tool_name": "lookup"}]}),
-        response({"summary": "Audit returned evidence", "findings": [],
-                  "next_agent_id": None, "blockers": []}),
+        {"summary": "Call the authorized tool", "findings": [],
+         "next_agent_id": "evidence_auditor", "blockers": [],
+         "requested_external_actions": [{"kind": "mcp", "tool_name": "lookup"}]},
+        {"summary": "Audit returned evidence", "findings": [],
+         "next_agent_id": None, "blockers": []},
     ])
     observed_contexts = []
     class RecordingGateway:
@@ -218,10 +218,10 @@ def test_agent_runtime_executes_host_authorized_external_actions_and_injects_ret
 
 
 def test_agent_runtime_fails_closed_when_external_action_executor_is_absent():
-    gateway = SequenceGateway([response({
+    gateway = SequenceGateway([{
         "summary": "Need tool", "findings": [], "next_agent_id": None, "blockers": [],
         "requested_external_actions": [{"kind": "mcp"}],
-    })])
+    }])
     run = AgentRuntime(max_handoffs=0, max_attempts=1).run(
         gateway=gateway, task="inspect", initial_agent="coordinator")
     assert run.status == "BLOCKED"
