@@ -127,11 +127,106 @@ def mark_expired_searches(
     return {"marked_expired": marked, "skipped_stale": skipped}
 
 
-def handler(event: dict[str, Any], context: Any) -> dict[str, int]:
-    """EventBridge entry point; only the scheduled rule can invoke this Lambda."""
+def reconcile_pending_pey_payments(*, client: Any, secrets_client: Any, table_name: str,
+                                    max_operations: int = 250) -> dict[str, Any]:
+    """Rebuild bounded payment targets from persisted operation intents and use the existing payment authority."""
+    import json
+    from decimal import Decimal
+    from mesa.pey_client import PeyClient
+    from mesa.pey_reconciliation import PeyPaymentReconciler, PeyReconciliationTarget
+    from mesa.payments import NormalizedPayment, record_verified_payment
+    from mesa.contracts import Actor, EpistemicStatus
+    from mesa.operation_state import transition_operation_state
+    from mesa.passport_events import append_operation_event
+
+    targets = []
+    last_key = None
+    while len(targets) < max_operations:
+        request = {
+            "TableName": table_name, "Limit": min(100, max_operations - len(targets)),
+            "FilterExpression": "#record = :state AND payment_status = :pending AND attribute_exists(expected_amount)",
+            "ExpressionAttributeNames": {"#record": "record_key"},
+            "ExpressionAttributeValues": {":state": {"S": "STATE"}, ":pending": {"S": "PENDING"}},
+        }
+        if last_key:
+            request["ExclusiveStartKey"] = last_key
+        page = client.scan(**request)
+        for item in page.get("Items", []):
+            operation_id = item.get("operation_id", {}).get("S", "")
+            merchant_id = item.get("merchant_id", {}).get("S", "")
+            amount = item.get("expected_amount", {}).get("S", "")
+            currency = item.get("expected_currency", {}).get("S", "")
+            qr_id = item.get("expected_qr_id", {}).get("S", "")
+            bank_account_id = item.get("merchant_bank_account_id", {}).get("S", "")
+            if operation_id and merchant_id and amount and currency and (qr_id or bank_account_id):
+                targets.append(PeyReconciliationTarget(
+                    operation_id=operation_id, merchant_id=merchant_id,
+                    qr_id=qr_id or None, expected_amount=amount, currency=currency,
+                    bank_account_id=bank_account_id or None))
+        last_key = page.get("LastEvaluatedKey")
+        if not last_key:
+            break
+
+    def client_loader(merchant_id: str) -> PeyClient:
+        secret = secrets_client.get_secret_value(
+            SecretId=f"mesa/merchants/{merchant_id}/pey/primary")
+        credentials = json.loads(secret.get("SecretString") or "{}")
+        api_key = credentials.get("api_key") or credentials.get("access_token")
+        if not isinstance(api_key, str) or not api_key:
+            raise RuntimeError("Persisted merchant Pey credential is missing.")
+        return PeyClient(api_key)
+
+    def append_event(**entry: Any) -> Any:
+        return append_operation_event(dynamodb=client, table_name=table_name, **entry)
+
+    def payment_recorder(target: Any, observed: Any) -> str:
+        if observed.date_paid is None:
+            raise RuntimeError("Pey read-back omitted provider payment timestamp.")
+        if target.bank_account_id and observed.raw.get("bankAccountId") != target.bank_account_id:
+            raise RuntimeError("Pey read-back bank account does not match the persisted merchant destination.")
+        payment = NormalizedPayment(
+            transaction_id=observed.transaction_id, operation_id=target.operation_id,
+            merchant_id=target.merchant_id, qr_id=target.qr_id or "",
+            bank_account_id=target.bank_account_id or "",
+            amount=Decimal(target.expected_amount), currency=observed.currency.upper(),
+            status=observed.status.upper(), payment_method=observed.payment_method.upper(),
+            observed_at=datetime.fromtimestamp(observed.date_paid, tz=timezone.utc),
+            source_event_id=observed.transaction_id, epistemic_status=EpistemicStatus.OBSERVED,
+        )
+        result = record_verified_payment(client=client, table_name=table_name, payment=payment)
+        if result.classification == "PAYMENT_ACCEPTED":
+            provider_actor = Actor(
+                actor_id="pey:reconciliation", role="payment_provider",
+                verified_at=datetime.now(timezone.utc), contact_reference="pey:individual-transaction-readback",
+                identity_provider="provider:pey", roles=frozenset({"payment_provider"}),
+            )
+            transition_operation_state(
+                client=client, table_name=table_name, operation_id=target.operation_id,
+                actor=provider_actor, target_state="PAID",
+                evidence={"transaction_id": observed.transaction_id},
+            )
+            return "PAYMENT_ACCEPTED"
+        if result.classification == "DUPLICATE_ACCEPTED":
+            return "DUPLICATE_ACCEPTED"
+        return result.classification
+
+    reconciler = PeyPaymentReconciler(
+        dynamodb=client, table_name=table_name, client_loader=client_loader,
+        append_event=append_event, payment_recorder=payment_recorder,
+    )
+    result = reconciler.reconcile(targets=targets, max_pages=10)
+    return {"targets_considered": len(targets), **result}
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    """EventBridge entry point for deadline monitoring and verified Pey payment recovery."""
     import boto3
     import os
 
     table_name = os.environ["MESA_EVENTS_TABLE"]
     client = boto3.client("dynamodb")
-    return mark_expired_searches(client=client, table_name=table_name)
+    secrets_client = boto3.client("secretsmanager")
+    deadlines = mark_expired_searches(client=client, table_name=table_name)
+    payments = reconcile_pending_pey_payments(
+        client=client, secrets_client=secrets_client, table_name=table_name)
+    return {**deadlines, "pey_reconciliation": payments}

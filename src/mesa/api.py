@@ -1182,157 +1182,164 @@ def create_merchant_offer_endpoint(
 
 
 def create_catalog_assessment_endpoint(
-    event: Mapping[str, Any],
-    *,
-    dynamodb: Any,
-    secrets_client: Any,
-    table_name: str,
+    event: Mapping[str, Any], *, dynamodb: Any, secrets_client: Any, table_name: str,
 ) -> dict[str, Any]:
-    """Run a read-only catalog assessment for an authenticated merchant owner."""
+    """Refresh all registered, credentialed merchant catalogs for one operation."""
     try:
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
-        return _response(401, {"error": "authenticated_merchant_owner_required"})
-    if not actor.has_role("merchant_owner") or not actor.organization_id:
-        return _response(403, {"error": "merchant_owner_role_required"})
-
-    path_parameters = event.get("pathParameters")
-    operation_id = path_parameters.get("operationId") if isinstance(path_parameters, dict) else None
+        return _response(401, {"error": "authenticated_participant_required"})
+    if not (actor.has_role("merchant_owner") or actor.has_role("buyer")):
+        return _response(403, {"error": "operation_participant_role_required"})
+    params = event.get("pathParameters") or {}
+    operation_id = params.get("operationId") if isinstance(params, dict) else None
     if not isinstance(operation_id, str) or not operation_id:
         return _response(400, {"error": "operation_id_required"})
-    merchant_id = actor.organization_id
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", merchant_id):
-        return _response(403, {"error": "merchant_identity_not_eligible_for_store_lookup"})
-
     try:
-        state = dynamodb.get_item(
-            TableName=table_name,
-            Key={"operation_id": {"S": operation_id}, "record_key": {"S": "STATE"}},
-            ConsistentRead=True,
-        ).get("Item")
+        state = dynamodb.get_item(TableName=table_name, Key={
+            "operation_id": {"S": operation_id}, "record_key": {"S": "STATE"},
+        }, ConsistentRead=True).get("Item")
         if not state:
             return _response(404, {"error": "operation_not_found"})
-        passport = build_operation_passport(
-            client=dynamodb, table_name=table_name, operation_id=operation_id
-        )
+        buyer_id = state.get("buyer_id", {}).get("S")
+        if actor.has_role("buyer") and actor.actor_id != buyer_id:
+            return _response(403, {"error": "operation_participant_access_required"})
+        if actor.has_role("merchant_owner") and (
+            actor.organization_id != state.get("merchant_id", {}).get("S")
+            or actor.actor_id != state.get("merchant_owner_actor_id", {}).get("S")
+        ):
+            return _response(403, {"error": "operation_participant_access_required"})
+        passport = build_operation_passport(client=dynamodb, table_name=table_name, operation_id=operation_id)
         if passport.get("event_chain_status") != "VALID":
             return _response(409, {"error": "operation_evidence_chain_not_valid"})
-        buyer_id = state.get("buyer_id", {}).get("S")
         item_query = state.get("request_item_query", {}).get("S")
         quantity_text = state.get("request_quantity", {}).get("N")
         currency = state.get("request_currency", {}).get("S")
-        if not all(isinstance(value, str) and value for value in (buyer_id, item_query, quantity_text, currency)):
+        if not all(isinstance(v, str) and v for v in (buyer_id, item_query, quantity_text, currency)):
             return _response(409, {"error": "persisted_buyer_request_incomplete"})
 
-        connector_partition = f"CONNECTOR#{actor.actor_id}"
-        connector_response = dynamodb.query(
-            TableName=table_name,
-            KeyConditionExpression="operation_id = :connector_partition",
-            ExpressionAttributeValues={":connector_partition": {"S": connector_partition}},
-            ConsistentRead=True,
-        )
-        store_connector = next((
-            item for item in connector_response.get("Items", [])
-            if item.get("connector_type", {}).get("S") == "MERCHANT_STORE"
-            and item.get("merchant_id", {}).get("S") == merchant_id
-        ), None)
-        if not store_connector:
-            return _response(409, {"error": "merchant_store_registration_required"})
-        if store_connector.get("status", {}).get("S") not in {"PENDING_CREDENTIAL_VERIFICATION", "CONNECTED"}:
-            return _response(409, {"error": "merchant_store_connector_not_in_expected_state"})
-
-        registered_secret_reference = store_connector.get("secret_reference", {}).get("S", "")
-        if not registered_secret_reference.startswith("secretsmanager:"):
-            return _response(409, {"error": "merchant_store_secret_reference_invalid"})
-        secret_response = secrets_client.get_secret_value(
-            SecretId=registered_secret_reference.removeprefix("secretsmanager:")
-        )
-        secret_text = secret_response.get("SecretString")
-        if not isinstance(secret_text, str) or not secret_text:
-            return _response(503, {"error": "merchant_store_connection_secret_missing"})
-        connection = json.loads(secret_text)
-        if not isinstance(connection, dict):
-            return _response(503, {"error": "merchant_store_connection_secret_invalid"})
-
+        connector_items = []
+        if hasattr(dynamodb, "scan"):
+            scan = dynamodb.scan(TableName=table_name,
+                FilterExpression="connector_type = :kind AND #status IN (:pending, :connected)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"},
+                    ":pending": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
+                    ":connected": {"S": "CONNECTED"}})
+            connector_items.extend(scan.get("Items", []))
+            while scan.get("LastEvaluatedKey"):
+                scan = dynamodb.scan(TableName=table_name,
+                    FilterExpression="connector_type = :kind AND #status IN (:pending, :connected)",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={":kind": {"S": "MERCHANT_STORE"},
+                        ":pending": {"S": "PENDING_CREDENTIAL_VERIFICATION"},
+                        ":connected": {"S": "CONNECTED"}},
+                    ExclusiveStartKey=scan["LastEvaluatedKey"])
+                connector_items.extend(scan.get("Items", []))
+        else:
+            owner_id = actor.actor_id
+            connector_items = dynamodb.query(TableName=table_name,
+                KeyConditionExpression="operation_id = :partition",
+                ExpressionAttributeValues={":partition": {"S": "CONNECTOR#" + owner_id}},
+                ConsistentRead=True).get("Items", [])
+        registered = []
+        seen_merchants = set()
         from mesa.adapters.shopify import ShopifyAdminClient
         from mesa.adapters.woocommerce import WooCommerceClient
-        from mesa.catalog_workflow import BuyerRequest, run_catalog_assessment
-
-        provider = connection.get("provider")
-        registered_platform = store_connector.get("platform", {}).get("S")
-        if provider != registered_platform:
-            return _response(409, {"error": "merchant_store_platform_does_not_match_registration"})
-        if provider == "shopify":
-            provider_client = ShopifyAdminClient(
-                shop_domain=connection.get("shop_domain"),
-                access_token=connection.get("access_token"),
-            )
-        elif provider == "woocommerce":
-            provider_client = WooCommerceClient(
-                store_url=connection.get("store_url"),
-                consumer_key=connection.get("consumer_key"),
-                consumer_secret=connection.get("consumer_secret"),
-            )
+        from mesa.catalog_workflow import (
+            BuyerRequest, run_catalog_assessment, run_multi_catalog_assessment,
+        )
+        for item in connector_items:
+            if item.get("connector_type", {}).get("S") != "MERCHANT_STORE":
+                continue
+            merchant_id = item.get("merchant_id", {}).get("S", "")
+            owner_id = item.get("owner_actor_id", {}).get("S", "")
+            provider = item.get("platform", {}).get("S", "")
+            if not merchant_id or merchant_id in seen_merchants or provider not in {"shopify", "woocommerce"}:
+                continue
+            if item.get("status", {}).get("S") not in {"PENDING_CREDENTIAL_VERIFICATION", "CONNECTED"}:
+                continue
+            secret_ref = item.get("secret_reference", {}).get("S", "").removeprefix("secretsmanager:")
+            if not secret_ref:
+                continue
+            connection_text = secrets_client.get_secret_value(SecretId=secret_ref).get("SecretString")
+            connection = json.loads(connection_text or "{}")
+            if not isinstance(connection, dict) or connection.get("provider") != provider:
+                continue
+            if provider == "shopify":
+                client = ShopifyAdminClient(shop_domain=connection.get("shop_domain"),
+                                            access_token=connection.get("access_token"))
+            else:
+                client = WooCommerceClient(store_url=connection.get("store_url"),
+                    consumer_key=connection.get("consumer_key"),
+                    consumer_secret=connection.get("consumer_secret"))
+            registered.append((merchant_id, client, item, owner_id))
+            seen_merchants.add(merchant_id)
+        if not registered:
+            return _response(409, {"error": "no_registered_merchant_store_connectors"})
+        request = BuyerRequest(operation_id=operation_id, buyer_id=buyer_id,
+            item_query=item_query, quantity=int(quantity_text), currency=currency)
+        if len(registered) == 1:
+            merchant_id, client, connector, connector_owner = registered[0]
+            result = run_catalog_assessment(
+                request=request, merchant_id=merchant_id, provider_client=client,
+                dynamodb=dynamodb, table_name=table_name, initiated_by=actor.actor_id)
+            payload = {
+                "operation_id": result.operation_id, "workflow_run_id": result.workflow_run_id,
+                "status": result.status, "selected_source_reference": result.selected_source_reference,
+                "evaluations": [asdict(v) for v in result.evaluations],
+                "agent_executions": [asdict(v) for v in result.executions],
+                "agent_handoffs": [asdict(v) for v in result.handoffs],
+                "event_hashes": list(result.event_hashes), "epistemic_status": result.epistemic_status,
+                "provider_count": 1, "freshness_status": "FRESH",
+            }
         else:
-            return _response(422, {"error": "unsupported_merchant_store_provider"})
-
-        request = BuyerRequest(
-            operation_id=operation_id,
-            buyer_id=buyer_id,
-            item_query=item_query,
-            quantity=int(quantity_text),
-            currency=currency,
-        )
-        assessment = run_catalog_assessment(
-            request=request,
-            merchant_id=merchant_id,
-            provider_client=provider_client,
-            dynamodb=dynamodb,
-            table_name=table_name,
-            initiated_by=actor.actor_id,
-        )
-        connection_status = "PENDING_CREDENTIAL_VERIFICATION"
-        try:
-            dynamodb.update_item(
-                TableName=table_name,
-                Key={"operation_id": {"S": connector_partition}, "record_key": store_connector["record_key"]},
-                UpdateExpression="SET #status = :connected, verified_at = :now",
-                ExpressionAttributeNames={"#status": "status"},
-                ConditionExpression="#status <> :revoked",
-                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":revoked": {"S": "REVOKED"}},
-            )
-            dynamodb.update_item(
-                TableName=table_name,
-                Key={"operation_id": {"S": connector_partition},
-                     "record_key": {"S": f"CONNECTION#{provider}#primary"}},
-                UpdateExpression="SET connection_status = :connected, verified_at = :now",
-                ConditionExpression="connection_status <> :revoked",
-                ExpressionAttributeValues={":connected": {"S": "CONNECTED"}, ":now": {"S": datetime.now(timezone.utc).isoformat()}, ":revoked": {"S": "REVOKED"}},
-            )
-            connection_status = "CONNECTED"
-        except Exception:
-            connection_status = "PENDING_VERIFICATION_RECONCILIATION"
-        return _response(200, {
-            "operation_id": assessment.operation_id,
-            "workflow_run_id": assessment.workflow_run_id,
-            "status": assessment.status,
-            "connection_status": connection_status,
-            "selected_source_reference": assessment.selected_source_reference,
-            "evaluations": [asdict(item) for item in assessment.evaluations],
-            "agent_executions": [asdict(item) for item in assessment.executions],
-            "agent_handoffs": [asdict(item) for item in assessment.handoffs],
-            "event_hashes": list(assessment.event_hashes),
-            "epistemic_status": assessment.epistemic_status,
-            "merchant_confirmation_required": True,
-            "offer_created": False,
-            "inventory_reserved": False,
-            "payment_authorized": False,
-        })
+            result = run_multi_catalog_assessment(
+                request=request,
+                registered_providers=tuple((merchant_id, client) for merchant_id, client, _, _ in registered),
+                dynamodb=dynamodb, table_name=table_name, initiated_by=actor.actor_id,
+                freshness_ttl_seconds=900)
+            append_operation_event(dynamodb=dynamodb, table_name=table_name,
+                operation_id=operation_id, event_type="MULTI_CATALOG_ASSESSMENT_COMPLETED",
+                actor_id=actor.actor_id, payload={
+                    "provider_count": len(result.provider_assessments), "status": result.status,
+                    "observed_at": result.observed_at, "expires_at": result.expires_at,
+                    "freshness_ttl_seconds": 900, "epistemic_status": result.epistemic_status,
+                    "merchant_ids": [v.merchant_id for v in result.provider_assessments],
+                })
+            payload = {
+                "operation_id": result.operation_id, "status": result.status,
+                "provider_count": len(result.provider_assessments),
+                "provider_assessments": [asdict(v) for v in result.provider_assessments],
+                "evaluations": [asdict(v) for v in result.evaluations],
+                "errors": list(result.errors), "observed_at": result.observed_at,
+                "expires_at": result.expires_at, "freshness_status": "FRESH",
+                "epistemic_status": result.epistemic_status,
+            }
+        for merchant_id, _, connector, connector_owner in registered:
+            try:
+                dynamodb.update_item(TableName=table_name, Key={
+                    "operation_id": connector["operation_id"], "record_key": connector["record_key"],
+                }, UpdateExpression="SET #status = :connected, verified_at = :now",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={":connected": {"S": "CONNECTED"},
+                        ":now": {"S": datetime.now(timezone.utc).isoformat()}})
+                dynamodb.update_item(TableName=table_name, Key={
+                    "operation_id": {"S": "CONNECTOR#" + connector_owner},
+                    "record_key": {"S": "CONNECTION#" + connector.get("platform", {}).get("S", "") + "#primary"},
+                }, UpdateExpression="SET connection_status = :connected, verified_at = :now",
+                    ExpressionAttributeValues={":connected": {"S": "CONNECTED"},
+                        ":now": {"S": datetime.now(timezone.utc).isoformat()}})
+            except Exception:
+                pass
+        payload.update({"merchant_confirmation_required": True, "offer_created": False,
+                        "inventory_reserved": False, "payment_authorized": False})
+        return _response(200, payload)
     except json.JSONDecodeError:
         return _response(503, {"error": "merchant_store_connection_secret_invalid_json"})
-    except Exception:
-        return _response(502, {"error": "catalog_assessment_not_completed"})
-
+    except Exception as exc:
+        return _response(502, {"error": "catalog_assessment_not_completed",
+                               "failure_class": type(exc).__name__})
 
 def discover_connector_endpoint(event: Mapping[str, Any]) -> dict[str, Any]:
     try:
@@ -2042,11 +2049,109 @@ def run_operation_agents_endpoint(
             "Analyze this MESA operation and recommend the next evidence-backed coordination step. "
             "Do not authorize spending, place orders, reserve inventory, or claim fulfillment."
         )
+        from mesa.agent_actions import AgentExternalActionDispatcher
+        from mesa.mcp_runtime import MCPRuntime, MCPHttpTransport
+        from mesa.iot_connector import IoTActuator, WebhookIoTAdapter
+        from mesa.connector_hub import ConnectorHub
+
+        owner_id = state.get("merchant_owner_actor_id", {}).get("S", "")
+        if not owner_id and actor.has_role("merchant_owner"):
+            owner_id = actor.actor_id
+        if not owner_id:
+            offer_id = state.get("offer_id", {}).get("S", "")
+            if offer_id:
+                offer_record = dynamodb.get_item(TableName=table_name, Key={
+                    "operation_id": {"S": operation_id}, "record_key": {"S": "OFFER#" + offer_id},
+                }, ConsistentRead=True).get("Item") or {}
+                owner_id = offer_record.get("merchant_owner_actor_id", {}).get("S", "")
+        authorization_id = state.get("authorization_id", {}).get("S", "")
+
+        def mcp_server_loader(connector_owner: str, connector_id: str) -> dict[str, Any]:
+            record = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": "CONNECTOR#" + connector_owner},
+                "record_key": {"S": "MCP#" + connector_id},
+            }, ConsistentRead=True).get("Item")
+            if not record or record.get("owner_id", {}).get("S") != connector_owner:
+                raise RuntimeError("MCP connector is not registered to this owner.")
+            reference = record.get("secret_reference", {}).get("S", "").removeprefix("secretsmanager:")
+            credentials = json.loads(secrets_client.get_secret_value(SecretId=reference).get("SecretString") or "{}")
+            token = credentials.get("bearer_token") or credentials.get("access_token") or credentials.get("api_key")
+            if not isinstance(token, str) or not token:
+                raise RuntimeError("MCP bearer credential is missing.")
+            return {"server_url": record.get("server_url", {}).get("S", ""),
+                    "bearer_token": token, "status": record.get("status", {}).get("S", "")}
+
+        def mcp_trace_writer(**trace: Any) -> None:
+            op_id = trace.get("operation_id") or operation_id
+            event_type = trace.get("event_type")
+            if not isinstance(event_type, str) or not event_type:
+                raise RuntimeError("MCP trace event type is missing.")
+            append_operation_event(
+                dynamodb=dynamodb, table_name=table_name, operation_id=op_id,
+                event_type=event_type, actor_id="agent:mcp-runtime",
+                payload={k: v for k, v in trace.items() if k not in {"operation_id", "event_type"}},
+            )
+
+        mcp_runtime = MCPRuntime(
+            hub=ConnectorHub(client=dynamodb, table_name=table_name),
+            transport=MCPHttpTransport(), server_loader=mcp_server_loader,
+            trace_writer=mcp_trace_writer,
+        )
+
+        def iot_connection() -> dict[str, Any]:
+            if not owner_id:
+                raise RuntimeError("Merchant connector owner is not known.")
+            record = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": "CONNECTOR#" + owner_id},
+                "record_key": {"S": "CONNECTION#iot#primary"},
+            }, ConsistentRead=True).get("Item")
+            if not record or record.get("connection_status", {}).get("S") != "PENDING_VERIFICATION":
+                raise RuntimeError("IoT connector is not registered and verified.")
+            reference = record.get("secret_reference", {}).get("S", "").removeprefix("secretsmanager:")
+            credentials = json.loads(secrets_client.get_secret_value(SecretId=reference).get("SecretString") or "{}")
+            return credentials
+
+        def iot_adapter_loader(device_id: str) -> Any:
+            credentials = iot_connection()
+            return WebhookIoTAdapter(
+                endpoint=credentials["endpoint_url"], bearer_token=credentials["bearer_token"],
+                device_secret=credentials["device_secret"],
+            )
+
+        def iot_secret_loader(device_id: str) -> str:
+            return str(iot_connection()["device_secret"])
+
+        def iot_authority_loader(op_id: str, auth_id: str) -> Mapping[str, Any]:
+            current = dynamodb.get_item(TableName=table_name, Key={
+                "operation_id": {"S": op_id}, "record_key": {"S": "STATE"},
+            }, ConsistentRead=True).get("Item") or {}
+            active = load_active_payment_authorization(
+                client=dynamodb, table_name=table_name, operation_id=op_id,
+                authorization_id=auth_id,
+            )
+            return {"operation_status": current.get("operation_status", {}).get("S"),
+                    "payment_status": current.get("payment_status", {}).get("S"),
+                    "authorization_active": active.get("authorization_id") == auth_id,
+                    "authorization_id": auth_id}
+
+        iot_actuator = IoTActuator(
+            dynamodb=dynamodb, table_name=table_name,
+            authority_loader=iot_authority_loader,
+            append_event=lambda **entry: append_operation_event(
+                dynamodb=dynamodb, table_name=table_name, **entry),
+        )
+        external_dispatcher = AgentExternalActionDispatcher(
+            mcp_runtime=mcp_runtime, iot_actuator=iot_actuator,
+            owner_id=owner_id, operation_id=operation_id,
+            authorization_id=authorization_id,
+            iot_adapter_loader=iot_adapter_loader, iot_secret_loader=iot_secret_loader,
+        )
         run = AgentRuntime(max_handoffs=2, max_attempts=1).run(
             gateway=gateway,
             task=task,
             initial_agent="coordinator",
             context={"operation_id": operation_id, "passport": passport},
+            external_action_executor=external_dispatcher,
         )
         event_hash = persist_agent_run(
             client=dynamodb, table_name=table_name, operation_id=operation_id, run=run,

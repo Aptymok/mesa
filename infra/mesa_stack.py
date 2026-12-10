@@ -194,6 +194,14 @@ class MesaStack(Stack):
             environment={"MESA_EVENTS_TABLE": table.table_name},
         )
         table.grant_read_write_data(deadline_monitor)
+        deadline_monitor.add_to_role_policy(iam.PolicyStatement(
+            actions=["secretsmanager:GetSecretValue"],
+            resources=[Stack.of(self).format_arn(
+                service="secretsmanager", resource="secret",
+                resource_name="mesa/merchants/*/pey/primary",
+                arn_format=cdk.ArnFormat.COLON_RESOURCE_NAME,
+            )],
+        ))
         events.Rule(
             self,
             "MesaRedSearchDeadlineSchedule",

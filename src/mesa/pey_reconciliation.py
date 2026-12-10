@@ -21,9 +21,11 @@ class PeyReconciliationTarget:
 class PeyPaymentReconciler:
     def __init__(self, *, dynamodb: Any, table_name: str,
                  client_loader: Callable[[str], PeyClient],
-                 append_event: Callable[..., Any]):
+                 append_event: Callable[..., Any],
+                 payment_recorder: Callable[[PeyReconciliationTarget, PeyTransaction], Any] | None = None):
         self.db, self.table = dynamodb, table_name
         self.client_loader, self.append_event = client_loader, append_event
+        self.payment_recorder = payment_recorder
 
     @staticmethod
     def _operation_reference(transaction: PeyTransaction) -> str | None:
@@ -43,6 +45,9 @@ class PeyPaymentReconciler:
             return False
         if target.qr_id and transaction.payable_id == target.qr_id:
             return True
+        if not target.qr_id and target.bank_account_id:
+            return (transaction.payable_id == target.bank_account_id
+                    and self._operation_reference(transaction) == target.operation_id)
         return self._operation_reference(transaction) == target.operation_id
 
     def reconcile(self, *, targets: Iterable[PeyReconciliationTarget],
@@ -69,6 +74,24 @@ class PeyPaymentReconciler:
                         or observed.currency.upper() != target.currency.upper()
                         or observed.payable_id != candidate.payable_id):
                         raise RuntimeError("Pey individual transaction read-back did not match the candidate.")
+                    if self.payment_recorder is not None:
+                        classification = self.payment_recorder(target, observed)
+                        if classification not in {"PAYMENT_ACCEPTED", "DUPLICATE_ACCEPTED"}:
+                            ignored.append(observed.transaction_id)
+                            continue
+                        self.append_event(operation_id=target.operation_id,
+                            event_type="PEY_PAYMENT_RECOVERED_BY_RECONCILIATION",
+                            actor_id="provider:pey", payload={
+                                "merchant_id": target.merchant_id, "transaction_id": observed.transaction_id,
+                                "qr_id": target.qr_id, "bank_account_id": target.bank_account_id,
+                                "amount": str(observed.amount), "currency": observed.currency,
+                                "provider_status": observed.status,
+                                "source_reference": "pey:individual-transaction-readback",
+                                "payment_authority": "record_verified_payment+transition_operation_state",
+                                "epistemic_status": "OBSERVED",
+                            })
+                        accepted.append(observed.transaction_id)
+                        continue
                     key = f"PAYMENT#TX#{observed.transaction_id}"
                     existing = self.db.get_item(TableName=self.table, Key={
                         "operation_id": {"S": target.operation_id}, "record_key": {"S": key},

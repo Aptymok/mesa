@@ -145,6 +145,7 @@ def transition_operation_state(*, client: Any, table_name: str, operation_id: st
             or _s(payment, "classification") != "ACCEPTED"
             or _s(payment, "epistemic_status") != EpistemicStatus.OBSERVED.value
             or _s(payment, "qr_id") != _s(state, "expected_qr_id")
+            or _s(payment, "bank_account_id") != _s(state, "merchant_bank_account_id")
             or _s(payment, "amount") != _s(state, "expected_amount")
             or _s(payment, "currency").upper() != _s(state, "expected_currency").upper()
         ):

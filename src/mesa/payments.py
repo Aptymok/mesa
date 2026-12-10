@@ -64,12 +64,11 @@ def _validate_provider_observation(payment: NormalizedPayment) -> None:
         payment.transaction_id,
         payment.operation_id,
         payment.merchant_id,
-        payment.qr_id,
         payment.bank_account_id,
         payment.currency,
         payment.source_event_id,
     )
-    if any(not value.strip() for value in required):
+    if any(not value.strip() for value in required) or not (payment.qr_id.strip() or payment.bank_account_id.strip()):
         raise PaymentMismatch("Payment observation is missing a required identity field.")
     if not payment.amount.is_finite() or payment.amount <= Decimal("0"):
         raise PaymentMismatch("Payment amount must be positive.")
