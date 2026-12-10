@@ -40,3 +40,10 @@ jobs:
         run: python -m pip install -r infra/requirements.txt
       - name: Synthesize AWS infrastructure
         run: python infra/app.py
+      - name: Publish synthesized CloudFormation template for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesa-cloudformation-template
+          path: cdk.out/MesaStack.template.json
+          if-no-files-found: error
+          retention-days: 7
