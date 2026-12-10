@@ -93,9 +93,14 @@ jobs:
         env:
           AWS_DEFAULT_REGION: ${{ inputs.aws_region }}
 
-      - name: Bootstrap target environment
-        run: cdk bootstrap "aws://${AWS_ACCOUNT_ID}/${AWS_REGION}" --app "python app.py"
-        working-directory: infra
+      - name: Verify reviewed CDK bootstrap exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws cloudformation describe-stacks --stack-name CDKToolkit >/dev/null || {
+            echo "::error::CDK bootstrap is not present. Bootstrap must be prepared separately with a reviewed, least-privilege CloudFormation execution policy; this workflow will not create the default administrative bootstrap role."
+            exit 1
+          }
 
       - name: Deploy MESA stack
         run: cdk deploy MesaStack --app "python app.py" --require-approval never
