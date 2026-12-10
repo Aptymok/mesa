@@ -226,3 +226,22 @@ def test_agent_runtime_fails_closed_when_external_action_executor_is_absent():
         gateway=gateway, task="inspect", initial_agent="coordinator")
     assert run.status == "BLOCKED"
     assert "OUTPUT_REJECTED" in run.blockers[0]
+
+
+
+def test_agent_external_action_dispatcher_routes_mcp_and_rejects_iot_for_read_only_agent():
+    from mesa.agent_actions import AgentExternalActionDispatcher, AgentExternalActionError
+    class MCP:
+        def call_tool(self, **kwargs): return {"content": [{"text": "read"}]}
+    class IoT:
+        def dispatch(self, **kwargs): return {"status": "RETURN_OBSERVED"}
+    dispatcher = AgentExternalActionDispatcher(
+        mcp_runtime=MCP(), iot_actuator=IoT(), owner_id="owner", operation_id="op",
+        authorization_id="auth", iot_adapter_loader=lambda device: object(),
+        iot_secret_loader=lambda device: "secret")
+    result = dispatcher("catalog_researcher", {
+        "kind": "mcp", "connector_id": "conn", "tool_name": "lookup", "arguments": {"q": "x"}})
+    assert result["content"][0]["text"] == "read"
+    with pytest.raises(AgentExternalActionError, match="not permitted"):
+        dispatcher("catalog_researcher", {
+            "kind": "iot", "device_id": "relay", "action": "on", "payload": {}})

@@ -7,7 +7,7 @@ handoffs are persisted as hash-linked operation events.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Sequence
 from uuid import uuid4
@@ -208,7 +208,7 @@ def catalog_observation_freshness(observed_at: str, *, ttl_seconds: int = 900,
     return {
         "freshness_status": "FRESH" if fresh else "STALE",
         "observed_at": observed.astimezone(timezone.utc).isoformat(),
-        "expires_at": (observed.astimezone(timezone.utc) + __import__("datetime").timedelta(seconds=ttl_seconds)).isoformat(),
+        "expires_at": (observed.astimezone(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat(),
         "age_seconds": age,
         "refresh_required": not fresh,
     }
@@ -233,6 +233,8 @@ def run_multi_catalog_assessment(
     if len(set(merchant_ids)) != len(merchant_ids):
         raise AgentInputError("A merchant may appear only once in a multi-provider refresh.")
     assessments, errors, evaluations = [], [], []
+    if not 30 <= freshness_ttl_seconds <= 86400:
+        raise AgentInputError("Catalog observation TTL must be between 30 seconds and 24 hours.")
     refreshed_at = datetime.now(timezone.utc)
     for merchant_id, provider_client in registered_providers:
         try:
@@ -260,7 +262,7 @@ def run_multi_catalog_assessment(
         operation_id=request.operation_id, status=status,
         provider_assessments=tuple(assessments), evaluations=consolidated,
         errors=tuple(errors), observed_at=refreshed_at.isoformat(),
-        expires_at=(refreshed_at + __import__("datetime").timedelta(seconds=freshness_ttl_seconds)).isoformat(),
+        expires_at=(refreshed_at + timedelta(seconds=freshness_ttl_seconds)).isoformat(),
         epistemic_status="OBSERVED" if assessments else "UNKNOWN",
     )
 

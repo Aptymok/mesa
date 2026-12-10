@@ -87,3 +87,28 @@ def test_catalog_observation_freshness_expires_and_requests_refresh():
     assert recent["freshness_status"] == "FRESH"
     assert stale["freshness_status"] == "STALE"
     assert stale["refresh_required"] is True
+
+
+
+def test_multi_catalog_assessment_refreshes_each_registered_provider_and_consolidates(monkeypatch):
+    from mesa.catalog_workflow import (
+        BuyerRequest, CatalogAssessment, OfferEvaluation, run_multi_catalog_assessment,
+    )
+    calls = []
+    def fake_run_catalog_assessment(**kwargs):
+        calls.append(kwargs["merchant_id"])
+        amount = "90.00" if kwargs["merchant_id"] == "merchant-a" else "80.00"
+        return CatalogAssessment(
+            operation_id=kwargs["request"].operation_id, workflow_run_id=kwargs["merchant_id"],
+            status="COMPLETED", selected_source_reference=None,
+            evaluations=(OfferEvaluation(kwargs["merchant_id"], "item", amount, "MXN", 5,
+                "OWNER_CONFIRMATION_REQUIRED", "merchant confirmation"),),
+            executions=(), handoffs=(), event_hashes=("hash",))
+    monkeypatch.setattr("mesa.catalog_workflow.run_catalog_assessment", fake_run_catalog_assessment)
+    result = run_multi_catalog_assessment(
+        request=BuyerRequest("op", "buyer", "item", 1, "MXN"),
+        registered_providers=[("merchant-a", object()), ("merchant-b", object())],
+        dynamodb=object(), table_name="mesa")
+    assert calls == ["merchant-a", "merchant-b"]
+    assert result.status == "COMPLETED"
+    assert result.evaluations[0].price_amount == "80.00"
