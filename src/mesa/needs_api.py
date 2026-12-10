@@ -12,7 +12,7 @@ from mesa.needs_automation import NeedAutomationError, coordinate_need
 
 
 def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
-    return {"statusCode": status, "headers": {"content-type": "application/json", "cache-control": "no-store"},
+    return {"statusCode": status, "headers": {"content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "https://aptymok.github.io", "vary": "Origin"},
             "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False)}
 
 

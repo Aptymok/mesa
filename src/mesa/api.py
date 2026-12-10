@@ -47,7 +47,7 @@ def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         "headers": {
             "content-type": "application/json",
             "cache-control": "no-store",
-            "access-control-allow-origin": "*",
+            "access-control-allow-origin": "https://aptymok.github.io",
             "vary": "Origin",
         },
         "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
@@ -1713,7 +1713,7 @@ def run_operation_agents_endpoint(
             "Analyze this MESA operation and recommend the next evidence-backed coordination step. "
             "Do not authorize spending, place orders, reserve inventory, or claim fulfillment."
         )
-        run = AgentRuntime().run(
+        run = AgentRuntime(max_handoffs=2, max_attempts=1).run(
             gateway=gateway,
             task=task,
             initial_agent="coordinator",
@@ -2330,6 +2330,39 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
                 secrets_client, os.environ["PEY_API_KEY_SECRET_ARN"]
             )
             dynamodb = boto3.client("dynamodb")
+            # Use the persisted operation merchant to select its Pey API key.
+            # The unverified body is used only for secret routing; the signature
+            # is still verified before any provider read or payment mutation.
+            try:
+                routing_payload = json.loads(api_gateway_raw_body(event))
+                routing_metadata = routing_payload.get("metadata", {}) if isinstance(routing_payload, dict) else {}
+                routing_operation_id = routing_metadata.get("mesaOperationId") if isinstance(routing_metadata, dict) else None
+                if isinstance(routing_operation_id, str) and routing_operation_id:
+                    routing_state = dynamodb.get_item(
+                        TableName=table_name,
+                        Key={"operation_id": {"S": routing_operation_id}, "record_key": {"S": "STATE"}},
+                        ConsistentRead=True,
+                    ).get("Item")
+                    routing_merchant_id = routing_state.get("merchant_id", {}).get("S") if routing_state else None
+                    if isinstance(routing_merchant_id, str) and routing_merchant_id:
+                        try:
+                            merchant_secret = secrets_client.get_secret_value(
+                                SecretId=f"mesa/merchants/{routing_merchant_id}/pey/primary"
+                            )
+                            merchant_credentials = json.loads(merchant_secret.get("SecretString") or "{}")
+                            merchant_api_key = merchant_credentials.get("api_key") or merchant_credentials.get("access_token")
+                            merchant_webhook_secret = merchant_credentials.get("webhook_secret")
+                            if isinstance(merchant_api_key, str) and merchant_api_key:
+                                api_key = merchant_api_key
+                            if isinstance(merchant_webhook_secret, str) and merchant_webhook_secret:
+                                webhook_secret = merchant_webhook_secret
+                        except Exception as secret_error:
+                            error_code = getattr(secret_error, "response", {}).get("Error", {}).get("Code")
+                            if error_code != "ResourceNotFoundException":
+                                raise
+            except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
+                # The normal verifier classifies malformed payloads.
+                pass
             pey = PeyClient(api_key)
         except Exception:
             return _response(503, {"error": "payment_integration_not_configured"})

@@ -120,7 +120,7 @@ def coordinate_need(
         "describe payment reconciliation and fulfillment prerequisites. "
         "Do not state that any external search or action happened."
     )
-    run = AgentRuntime(max_handoffs=4, max_attempts=2).run(
+    run = AgentRuntime(max_handoffs=2, max_attempts=1).run(
         gateway=gateway, task=task, initial_agent="coordinator", context=context
     )
     event_hash = persist_agent_run(

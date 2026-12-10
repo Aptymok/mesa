@@ -32,7 +32,7 @@ State, event record, and hash-chain HEAD are updated in one DynamoDB transaction
 
 ## Agent runtime
 
-The runtime registers twelve agents: coordinator, request analyst, catalog researcher, supplier discovery, connector inspector, offer evaluator, risk assessor, authority guard, payment observer, fulfillment planner, fulfillment executor, and evidence auditor.
+The runtime registers thirteen agents: coordinator, request analyst, catalog researcher, supplier discovery, connector inspector, offer evaluator, risk assessor, authority guard, payment observer, fulfillment planner, fulfillment executor, and evidence auditor.
 
 The model gateway is provider-neutral and currently implements an OpenAI-compatible HTTP contract. Credentials are injected from Secrets Manager; no key is committed to the repository. Expected secret name: `mesa/model-gateway/credentials`. Its JSON fields are `endpoint`, `model`, and `api_key`.
 
@@ -48,9 +48,9 @@ Each run stores the authenticated initiating actor and role, agent identifier/ve
 - `POST /v1/connectors/mcp` registers an owner-approved MCP server as `PENDING_VERIFICATION`.
 - `POST /v1/connectors/store` registers a merchant-owned Shopify/WooCommerce store after explicit merchant-owner consent. The catalog-assessment endpoint now requires this registered connector under the same authenticated merchant owner and rejects a credential provider that does not match the registered platform. It stores the normalized URL, detected platform, declared scopes, and a Secrets Manager reference; credentials remain out-of-band and unverified until provisioned.
 - Store capabilities distinguish declared read access from write scopes. Even if `orders.create` or `fulfillment.create` is declared, write execution remains `NOT_AUTHORIZED` until a separate authority and provider verification path exists.
-- MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists.
+- MCP tool declarations are scope-checked and stored as `NOT_AUTHORIZED` until a separate authorization exists. The authenticated handshake endpoint performs protocol initialization and tool discovery; the separate call endpoint executes a selected tool through the existing MCP runtime and records trace events. These endpoints are distinct from the normal agent-run path.
 
-**Live status:** URL safety checks, owner-approved MCP and merchant-store registration, per-principal tool permission contracts, and declared capability boundaries are implemented and covered by tests. MCP protocol handshake, server identity verification, live `tools/list`, tool execution, store credential verification, and write-capable Shopify/WooCommerce adapters are not yet implemented or observed.
+**Live status:** URL safety checks, owner-approved MCP and merchant-store registration, protocol handshake, tool discovery, and the authenticated tool-call path are implemented. A real external MCP server interaction and verified merchant-store credential exchange have not been observed. Tool calls do not grant payment or commerce-write authority.
 
 ## Evidence vault and passport
 
@@ -62,16 +62,20 @@ Routes:
 
 The operation passport reconstructs the event chain, offers, authorizations, payment observations, webhook receipts, agent runs/executions/handoffs, evidence metadata, and fulfillment intents/receipts. Agent-run provenance includes the authenticated initiator, agent version and responsibility; secrets and email addresses are redacted from stored prompt/response snapshots. Evidence records carry a minimum six-calendar-month retention marker, while the current S3 Object Lock default is 365 days. Hash validity establishes integrity of the recorded bytes and sequence; it does not prove the truth of a claim or the legal validity of an uploaded document.
 
+## Payment and QR
+
+The API creates a CoDi QR only after the existing buyer authorization and merchant payment-account checks. For signed webhook processing, the API key is selected from the operation's persisted merchant identity when a merchant Pey secret exists; the global Pey secret remains a compatibility fallback. The signed webhook is still verified, and the transaction is read back from Pey before payment is accepted. QR creation or a provider response alone is not evidence of settlement.
+
 ## Fulfillment
 
 `FulfillmentExecutor` requires a trusted executor identity, explicit human authorization, an accepted payment, a persisted active buyer authorization, and a merchant-confirmed offer. It persists a deterministic idempotency intent before contacting a provider. Unknown outcomes are marked `OUTCOME_UNKNOWN` and must be reconciled by idempotency key; the create call is not blindly retried.
 
 A provider adapter must implement `create_fulfillment` and `reconcile_fulfillment`. The executor checks the active persisted buyer authorization, its expiry/revocation, and the exact accepted QR transaction, amount, currency, and merchant before starting. Provider status is recorded separately from buyer confirmation. Completion requires an evidence record uploaded by the buyer on that operation and a verified receipt. Authenticated buyer route: `POST /v1/operations/{operationId}/fulfillment/{fulfillmentId}/confirm`.
 
-**Live status:** executor/reconciliation contracts and deterministic tests are implemented. A production Shopify/WooCommerce order/fulfillment adapter, its credentials, and a live provider reconciliation have not been implemented or observed.
+**Live status:** executor/reconciliation contracts and deterministic tests are implemented. Shopify and WooCommerce order adapters plus a guarded commerce-write bridge exist in `src/mesa/commerce_writes.py`; they are not yet connected to the normal authorized fulfillment API path. Provider credentials, live order creation, and independent live reconciliation have not been observed.
 
 ## Deployment and validation boundary
 
-GitHub Actions runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. This validates the repository contract in GitHub-hosted CI. It does not mean the CDK stack has been deployed, that AWS resources exist, that a model provider has been called, that MCP is connected, or that a real CoDi payment or merchant fulfillment has occurred.
+GitHub Actions runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. The synchronous API Lambda is configured for 25 seconds; model calls are bounded to 6 seconds and the HTTP agent-run paths are capped at two handoffs and one attempt to fit the API integration window. This validates the repository contract in GitHub-hosted CI. It does not mean the CDK stack has been deployed, that AWS resources exist, that a model provider has been called, that MCP is connected, or that a real CoDi payment or merchant fulfillment has occurred.
 
 No new MESA deployment is authorized by these code changes.

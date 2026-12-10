@@ -22,13 +22,13 @@ The stack imports these existing Secrets Manager secrets by name:
 - `mesa/pey/webhook-secret`
 - `mesa/model-gateway/credentials`
 
-The secret values are not stored in this repository. The `mesa-api` Lambda receives read access to these imported secrets. It also receives narrowly named merchant-secret permissions for the `mesa/merchants/*` namespace. Create and populate secrets through the AWS console or another approved secret-management process; never commit secret values.
+The secret values are not stored in this repository. The `mesa-api` Lambda receives read access to these imported secrets. It also receives narrowly named merchant-secret permissions for `mesa/merchants/*` and read access to the owner-scoped `mesa/mcp/*` namespace. Create and populate secrets through the AWS console or another approved secret-management process; never commit secret values.
 
 ## API surface defined in CDK
 
 The stack defines a public health endpoint and Pey webhook endpoint, plus Cognito-authorized routes for needs, operations, passports, evidence, fulfillment confirmations, offers, authorizations, payment QR creation, merchant payment-account consents, and connector/MCP operations.
 
-The API Gateway authorizer enforces Cognito authentication on the protected routes. Authentication alone does not establish legal identity, merchant ownership, payment settlement, fulfillment, or end-to-end operational readiness. Those claims require separate application checks and external evidence.
+The API Gateway authorizer enforces Cognito authentication on the protected routes. The synthesized API also includes the authenticated Observatory read, operation-scoped public-evidence publication, public receipt retrieval, and authenticated receipt revocation routes. Authentication alone does not establish legal identity, merchant ownership, payment settlement, fulfillment, or end-to-end operational readiness. Those claims require separate application checks and external evidence.
 
 ## Synthesize without deploying
 
@@ -43,7 +43,7 @@ python infra/app.py
 
 This synthesizes a CloudFormation template into `cdk.out/`. It does not create or modify AWS resources.
 
-The GitHub Actions CI workflow also synthesizes the stack and publishes the resulting CloudFormation template as a short-lived workflow artifact for review. The artifact is a synthesis result, not a deployment record.
+The GitHub Actions CI workflow also synthesizes the stack and publishes the resulting CloudFormation template as a short-lived workflow artifact for review using a template-file glob. The artifact is a synthesis result, not a deployment record.
 
 ## Deployment gates
 

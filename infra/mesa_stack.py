@@ -167,7 +167,7 @@ class MesaStack(Stack):
             architecture=lambda_.Architecture.ARM_64,
             handler="mesa.api.handler",
             code=lambda_.Code.from_asset(str(source_root)),
-            timeout=Duration.seconds(20),
+            timeout=Duration.seconds(25),
             memory_size=256,
             environment={
                 "MESA_EVENTS_TABLE": table.table_name,
@@ -247,7 +247,13 @@ class MesaStack(Stack):
                         resource="secret",
                         resource_name="mesa/merchants/*",
                         arn_format=cdk.ArnFormat.COLON_RESOURCE_NAME,
-                    )
+                    ),
+                    Stack.of(self).format_arn(
+                        service="secretsmanager",
+                        resource="secret",
+                        resource_name="mesa/mcp/*",
+                        arn_format=cdk.ArnFormat.COLON_RESOURCE_NAME,
+                    ),
                 ],
             )
         )
@@ -273,6 +279,20 @@ class MesaStack(Stack):
         )
         integration = apigateway.LambdaIntegration(api_function)
         api.root.add_resource("health").add_method("GET", integration)
+
+        observatory = api.root.add_resource("observatory")
+        observatory.add_method(
+            "GET", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
+        public_evidence = api.root.add_resource("public").add_resource("evidence")
+        public_reference = public_evidence.add_resource("{reference}")
+        public_reference.add_method("GET", integration)
+        public_reference.add_resource("revoke").add_method(
+            "POST", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
 
         webhooks = api.root.add_resource("webhooks")
         webhooks.add_resource("pey").add_method("POST", integration)
@@ -397,6 +417,11 @@ class MesaStack(Stack):
             "POST",
             integration,
             authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
+        operation.add_resource("public-evidence").add_method(
+            "POST", integration, authorizer=authorizer,
             authorization_type=apigateway.AuthorizationType.COGNITO,
         )
 

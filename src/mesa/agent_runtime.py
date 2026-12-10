@@ -108,7 +108,7 @@ class ModelGateway(Protocol):
 class OpenAICompatibleGateway:
     """OpenAI-compatible HTTP gateway; endpoint, model and key are injected by env."""
     def __init__(self, *, endpoint: str | None = None, model: str | None = None,
-                 api_key: str | None = None, timeout_seconds: int = 45):
+                 api_key: str | None = None, timeout_seconds: int = 6):
         self.endpoint = (endpoint or os.getenv("MESA_MODEL_GATEWAY_URL", "")).rstrip("/")
         self.model = model or os.getenv("MESA_MODEL_NAME", "")
         self.api_key = api_key or os.getenv("MESA_MODEL_API_KEY", "")

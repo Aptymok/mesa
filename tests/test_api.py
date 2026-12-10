@@ -420,7 +420,7 @@ def test_catalog_assessment_requires_registered_store_before_secret_access(monke
 def test_api_responses_include_cors_headers_for_browser_clients():
     from mesa.api import _response
     response = _response(200, {"status": "ok"})
-    assert response["headers"]["access-control-allow-origin"] == "*"
+    assert response["headers"]["access-control-allow-origin"] == "https://aptymok.github.io"
     assert response["headers"]["vary"] == "Origin"
     assert response["headers"]["cache-control"] == "no-store"
 
@@ -666,3 +666,13 @@ def test_iot_connection_credentials_are_saved_as_secret_reference_only():
     assert "device-signing-secret-long" not in response["body"]
     assert json.loads(secrets.value)["device_secret"] == "device-signing-secret-long"
     assert db.items[0]["connection_status"]["S"] == "PENDING_VERIFICATION"
+
+
+
+def test_all_lambda_response_helpers_use_the_configured_cors_origin():
+    from mesa.needs_api import _response as needs_response
+    from mesa.product_evidence_api import response as evidence_response
+
+    expected = "https://aptymok.github.io"
+    assert needs_response(200, {})["headers"]["access-control-allow-origin"] == expected
+    assert evidence_response(200, {})["headers"]["access-control-allow-origin"] == expected
