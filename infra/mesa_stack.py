@@ -194,9 +194,13 @@ class MesaStack(Stack):
             code=lambda_.Code.from_asset(str(source_root)),
             timeout=Duration.seconds(60),
             memory_size=256,
-            environment={"MESA_EVENTS_TABLE": table.table_name},
+            environment={
+                "MESA_EVENTS_TABLE": table.table_name,
+                "PEY_API_KEY_SECRET_ARN": pey_api_key.secret_arn,
+            },
         )
         table.grant_read_write_data(deadline_monitor)
+        pey_api_key.grant_read(deadline_monitor)
         deadline_monitor.add_to_role_policy(iam.PolicyStatement(
             actions=["secretsmanager:GetSecretValue"],
             resources=[Stack.of(self).format_arn(
