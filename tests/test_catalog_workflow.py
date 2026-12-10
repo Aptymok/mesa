@@ -75,3 +75,15 @@ def test_unpublished_variation_is_not_selected():
     candidate = replace(item(stock_quantity=4), variant_status="private")
     result = _evaluate_item(request(), candidate)
     assert result.status == "BLOCKED_NOT_ACTIVE"
+
+
+
+def test_catalog_observation_freshness_expires_and_requests_refresh():
+    from datetime import datetime, timezone, timedelta
+    from mesa.catalog_workflow import catalog_observation_freshness
+    now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    recent = catalog_observation_freshness((now - timedelta(minutes=2)).isoformat(), now=now)
+    stale = catalog_observation_freshness((now - timedelta(minutes=20)).isoformat(), now=now)
+    assert recent["freshness_status"] == "FRESH"
+    assert stale["freshness_status"] == "STALE"
+    assert stale["refresh_required"] is True

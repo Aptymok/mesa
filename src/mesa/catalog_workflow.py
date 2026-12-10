@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Sequence
 from uuid import uuid4
 
 from mesa.adapters.catalog import CatalogItemObservation, CatalogSnapshot, normalize_shopify_snapshot, normalize_woocommerce_snapshot
@@ -175,6 +175,94 @@ def _persist_event(
     )
     return result.event_hash
 
+
+
+
+@dataclass(frozen=True, slots=True)
+class MultiCatalogAssessment:
+    operation_id: str
+    status: str
+    provider_assessments: tuple[CatalogAssessment, ...]
+    evaluations: tuple[OfferEvaluation, ...]
+    errors: tuple[dict[str, str], ...]
+    observed_at: str
+    expires_at: str
+    epistemic_status: str
+
+
+def catalog_observation_freshness(observed_at: str, *, ttl_seconds: int = 900,
+                                  now: datetime | None = None) -> dict[str, Any]:
+    if not 30 <= ttl_seconds <= 86400:
+        raise AgentInputError("Catalog observation TTL must be between 30 seconds and 24 hours.")
+    try:
+        observed = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise AgentInputError("Catalog observation timestamp is invalid.") from exc
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        raise AgentInputError("Catalog observation timestamp must include a timezone.")
+    instant = now or datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise AgentInputError("Catalog freshness clock must include a timezone.")
+    age = (instant.astimezone(timezone.utc) - observed.astimezone(timezone.utc)).total_seconds()
+    fresh = -120 <= age <= ttl_seconds
+    return {
+        "freshness_status": "FRESH" if fresh else "STALE",
+        "observed_at": observed.astimezone(timezone.utc).isoformat(),
+        "expires_at": (observed.astimezone(timezone.utc) + __import__("datetime").timedelta(seconds=ttl_seconds)).isoformat(),
+        "age_seconds": age,
+        "refresh_required": not fresh,
+    }
+
+
+def run_multi_catalog_assessment(
+    *,
+    request: BuyerRequest,
+    registered_providers: Sequence[tuple[str, ShopifyAdminClient | WooCommerceClient]],
+    dynamodb: Any,
+    table_name: str,
+    initiated_by: str | None = None,
+    freshness_ttl_seconds: int = 900,
+) -> MultiCatalogAssessment:
+    """Refresh each registered commerce catalog, persist provider traces, and consolidate offers."""
+    _validate_request(request)
+    if not registered_providers:
+        raise AgentInputError("At least one registered commerce connector is required.")
+    merchant_ids = [merchant_id for merchant_id, _ in registered_providers]
+    if any(not isinstance(value, str) or not value.strip() for value in merchant_ids):
+        raise AgentInputError("Every registered commerce connector must have a merchant identity.")
+    if len(set(merchant_ids)) != len(merchant_ids):
+        raise AgentInputError("A merchant may appear only once in a multi-provider refresh.")
+    assessments, errors, evaluations = [], [], []
+    refreshed_at = datetime.now(timezone.utc)
+    for merchant_id, provider_client in registered_providers:
+        try:
+            assessment = run_catalog_assessment(
+                request=request, merchant_id=merchant_id, provider_client=provider_client,
+                dynamodb=dynamodb, table_name=table_name, initiated_by=initiated_by,
+            )
+            assessments.append(assessment)
+            evaluations.extend(assessment.evaluations)
+        except Exception as exc:
+            errors.append({"merchant_id": merchant_id, "error_class": type(exc).__name__,
+                           "epistemic_status": "UNKNOWN"})
+    # Rank only comparable, observed prices. No offer is created or accepted here.
+    def rank(item: OfferEvaluation) -> tuple[int, Decimal, str]:
+        if item.status != "OWNER_CONFIRMATION_REQUIRED" or item.price_amount is None:
+            return (1, Decimal("Infinity"), item.source_reference)
+        try:
+            amount = Decimal(item.price_amount)
+        except InvalidOperation:
+            return (1, Decimal("Infinity"), item.source_reference)
+        return (0, amount, item.source_reference)
+    consolidated = tuple(sorted(evaluations, key=rank))
+    status = "COMPLETED" if assessments and not errors else "PARTIAL" if assessments else "UNKNOWN"
+    return MultiCatalogAssessment(
+        operation_id=request.operation_id, status=status,
+        provider_assessments=tuple(assessments), evaluations=consolidated,
+        errors=tuple(errors), observed_at=refreshed_at.isoformat(),
+        expires_at=(refreshed_at + __import__("datetime").timedelta(seconds=freshness_ttl_seconds)).isoformat(),
+        epistemic_status="OBSERVED" if assessments else "UNKNOWN",
+    )
 
 def run_catalog_assessment(
     *,

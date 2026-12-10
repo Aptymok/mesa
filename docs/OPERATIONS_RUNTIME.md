@@ -116,3 +116,8 @@ The normal agent runtime accepts a host-supplied external-action executor. Agent
 `CommerceWebhookProcessor` provides a service boundary for per-merchant secret resolution, exact-byte HMAC verification, durable delivery receipts, merchant/operation ownership checks, and independent order read-back. It must be called by a provider-specific HTTP route with a trusted merchant-to-secret/adapter resolver. Those public routes and production resolver are not yet connected to API Gateway.
 
 `PeyPaymentReconciler` reads persisted QR or bank-account transaction observations, matches merchant/operation references and expected amount/currency, performs individual transaction GET read-back, and writes a payment evidence record plus Passport event. It is a callable service, not yet scheduled or invoked by the production API/monitor. A production caller must supply targets reconstructed from persisted payment intents and must run the existing payment-state transition gate; a reconciliation record alone is not proof that the operation state was transitioned.
+
+
+## Multi-commerce Supplier Discovery
+
+`run_multi_catalog_assessment` refreshes each registered Shopify/WooCommerce provider supplied by the trusted connector registry, preserves each provider's existing hash-linked workflow trace, and consolidates comparable observed offers without creating an offer or authorizing a purchase. A bounded freshness helper classifies observations as fresh or stale and signals when refresh is required. The production API still needs to enumerate registered connectors and invoke this multi-provider function; the existing single-store endpoint has not yet been replaced.
