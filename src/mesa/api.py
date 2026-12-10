@@ -1221,8 +1221,8 @@ def create_catalog_assessment_endpoint(
         connector_items = []
         if actor.has_role("merchant_owner"):
             connector_items = dynamodb.query(TableName=table_name,
-                KeyConditionExpression="operation_id = :partition",
-                ExpressionAttributeValues={":partition": {"S": "CONNECTOR#" + actor.actor_id}},
+                KeyConditionExpression="operation_id = :connector_partition",
+                ExpressionAttributeValues={":connector_partition": {"S": "CONNECTOR#" + actor.actor_id}},
                 ConsistentRead=True).get("Items", [])
         elif hasattr(dynamodb, "scan"):
             scan = dynamodb.scan(TableName=table_name,
@@ -1242,8 +1242,8 @@ def create_catalog_assessment_endpoint(
         else:
             owner_id = actor.actor_id
             connector_items = dynamodb.query(TableName=table_name,
-                KeyConditionExpression="operation_id = :partition",
-                ExpressionAttributeValues={":partition": {"S": "CONNECTOR#" + owner_id}},
+                KeyConditionExpression="operation_id = :connector_partition",
+                ExpressionAttributeValues={":connector_partition": {"S": "CONNECTOR#" + owner_id}},
                 ConsistentRead=True).get("Items", [])
         registered = []
         seen_merchants = set()
@@ -1286,7 +1286,7 @@ def create_catalog_assessment_endpoint(
             registered.append((merchant_id, client, item, owner_id))
             seen_merchants.add(merchant_id)
         if not registered:
-            return _response(409, {"error": "no_registered_merchant_store_connectors"})
+            return _response(409, {"error": "merchant_store_registration_required" if actor.has_role("merchant_owner") else "no_registered_merchant_store_connectors"})
         request = BuyerRequest(operation_id=operation_id, buyer_id=buyer_id,
             item_query=item_query, quantity=int(quantity_text), currency=currency)
         if len(registered) == 1:
