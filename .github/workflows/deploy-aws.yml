@@ -7,7 +7,7 @@ on:
         description: "AWS account ID"
         required: true
         type: string
-        default: "726014480470"
+        default: "206678448700"
       aws_region:
         description: "AWS region"
         required: true
@@ -18,6 +18,10 @@ on:
         required: true
         type: string
         default: "MESA-GitHubDeployRole"
+      deployment_confirmation:
+        description: "Type DEPLOY-MESA-TO-206678448700 only after cost and IAM review"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -40,7 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "::error::Provide the 12-digit AWS account ID in the workflow inputs."; exit 1; }
+          [[ "$AWS_ACCOUNT_ID" == "206678448700" ]] || { echo "::error::MESA is pinned to AWS account 206678448700; refusing any other account."; exit 1; }
+          [[ "${{ inputs.deployment_confirmation }}" == "DEPLOY-MESA-TO-206678448700" ]] || { echo "::error::Type the exact deployment confirmation after reviewing IAM permissions and estimated AWS costs."; exit 1; }
           [[ "$AWS_REGION" =~ ^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$ ]] || { echo "::error::Provide a valid AWS region in the workflow inputs."; exit 1; }
           [[ -n "$AWS_ROLE_NAME" ]] || { echo "::error::Provide the IAM deployment role name in the workflow inputs."; exit 1; }
 
