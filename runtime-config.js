@@ -1,0 +1,1 @@
+window.MESA_PUBLIC_CONFIG = {"apiBaseUrl":"https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1","cognitoHostedUiUrl":"https://mesa-participants-aptymok-2026.auth.us-east-1.amazoncognito.com","userPoolId":"us-east-1_JgaOfyz0k","userPoolClientId":"7ioilurn870bmh68bbiutnqn7j"};
