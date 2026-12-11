@@ -41,3 +41,18 @@ def test_all_mesa_surfaces_use_one_canonical_logo_asset():
         assert 'class="brand-logo" src="./mesa-logo.svg" alt="MESA"' in page
     assert not any("brand-mark" in page for page in pages)
     assert (ROOT / "web" / "mesa-logo.svg").is_file()
+
+
+def test_operations_has_editorial_guest_entry_and_auth_gated_workspace():
+    operations = (ROOT / "web" / "operations.html").read_text(encoding="utf-8")
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    styles = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+
+    assert 'id="guest-welcome"' in operations
+    assert 'id="guest-sign-in"' in operations
+    assert 'class="brand-logo" src="./mesa-logo.svg" alt="MESA"' in operations
+    assert 'document.body.classList.toggle("is-guest", !session)' in app
+    assert 'byId("guest-sign-in").addEventListener("click"' in app
+    assert 'body.is-guest .view{display:none!important}' in styles
+    assert 'Playfair+Display' in operations
+    assert 'Manrope' in operations
