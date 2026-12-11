@@ -51,7 +51,7 @@ def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         "headers": {
             "content-type": "application/json",
             "cache-control": "no-store",
-            "access-control-allow-origin": "https://aptymok.github.io",
+            "access-control-allow-origin": "https://mesa-jmarin-1113.vercel.app",
             "vary": "Origin",
         },
         "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
