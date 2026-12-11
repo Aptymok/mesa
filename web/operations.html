@@ -8,7 +8,7 @@
   <title>MESA — Operations</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;650;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,500;0,600;1,500;1,600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="./config.js"></script>
   <script defer src="./app.js"></script>
@@ -40,6 +40,24 @@
     </aside>
 
     <main class="main-area">
+      <section class="guest-welcome" id="guest-welcome" aria-labelledby="guest-title">
+        <header class="guest-header">
+          <a class="guest-brand" href="./" aria-label="MESA public home"><img class="brand-logo" src="./mesa-logo.svg" alt="MESA"></a>
+          <a class="guest-public-link" href="./">THE PUBLIC EDITION <span>↗</span></a>
+        </header>
+        <div class="guest-main">
+          <div class="guest-kicker"><span>PRIVATE WORKSPACE</span><span>01 — ENTRY</span></div>
+          <h1 id="guest-title"><span class="guest-welcome-word">WELCOME</span><span class="guest-to">to</span><span class="guest-mesa">MESA<span>.</span></span></h1>
+          <div class="guest-bottom">
+            <p class="guest-intro">A place for real work to become <em>visible, accountable,</em> and complete.</p>
+            <div class="guest-entry">
+              <p>Sign in to enter your workspace. Your dashboard will appear when your participant identity is verified.</p>
+              <button class="guest-enter" id="guest-sign-in" type="button">ENTER WORKSPACE <span>↗</span></button>
+            </div>
+          </div>
+          <div class="guest-foot"><span>PEOPLE DECIDE</span><span>EVIDENCE TRAVELS</span><span>REALITY ANSWERS BACK</span></div>
+        </div>
+      </section>
       <header class="topbar">
         <div class="breadcrumb"><span>Workspace</span><span class="crumb-sep">/</span><strong id="breadcrumb-current">Overview</strong></div>
         <div class="topbar-right"><details class="quick-guide"><summary>Quick guide</summary><div class="quick-guide-panel"><strong>Operating sequence</strong><ol><li><b>Connect settings / store.</b> The merchant saves provider credentials to the private vault and checks connection status.</li><li><b>Declare the need.</b> The buyer records quantity, currency, timing and constraints.</li><li><b>Review the agent proposal.</b> MESA pre-fills only fields supported by observed catalog data and persisted authority.</li><li><b>Confirm the offer.</b> The merchant reviews or edits the proposal and explicitly confirms it.</li><li><b>Authorize the purchase.</b> The buyer reviews the exact offer and explicitly authorizes it.</li><li><b>Generate and confirm CoDi collection.</b> The merchant reviews the destination and request, then creates the QR; the buyer pays in their banking app.</li><li><b>Verify fulfillment and audit the passport.</b> Participants inspect provider evidence, buyer confirmation and each agent's recorded work.</li></ol><p>Agents prepare fields and expose provenance. They do not confirm offers, grant authority or execute payment on a participant's behalf.</p><p>Connection states: CONNECTED only after provider verification; PENDING until verified; REVOKED after owner action.</p></div></details><span class="environment-tag"><span class="environment-dot"></span> LIVE DATA ONLY</span><span class="user-avatar" id="user-avatar" aria-label="No authenticated user">—</span><button class="button button-secondary" id="sign-in" type="button">Sign in</button><button class="button button-secondary" id="sign-out" type="button" hidden>Sign out</button></div>
