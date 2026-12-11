@@ -44,6 +44,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mesa-cloudformation-template
-          path: cdk.out/*.template.json
+          path: infra/cdk.out/*.template.json
           if-no-files-found: error
           retention-days: 7
