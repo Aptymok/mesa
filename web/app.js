@@ -129,6 +129,7 @@
   }
 
   function updateActionAvailability() {
+    document.body.classList.toggle("is-guest", !session);
     refreshActingAsControl();
     const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
@@ -703,6 +704,8 @@
     try { await beginSignIn(); } catch (error) { toast(error.message); }
   });
   byId("sign-out").addEventListener("click", signOut);
+  byId("guest-sign-in").addEventListener("click", () => byId("sign-in").click());
+
 
   byId("catalog-assessment-form").addEventListener("submit", async (event) => {
     event.preventDefault();
