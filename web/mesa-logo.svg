@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="36" viewBox="0 0 144 36" role="img" aria-labelledby="title">
+<title id="title">MESA</title>
+<g fill="none" stroke="#315edb" stroke-width="2.1">
+  <rect x="3.5" y="3.5" width="20" height="20" rx="5" transform="rotate(45 13.5 13.5)"/>
+  <rect x="10.5" y="10.5" width="20" height="20" rx="5" transform="rotate(45 20.5 20.5)" opacity=".62"/>
+</g>
+<text x="48" y="27" fill="#17212b" font-family="Manrope, Arial, sans-serif" font-size="25" font-weight="800" letter-spacing="-1.6">mesa</text>
+<text x="108" y="27" fill="#315edb" font-family="Manrope, Arial, sans-serif" font-size="25" font-weight="800">.</text>
+</svg>
