@@ -110,9 +110,11 @@ class MesaStack(Stack):
                 scopes=[cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
                 callback_urls=[
                     "https://aptymok.github.io/mesa/",
+                    "https://aptymok.github.io/mesa/operations.html",
                 ],
                 logout_urls=[
                     "https://aptymok.github.io/mesa/",
+                    "https://aptymok.github.io/mesa/operations.html",
                 ],
             ),
             supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
