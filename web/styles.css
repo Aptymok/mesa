@@ -46,3 +46,22 @@ body{background:radial-gradient(ellipse at 88% 0%,#e8efff 0,transparent 31%),var
 .merchant-step:hover,.need-card:hover{transform:translateY(-2px);border-color:#c5d2ec}
 .main-footer{letter-spacing:.7px}
 @media(max-width:720px){.sidebar{box-shadow:0 8px 24px #17212b0a}.nav-item.is-active{box-shadow:inset 0 -2px 0 var(--blue)}.topbar{backdrop-filter:none}}
+
+
+/* Reality Chain overview: a visual map of the operating sequence, not live status data. */
+.reality-flow{margin:22px 0 30px;padding:20px 22px 22px;border:1px solid var(--line);border-radius:9px;background:linear-gradient(115deg,#fff 0%,#f8faff 100%);box-shadow:0 10px 28px #17212b07;overflow:hidden}
+.reality-flow-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:19px}
+.reality-flow-head>span:last-child{font:9px var(--mono);color:var(--muted)}
+.reality-flow ol{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding:0;margin:0;position:relative}
+.reality-flow ol:before{content:"";position:absolute;left:8%;right:8%;top:17px;height:1px;background:linear-gradient(90deg,#315edb55,#2a9b7b55,#d49a3a77,#8b70ce66,#2a9b7b66)}
+.reality-flow li{position:relative;display:grid;grid-template-columns:34px 1fr;grid-template-rows:34px auto;column-gap:9px;align-items:center;min-width:0}
+.reality-flow li>span{grid-row:1;grid-column:1;width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#fff;font:9px var(--mono);color:var(--blue);z-index:1}
+.reality-flow li strong{grid-row:1;grid-column:2;font:700 11px var(--display)}
+.reality-flow li small{grid-row:2;grid-column:2;font:8px var(--mono);color:var(--muted);white-space:nowrap}
+.reality-flow .flow-signal>span{border-color:#b8c8f7;color:var(--blue)}
+.reality-flow .flow-observe>span{border-color:#a9ddcf;color:var(--green)}
+.reality-flow .flow-authority>span{border-color:#ecd4ac;color:#a76b18}
+.reality-flow .flow-execute>span{border-color:#d2c5f0;color:#8065c1}
+.reality-flow .flow-return>span{border-color:#a9ddcf;color:var(--green)}
+@media(max-width:900px){.reality-flow ol{grid-template-columns:repeat(5,125px);overflow-x:auto;padding-bottom:8px}.reality-flow ol:before{right:auto;width:480px}}
+@media(max-width:720px){.reality-flow{padding:17px 15px}.reality-flow-head{align-items:flex-start;display:grid}.reality-flow-head>span:last-child{white-space:normal}.reality-flow ol{grid-template-columns:repeat(5,118px)}.reality-flow ol:before{width:450px}}
