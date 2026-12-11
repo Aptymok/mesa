@@ -20,3 +20,29 @@
 .agent-passport-card > summary { cursor: pointer; font-weight: 600; }
 .agent-execution { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #ddd); }
 .agent-snapshot { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: var(--soft, #f5f5f3); font-size: 11px; }
+
+/* MESA visual refinement: clearer spatial hierarchy, stronger navigation and resilient layout. */
+:root{--blue:#315edb;--blue-soft:#eaf0ff;--amber:#d49a3a;--amber-soft:#fff3e2;--green:#2a9b7b}
+body{background:radial-gradient(ellipse at 88% 0%,#e8efff 0,transparent 31%),var(--canvas)}
+.sidebar{background:rgba(255,255,255,.94);box-shadow:8px 0 32px #17212b06}
+.brand-mark i{border-radius:3px}
+.brand-word{letter-spacing:-2px}
+.nav-item{border-radius:7px;transition:background .18s,color .18s,transform .18s}
+.nav-item:hover{transform:translateX(2px)}
+.nav-item.is-active{box-shadow:inset 3px 0 0 var(--blue)}
+.topbar{backdrop-filter:blur(14px);background:rgba(246,245,241,.84)}
+.view{max-width:1580px}
+.page-heading h1{letter-spacing:-2px}
+.status-strip,.form-panel,.side-explainer,.empty-workspace,.merchant-intro,.merchant-step,.need-card,.passport-result{border-radius:8px;box-shadow:0 8px 28px #17212b06}
+.status-strip{border-left-width:4px}
+.button{border-radius:5px;min-height:44px}
+.button-primary{box-shadow:0 5px 14px #315edb20}
+.button-primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 9px 20px #315edb2a}
+.form-panel input,.form-panel select,.form-panel textarea,.lookup-bar input,.need-actions input,.need-actions select{border-radius:5px;min-height:42px}
+.form-panel input:focus,.form-panel select:focus,.form-panel textarea:focus,.lookup-bar input:focus{outline:2px solid #315edb24;outline-offset:1px}
+.empty-workspace{background:linear-gradient(145deg,#fff 0%,#fbfcff 100%)}
+.merchant-intro{background:linear-gradient(115deg,#fff 0%,#f5f8ff 100%)}
+.merchant-step{transition:transform .18s,border-color .18s}
+.merchant-step:hover,.need-card:hover{transform:translateY(-2px);border-color:#c5d2ec}
+.main-footer{letter-spacing:.7px}
+@media(max-width:720px){.sidebar{box-shadow:0 8px 24px #17212b0a}.nav-item.is-active{box-shadow:inset 0 -2px 0 var(--blue)}.topbar{backdrop-filter:none}}
