@@ -1,6 +1,11 @@
 name: Publish MESA web
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -30,10 +35,10 @@ jobs:
           tar -xzf /tmp/mesa-source.tar.gz --strip-components=1 -C "$GITHUB_WORKSPACE"
       - name: Inject public MESA environment configuration
         env:
-          MESA_API_BASE_URL: ${{ vars.MESA_API_BASE_URL }}
-          MESA_COGNITO_HOSTED_UI_URL: ${{ vars.MESA_COGNITO_HOSTED_UI_URL }}
-          MESA_USER_POOL_ID: ${{ vars.MESA_USER_POOL_ID }}
-          MESA_USER_POOL_CLIENT_ID: ${{ vars.MESA_USER_POOL_CLIENT_ID }}
+          MESA_API_BASE_URL: ${{ vars.MESA_API_BASE_URL || 'https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/' }}
+          MESA_COGNITO_HOSTED_UI_URL: ${{ vars.MESA_COGNITO_HOSTED_UI_URL || 'https://mesa-participants-aptymok-2026.auth.us-east-1.amazoncognito.com' }}
+          MESA_USER_POOL_ID: ${{ vars.MESA_USER_POOL_ID || 'us-east-1_JgaOfyz0k' }}
+          MESA_USER_POOL_CLIENT_ID: ${{ vars.MESA_USER_POOL_CLIENT_ID || '7ioilurn870bmh68bbiutnqn7j' }}
         run: |
           python - <<'PY'
           import json, os
