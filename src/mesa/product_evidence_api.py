@@ -10,7 +10,7 @@ from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.passport_events import append_operation_event
 
 def response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
-    return {"statusCode": status, "headers": {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"https://aptymok.github.io","vary":"Origin"}, "body": json.dumps(payload,separators=(",",":"),ensure_ascii=False)}
+    return {"statusCode": status, "headers": {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"https://mesa-jmarin-1113.vercel.app","vary":"Origin"}, "body": json.dumps(payload,separators=(",",":"),ensure_ascii=False)}
 
 def scan_all(client: Any, table_name: str) -> list[dict[str, Any]]:
     items=[]; kwargs={"TableName":table_name}
