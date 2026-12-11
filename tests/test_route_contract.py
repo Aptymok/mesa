@@ -29,3 +29,15 @@ def test_aws_deployment_is_pinned_to_production_branch_account_region_and_role()
     assert '[[ "$AWS_ROLE_NAME" == "MESA-GitHubDeployRole" ]]' in workflow
     assert 'DEPLOY-MESA-TO-206678448700' in workflow
     assert "cdk bootstrap" not in workflow
+
+
+def test_all_mesa_surfaces_use_one_canonical_logo_asset():
+    pages = [
+        (ROOT / "web" / "index.html").read_text(encoding="utf-8"),
+        (ROOT / "web" / "operations.html").read_text(encoding="utf-8"),
+        (ROOT / "web" / "evidence.html").read_text(encoding="utf-8"),
+    ]
+    for page in pages:
+        assert 'class="brand-logo" src="./mesa-logo.svg" alt="MESA"' in page
+    assert not any("brand-mark" in page for page in pages)
+    assert (ROOT / "web" / "mesa-logo.svg").is_file()
