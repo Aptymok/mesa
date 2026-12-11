@@ -56,3 +56,9 @@ def test_operations_has_editorial_guest_entry_and_auth_gated_workspace():
     assert 'body.is-guest .view{display:none!important}' in styles
     assert 'Playfair+Display' in operations
     assert 'Manrope' in operations
+
+
+def test_guest_entry_is_visible_before_async_initialization_and_respects_auth_config():
+    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'document.body.classList.toggle("is-guest", !session)' in app
+    assert 'byId("guest-sign-in").disabled = !authConfigReady()' in app
