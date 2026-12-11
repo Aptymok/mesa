@@ -19,3 +19,13 @@ def test_cdk_exposes_every_public_evidence_and_observatory_dispatch_route():
     assert 'path.endswith("/public-evidence")' in api
     assert 'path.startswith("/public/evidence/")' in api
     assert 'path.endswith("/revoke")' in api
+
+def test_aws_deployment_is_pinned_to_production_branch_account_region_and_role():
+    workflow = (ROOT / ".github" / "workflows" / "deploy-aws.yml").read_text(encoding="utf-8")
+
+    assert '[[ "${GITHUB_REF}" == "refs/heads/main" ]]' in workflow
+    assert '[[ "$AWS_ACCOUNT_ID" == "206678448700" ]]' in workflow
+    assert '[[ "$AWS_REGION" == "us-east-1" ]]' in workflow
+    assert '[[ "$AWS_ROLE_NAME" == "MESA-GitHubDeployRole" ]]' in workflow
+    assert 'DEPLOY-MESA-TO-206678448700' in workflow
+    assert "cdk bootstrap" not in workflow
