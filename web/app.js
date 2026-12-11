@@ -161,10 +161,21 @@
     byId("readiness-copy").textContent = copy;
   }
 
-  function showView(name) {
+  function routeForView(name) {
+    return { overview: "", requests: "requests", merchant: "merchant", passport: "passport", observatory: "observatory", settings: "settings" }[name] ?? "";
+  }
+
+  function viewFromLocation() {
+    const route = window.location.hash.replace(/^#\/?/, "").split(/[/?]/)[0].toLowerCase();
+    const aliases = { home: "overview", overview: "overview", requests: "requests", request: "requests", merchant: "merchant", passport: "passport", observatory: "observatory", settings: "settings", connections: "settings" };
+    return aliases[route] || "overview";
+  }
+
+  function showView(name, options = {}) {
     if (!views.includes(name)) return;
     views.forEach((view) => {
       const section = byId("view-" + view);
+      if (!section) return;
       const active = view === name;
       section.hidden = !active;
       section.classList.toggle("is-visible", active);
@@ -174,6 +185,11 @@
     });
     const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Reality Passport", observatory: "Operational Observatory", settings: "Settings / Connections" };
     byId("breadcrumb-current").textContent = labels[name];
+    if (options.syncUrl !== false) {
+      const route = routeForView(name);
+      const next = window.location.pathname + (route ? "#" + route : window.location.search ? window.location.search : "");
+      if (window.location.pathname + window.location.hash !== next) window.history.pushState({ mesaView: name }, "", next);
+    }
     if (name === "observatory") loadObservatory();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -477,6 +493,8 @@
   document.querySelectorAll("[data-go]").forEach((button) => {
     button.addEventListener("click", () => showView(button.dataset.go));
   });
+  window.addEventListener("popstate", () => showView(viewFromLocation(), { syncUrl: false }));
+  window.addEventListener("hashchange", () => showView(viewFromLocation(), { syncUrl: false }));
 
   byId("request-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -991,6 +1009,7 @@
     } catch (error) {
       feedback("request-feedback", error.message, "is-error");
     }
+    showView(viewFromLocation(), { syncUrl: false });
     await refreshEnvironmentStatus();
     updateActionAvailability();
     if (session && apiBase()) {
