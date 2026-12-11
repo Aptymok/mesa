@@ -678,6 +678,6 @@ def test_all_lambda_response_helpers_use_the_configured_cors_origin():
     from mesa.needs_api import _response as needs_response
     from mesa.product_evidence_api import response as evidence_response
 
-    expected = "https://aptymok.github.io"
+    expected = "https://mesa-jmarin-1113.vercel.app"
     assert needs_response(200, {})["headers"]["access-control-allow-origin"] == expected
     assert evidence_response(200, {})["headers"]["access-control-allow-origin"] == expected
