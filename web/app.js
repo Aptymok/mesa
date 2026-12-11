@@ -7,6 +7,7 @@
   const byId = (id) => document.getElementById(id);
   const views = ["overview", "requests", "merchant", "passport", "observatory", "settings"];
   let healthState = "unknown";
+  document.body.classList.toggle("is-guest", !session);
 
   function apiBase() {
     return typeof config.apiBaseUrl === "string" ? config.apiBaseUrl.replace(/\/$/, "") : "";
@@ -146,6 +147,7 @@
 
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
+    byId("guest-sign-in").disabled = !authConfigReady();
     byId("sign-out").hidden = !session;
     byId("request-lock").textContent = ready ? "Authenticated actions are enabled" : "Sign-in and API connection required";
     if (!apiBase()) {
