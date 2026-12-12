@@ -71,7 +71,7 @@ def _safe_store_base(value: str) -> str:
         for address in addresses:
             if not ipaddress.ip_address(address[4][0]).is_global:
                 raise ProductDiscoveryError("Store domain resolves to a non-public address.")
-    return urlunsplit(("https", host, parts.path.rstrip("/"), "", ""))
+    return urlunsplit(("https", host, "", "", ""))
 
 
 def _shopify_call(name: str, arguments: Mapping[str, Any], request_id: int) -> Any:
@@ -167,6 +167,8 @@ def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10) -> 
 
 def discover_products(*, query: str, store_url: str | None = None, country: str = "MX", limit: int = 10) -> dict[str, Any]:
     """Search global Shopify inventory and, when supplied, a specific WooCommerce store."""
+    if not isinstance(query, str) or not query.strip() or len(query) > 240:
+        raise ProductDiscoveryError("Search text must contain between 1 and 240 characters.")
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     try:
