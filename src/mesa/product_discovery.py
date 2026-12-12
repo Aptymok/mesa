@@ -124,7 +124,23 @@ def search_shopify_global(query: str, *, country: str = "MX", limit: int = 10) -
     }
 
 
-def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10) -> dict[str, Any]:
+def _preference_terms(preferences: str | None) -> list[str]:
+    if not isinstance(preferences, str) or not preferences.strip():
+        return []
+    return [part.strip().casefold() for part in re.split(r"[,;]", preferences) if part.strip()]
+
+
+def _preference_status(source_product: Mapping[str, Any], preferences: str | None) -> str:
+    terms = _preference_terms(preferences)
+    if not terms:
+        return "NOT_APPLICABLE"
+    # Search only source-returned product fields. Missing attributes never count as a match.
+    source_text = json.dumps(source_product, ensure_ascii=False, sort_keys=True, default=str).casefold()
+    return "MATCHED" if all(term in source_text for term in terms) else "NOT_VERIFIED"
+
+
+def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10,
+                             preferences: str | None = None) -> dict[str, Any]:
     if not isinstance(query, str) or not query.strip() or len(query) > 240:
         raise ProductDiscoveryError("Search text must contain between 1 and 240 characters.")
     base = _safe_store_base(store_url)
@@ -152,6 +168,9 @@ def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10) -> 
             "availability": item.get("is_in_stock"),
             "stock_status": item.get("stock_status"),
             "images": [image.get("src") for image in images if isinstance(image, dict) and isinstance(image.get("src"), str)],
+            "attributes": item.get("attributes", []) if isinstance(item.get("attributes"), list) else [],
+            "categories": item.get("categories", []) if isinstance(item.get("categories"), list) else [],
+            "preference_evaluation": _preference_status(item, preferences),
             "epistemic_status": "OBSERVED",
         })
     return {
@@ -182,9 +201,13 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
         errors.append({"provider": "shopify_global_catalog", "error": str(exc)})
     if store_url:
         try:
-            results.append(search_woocommerce_store(store_url, query, limit=limit))
+            results.append(search_woocommerce_store(store_url, query, limit=limit, preferences=preferences))
         except ProductDiscoveryError as exc:
             errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
+    # Verified WooCommerce preference matches are surfaced first for both modes.
+    for entry in results:
+        if entry.get("provider") == "woocommerce_store_api":
+            entry["products"].sort(key=lambda product: product.get("preference_evaluation") != "MATCHED")
     return {
         "query": query.strip() if isinstance(query, str) else "",
         "declared_preferences": {
