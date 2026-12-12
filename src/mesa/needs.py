@@ -78,6 +78,8 @@ def create_need(
     needed_by: str | None = None,
     currency: str | None = None,
     maximum_unit_price: str | None = None,
+    preferences: str | None = None,
+    preference_mode: str = "PREFERRED",
     now: datetime | None = None,
 ) -> dict[str, str]:
     """Create a human-declared need; agents cannot act as the declaring actor."""
@@ -95,6 +97,10 @@ def create_need(
         currency = _clean(currency, "currency", 3).upper()
         if len(currency) != 3 or not currency.isalpha():
             raise NeedError("currency must be a three-letter ISO-style code.")
+    if preferences is not None:
+        preferences = _clean(preferences, "preferences", 240)
+    if preference_mode not in {"REQUIRED", "PREFERRED"}:
+        raise NeedError("preference_mode must be REQUIRED or PREFERRED.")
     if maximum_unit_price is not None:
         if not isinstance(maximum_unit_price, str):
             raise NeedError("maximum_unit_price must be supplied as a decimal string.")
@@ -130,6 +136,8 @@ def create_need(
             "needed_by": needed_by,
             "currency": currency,
             "maximum_unit_price": maximum_unit_price,
+            "preferences": preferences,
+            "preference_mode": preference_mode,
             "owner_role": actor.role,
             "owner_organization_id": owner_organization_id,
         },
@@ -159,6 +167,9 @@ def create_need(
         state["currency"] = {"S": currency}
     if maximum_unit_price is not None:
         state["maximum_unit_price"] = {"S": maximum_unit_price}
+    if preferences is not None:
+        state["preferences"] = {"S": preferences}
+    state["preference_mode"] = {"S": preference_mode}
     if criticality == "RED":
         state["search_deadline_at"] = {"S": (instant + timedelta(minutes=10)).isoformat()}
         state["search_due_partition"] = {"S": "RED_ACTIVE"}
@@ -180,6 +191,8 @@ def create_need(
                 "notes": "",
                 "need_id": need_id,
                 "criticality": criticality,
+                "preferences": preferences,
+                "preference_mode": preference_mode,
             },
         )
         request_hash = calculate_event_hash(operation_event, None)
