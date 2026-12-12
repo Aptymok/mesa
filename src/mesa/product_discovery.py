@@ -165,10 +165,15 @@ def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10) -> 
     }
 
 
-def discover_products(*, query: str, store_url: str | None = None, country: str = "MX", limit: int = 10) -> dict[str, Any]:
+def discover_products(*, query: str, store_url: str | None = None, country: str = "MX", limit: int = 10,
+                     preferences: str | None = None, preference_mode: str = "PREFERRED") -> dict[str, Any]:
     """Search global Shopify inventory and, when supplied, a specific WooCommerce store."""
     if not isinstance(query, str) or not query.strip() or len(query) > 240:
         raise ProductDiscoveryError("Search text must contain between 1 and 240 characters.")
+    if preferences is not None and (not isinstance(preferences, str) or not preferences.strip() or len(preferences) > 240):
+        raise ProductDiscoveryError("Preferences must contain between 1 and 240 characters.")
+    if preference_mode not in {"REQUIRED", "PREFERRED"}:
+        raise ProductDiscoveryError("preference_mode must be REQUIRED or PREFERRED.")
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     try:
@@ -182,6 +187,12 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
             errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
     return {
         "query": query.strip() if isinstance(query, str) else "",
+        "declared_preferences": {
+            "value": preferences.strip() if isinstance(preferences, str) else "",
+            "mode": preference_mode,
+            "evaluation": "NOT_VERIFIED",
+            "notice": "Catalog source evidence must verify each preference; no match is inferred from missing product attributes."
+        },
         "results": results,
         "errors": errors,
         "coverage": {
