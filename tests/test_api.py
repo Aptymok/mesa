@@ -425,7 +425,7 @@ def test_catalog_assessment_requires_registered_store_before_secret_access(monke
 def test_api_responses_include_cors_headers_for_browser_clients():
     from mesa.api import _response
     response = _response(200, {"status": "ok"})
-    assert response["headers"]["access-control-allow-origin"] == "https://mesa-jmarin-1113.vercel.app"
+    assert response["headers"]["access-control-allow-origin"] == "https://mesa-zeta-six.vercel.app"
     assert response["headers"]["vary"] == "Origin"
     assert response["headers"]["cache-control"] == "no-store"
 
@@ -674,10 +674,39 @@ def test_iot_connection_credentials_are_saved_as_secret_reference_only():
 
 
 
+def test_handler_returns_cors_only_for_registered_production_origins(monkeypatch):
+    import mesa.api as api
+
+    monkeypatch.setenv(
+        "MESA_WEB_ORIGINS",
+        "https://mesa-zeta-six.vercel.app,https://mesa-jmarin-1113.vercel.app",
+    )
+    allowed = api.handler(
+        {"httpMethod": "GET", "path": "/health", "resource": "/health",
+         "headers": {"origin": "https://mesa-zeta-six.vercel.app"}},
+        None,
+    )
+    assert allowed["headers"]["access-control-allow-origin"] == "https://mesa-zeta-six.vercel.app"
+
+    legacy_alias = api.handler(
+        {"httpMethod": "GET", "path": "/health", "resource": "/health",
+         "headers": {"Origin": "https://mesa-jmarin-1113.vercel.app"}},
+        None,
+    )
+    assert legacy_alias["headers"]["access-control-allow-origin"] == "https://mesa-jmarin-1113.vercel.app"
+
+    untrusted = api.handler(
+        {"httpMethod": "GET", "path": "/health", "resource": "/health",
+         "headers": {"origin": "https://attacker.example"}},
+        None,
+    )
+    assert "access-control-allow-origin" not in untrusted["headers"]
+
+
 def test_all_lambda_response_helpers_use_the_configured_cors_origin():
     from mesa.needs_api import _response as needs_response
     from mesa.product_evidence_api import response as evidence_response
 
-    expected = "https://mesa-jmarin-1113.vercel.app"
+    expected = "https://mesa-zeta-six.vercel.app"
     assert needs_response(200, {})["headers"]["access-control-allow-origin"] == expected
     assert evidence_response(200, {})["headers"]["access-control-allow-origin"] == expected
