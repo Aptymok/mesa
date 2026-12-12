@@ -213,8 +213,16 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
         "declared_preferences": {
             "value": preferences.strip() if isinstance(preferences, str) else "",
             "mode": preference_mode,
-            "evaluation": "NOT_VERIFIED",
-            "notice": "Catalog source evidence must verify each preference; no match is inferred from missing product attributes."
+            "evaluation": (
+                "NOT_APPLICABLE" if not _preference_terms(preferences)
+                else "PARTIAL_SOURCE_MATCHES" if any(
+                    product.get("preference_evaluation") == "MATCHED"
+                    for entry in results if entry.get("provider") == "woocommerce_store_api"
+                    for product in entry.get("products", [])
+                )
+                else "NOT_VERIFIED"
+            ),
+            "notice": "WooCommerce phrases are checked against returned source fields. Shopify matches remain unverified until its product attributes are normalized."
         },
         "results": results,
         "errors": errors,
