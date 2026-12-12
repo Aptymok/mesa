@@ -525,6 +525,11 @@
       root.replaceChildren();
       const heading = element("strong", "", data.epistemic_status === "OBSERVED" ? "Live source responses received" : "No source response confirmed");
       root.append(heading);
+      if (data.declared_preferences && data.declared_preferences.value) {
+        root.append(element("p", "need-meta",
+          "Preference declared (" + data.declared_preferences.mode + "): " +
+          data.declared_preferences.value + ". Verification: NOT VERIFIED. MESA will not label an option as matching until source attributes support that conclusion."));
+      }
       (data.results || []).forEach((entry) => {
         const section = element("section", "need-card");
         section.append(element("h3", "", entry.provider === "shopify_global_catalog" ? "Shopify · Global Catalog" : "WooCommerce · " + entry.store));
@@ -652,6 +657,8 @@
       head.append(identity, state);
       card.append(head);
       card.append(element("p", "need-meta", String(need.quantity) + " " + need.unit + (need.currency ? " · " + need.currency : "") + (need.maximum_unit_price ? " · max/unit " + need.maximum_unit_price : "") + " · " + (need.coordination_lane || "LANE NOT REPORTED")));
+      if (need.preferences) card.append(element("p", "need-meta",
+        (need.preference_mode === "REQUIRED" ? "MUST HAVE · " : "PREFERRED · ") + need.preferences));
       if (need.operation_id) {
         const linked = element("button", "text-button", "Open linked operation · " + need.operation_id);
         linked.type = "button";
