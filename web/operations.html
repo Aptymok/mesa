@@ -119,6 +119,10 @@
             </div>
             <label for="item-query">Item or service <span class="required">*</span></label>
             <input id="item-query" name="item_query" maxlength="240" placeholder="e.g. 20 boxes of A4 paper" required>
+            <label for="woocommerce-store-url">WooCommerce store URL <span class="optional">OPTIONAL · PASTE A STORE OR PRODUCT LINK</span></label>
+            <input id="woocommerce-store-url" inputmode="url" placeholder="https://store.example/product/item/">
+            <div class="form-actions"><button class="button button-secondary" id="search-products" type="button" disabled>Search live products <span>↗</span></button><span class="form-lock">Searches Shopify globally and the WooCommerce store URL, if supplied.</span></div>
+            <div id="product-search-results" class="form-feedback" role="status" aria-live="polite"></div>
             <div class="field-grid">
               <div><label for="quantity">Quantity <span class="required">*</span></label><input id="quantity" name="quantity" type="number" min="1" max="100000" value="1" required></div>
               <div><label for="unit">Unit <span class="required">*</span></label><input id="unit" name="unit" maxlength="40" value="units" required></div>
