@@ -42,6 +42,11 @@ def test_private_store_hosts_are_rejected():
         raise AssertionError(f"unsafe URL accepted: {url}")
 
 
+def test_store_product_url_is_normalized_to_origin():
+    with patch.object(discovery.socket, "getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]):
+        assert discovery._safe_store_base("https://shop.example/product/calzones/?variant=4") == "https://shop.example"
+
+
 def test_global_discovery_reports_woocommerce_scope_honestly():
     with patch.object(discovery, "search_shopify_global", return_value={"provider": "shopify_global_catalog"}):
         result = discovery.discover_products(query="calzones")
