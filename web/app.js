@@ -134,6 +134,7 @@
     refreshActingAsControl();
     const ready = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("submit-request").disabled = !ready;
+    if (byId("search-products")) byId("search-products").disabled = !ready;
     byId("load-passport").disabled = !ready;
     byId("upload-evidence").disabled = !ready;
     byId("refresh-needs").disabled = !ready;
@@ -498,6 +499,72 @@
   });
   window.addEventListener("popstate", () => showView(viewFromLocation(), { syncUrl: false }));
   window.addEventListener("hashchange", () => showView(viewFromLocation(), { syncUrl: false }));
+
+
+  byId("search-products").addEventListener("click", async () => {
+    const button = byId("search-products");
+    const query = byId("item-query").value.trim();
+    const storeUrl = byId("woocommerce-store-url").value.trim();
+    if (!query) {
+      feedback("product-search-results", "Write the product you want to find first.", "is-error");
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Searching live catalogs…";
+    feedback("product-search-results", "Querying Shopify Global Catalog" + (storeUrl ? " and the supplied WooCommerce store." : "."), "");
+    try {
+      const data = await requestJson("/catalog/search", {
+        method: "POST",
+        body: JSON.stringify({ query, store_url: storeUrl || undefined, country: "MX", limit: 10 })
+      });
+      const root = byId("product-search-results");
+      root.replaceChildren();
+      const heading = element("strong", "", data.epistemic_status === "OBSERVED" ? "Live source responses received" : "No source response confirmed");
+      root.append(heading);
+      (data.results || []).forEach((entry) => {
+        const section = element("section", "need-card");
+        section.append(element("h3", "", entry.provider === "shopify_global_catalog" ? "Shopify · Global Catalog" : "WooCommerce · " + entry.store));
+        let payload = entry.products || entry.result || entry;
+        if (entry.provider === "shopify_global_catalog" && entry.result && Array.isArray(entry.result.content)) {
+          const textPart = entry.result.content.find((part) => part && part.type === "text" && typeof part.text === "string");
+          if (textPart) {
+            try { payload = JSON.parse(textPart.text); } catch { payload = textPart.text; }
+          }
+        }
+        if (entry.provider === "woocommerce_store_api" && Array.isArray(entry.products)) {
+          entry.products.forEach((product) => {
+            const card = element("article", "need-card");
+            card.append(element("strong", "", product.name || "Unnamed product"));
+            const unit = Number(product.currency_minor_unit);
+            const amount = Number(product.price_minor);
+            const price = Number.isFinite(amount) && Number.isInteger(unit) ? (amount / Math.pow(10, unit)).toFixed(unit) + " " + (product.currency_code || "") : "Price not reported";
+            card.append(element("p", "need-meta", price + " · Availability: " + (product.stock_status || "NOT_REPORTED")));
+            if (product.permalink) {
+              const link = element("a", "text-button", "Open source product ↗");
+              link.href = product.permalink; link.target = "_blank"; link.rel = "noopener noreferrer";
+              card.append(link);
+            }
+            section.append(card);
+          });
+          if (!entry.products.length) section.append(element("p", "need-meta", "No matching published products returned by this store."));
+        } else {
+          const pre = element("pre", "need-meta", typeof payload === "string" ? payload : JSON.stringify(payload, null, 2));
+          pre.style.whiteSpace = "pre-wrap";
+          pre.style.overflowWrap = "anywhere";
+          section.append(pre);
+        }
+        root.append(section);
+      });
+      (data.errors || []).forEach((error) => root.append(element("p", "form-feedback is-error", error.provider + ": " + error.error)));
+      if (!(data.results || []).length && !(data.errors || []).length) root.append(element("p", "need-meta", "No products were returned."));
+      root.append(element("p", "need-meta", "Shopify coverage: global catalog. WooCommerce coverage: " + data.coverage.woocommerce + ". No purchase or payment was authorized."));
+    } catch (error) {
+      feedback("product-search-results", error.message, "is-error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Search live products ↗";
+    }
+  });
 
   byId("request-form").addEventListener("submit", async (event) => {
     event.preventDefault();
