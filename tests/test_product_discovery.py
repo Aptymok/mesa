@@ -53,3 +53,35 @@ def test_global_discovery_reports_woocommerce_scope_honestly():
     assert result["coverage"]["shopify"] == "GLOBAL_CATALOG"
     assert result["coverage"]["woocommerce"] == "NOT_SEARCHED_NO_STORE_URL"
     assert result["purchase_authorized"] is False
+
+
+def test_woocommerce_preference_matching_uses_only_returned_source_fields():
+    payload = [
+        {
+            "id": 1, "name": "Basic shirt", "permalink": "https://tienda.example/product/basic",
+            "prices": {"price": "10000", "currency_code": "MXN", "currency_minor_unit": 2},
+            "is_in_stock": True, "stock_status": "instock",
+            "attributes": [{"name": "Color", "terms": [{"name": "Black"}]}],
+        },
+        {
+            "id": 2, "name": "Other shirt", "permalink": "https://tienda.example/product/other",
+            "prices": {"price": "9000", "currency_code": "MXN", "currency_minor_unit": 2},
+            "is_in_stock": True, "stock_status": "instock",
+            "attributes": [{"name": "Color", "terms": [{"name": "Blue"}]}],
+        },
+    ]
+    with patch.object(discovery, "_safe_store_base", return_value="https://tienda.example"), patch.object(discovery, "_json_request", return_value=payload):
+        result = discovery.search_woocommerce_store(
+            "https://tienda.example", "shirt", preferences="black", limit=10
+        )
+    assert result["products"][0]["preference_evaluation"] == "MATCHED"
+    assert result["products"][1]["preference_evaluation"] == "NOT_VERIFIED"
+
+
+def test_preference_mode_rejects_unknown_values():
+    try:
+        discovery.discover_products(query="shirt", preference_mode="AUTO")
+    except discovery.ProductDiscoveryError:
+        pass
+    else:
+        raise AssertionError("Unknown preference mode was accepted")
