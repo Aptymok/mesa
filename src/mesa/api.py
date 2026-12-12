@@ -14,6 +14,7 @@ from dataclasses import asdict
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
+from mesa.cors import apply_request_cors, default_cors_headers
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.reality_controls import persist_passport_access_audit, sanitize_trace
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
@@ -51,8 +52,7 @@ def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
         "headers": {
             "content-type": "application/json",
             "cache-control": "no-store",
-            "access-control-allow-origin": "https://mesa-jmarin-1113.vercel.app",
-            "vary": "Origin",
+            **default_cors_headers(),
         },
         "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
     }
@@ -2516,7 +2516,7 @@ def get_operation_passport(
     return _response(200, passport)
 
 
-def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
+def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     method = event.get("httpMethod")
     path = event.get("path")
     resource = event.get("resource")
@@ -3127,3 +3127,10 @@ def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         )
 
     return _response(404, {"error": "not_found"})
+
+
+
+def handler(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
+    """Dispatch a request and reflect CORS only for configured production origins."""
+    response = _dispatch(event, context)
+    return apply_request_cors(response, event)
