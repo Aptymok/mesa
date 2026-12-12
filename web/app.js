@@ -515,7 +515,11 @@
     try {
       const data = await requestJson("/catalog/search", {
         method: "POST",
-        body: JSON.stringify({ query, store_url: storeUrl || undefined, country: "MX", limit: 10 })
+        body: JSON.stringify({
+          query, store_url: storeUrl || undefined, country: "MX", limit: 10,
+          preferences: byId("item-preferences").value.trim() || undefined,
+          preference_mode: byId("preference-mode").value
+        })
       });
       const root = byId("product-search-results");
       root.replaceChildren();
@@ -566,6 +570,29 @@
     }
   });
 
+  const preferenceDefaultsKey = "mesa.preferenceDefaults.v1";
+  try {
+    const saved = JSON.parse(localStorage.getItem(preferenceDefaultsKey) || "null");
+    if (saved && typeof saved.preferences === "string") {
+      byId("item-preferences").value = saved.preferences;
+      byId("preference-mode").value = saved.preference_mode === "REQUIRED" ? "REQUIRED" : "PREFERRED";
+      byId("remember-preferences").checked = true;
+    }
+  } catch { /* Invalid local defaults are ignored. */ }
+  function persistPreferenceDefaults() {
+    if (!byId("remember-preferences").checked) return;
+    localStorage.setItem(preferenceDefaultsKey, JSON.stringify({
+      preferences: byId("item-preferences").value.trim(),
+      preference_mode: byId("preference-mode").value
+    }));
+  }
+  byId("remember-preferences").addEventListener("change", () => {
+    if (byId("remember-preferences").checked) persistPreferenceDefaults();
+    else localStorage.removeItem(preferenceDefaultsKey);
+  });
+  byId("item-preferences").addEventListener("input", persistPreferenceDefaults);
+  byId("preference-mode").addEventListener("change", persistPreferenceDefaults);
+
   byId("request-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = byId("submit-request");
@@ -578,7 +605,9 @@
       currency: String(form.get("currency") || "MXN"),
       criticality: String(form.get("criticality") || "YELLOW"),
       acting_as: (assignedRoles().length ? (assignedRoles().length > 1 ? byId("acting-as").value : assignedRoles()[0]) : undefined),
-      maximum_unit_price: String(form.get("maximum_unit_price") || "").trim() || undefined
+      maximum_unit_price: String(form.get("maximum_unit_price") || "").trim() || undefined,
+      preferences: String(form.get("preferences") || "").trim() || undefined,
+      preference_mode: String(form.get("preference_mode") || "PREFERRED")
     };
     if (!payload.description || !payload.unit || !Number.isInteger(payload.quantity) || payload.quantity < 1 || payload.quantity > 100000) {
       feedback("request-feedback", "Enter a description, unit and whole-number quantity from 1 to 100,000.", "is-error");
