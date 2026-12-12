@@ -36,7 +36,8 @@ from mesa.payments import PaymentMismatch, record_verified_payment
 from mesa.pey_client import PeyClient
 from mesa.pey_normalizer import PeyPayloadError, normalize_qr_payment
 from mesa.webhook_receipts import get_webhook_receipt_classification, persist_webhook_receipt
-from mesa.product_discovery import ProductDiscoveryError, discover_products\nfrom mesa.needs_api import (create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint,
+from mesa.product_discovery import ProductDiscoveryError, discover_products
+from mesa.needs_api import (create_need_endpoint, change_need_criticality_endpoint, complete_need_endpoint,
                             record_need_search_result_endpoint, list_needs_endpoint, coordinate_need_endpoint, get_need_passport_endpoint)
 from mesa.product_evidence_api import observatory_endpoint, publish_endpoint, public_endpoint, revoke_public_endpoint
 from mesa.webhooks import (
