@@ -525,10 +525,11 @@
       root.replaceChildren();
       const heading = element("strong", "", data.epistemic_status === "OBSERVED" ? "Live source responses received" : "No source response confirmed");
       root.append(heading);
-      if (data.declared_preferences && data.declared_preferences.value) {
-        root.append(element("p", "need-meta",
-          "Preference declared (" + data.declared_preferences.mode + "): " +
-          data.declared_preferences.value + ". Verification: NOT VERIFIED. MESA will not label an option as matching until source attributes support that conclusion."));
+      if (byId("item-preferences").value.trim()) {
+        const preferenceNotice = data.declared_preferences && data.declared_preferences.value
+          ? "Preference declared (" + data.declared_preferences.mode + "): " + data.declared_preferences.value + ". Verification: NOT VERIFIED. MESA will not label an option as matching until source attributes support that conclusion."
+          : "Preference entered, but this API response did not confirm that it received or evaluated it. Treat every result as unverified; no preference guarantee is active yet.";
+        root.append(element("p", "need-meta", preferenceNotice));
       }
       (data.results || []).forEach((entry) => {
         const section = element("section", "need-card");
