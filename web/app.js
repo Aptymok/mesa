@@ -537,6 +537,10 @@
         if (data.declared_preferences && data.declared_preferences.value) {
           section.append(element("p", "need-meta", "PREFERENCE CHECK: NOT VERIFIED — this is a catalog candidate, not a confirmed match."));
         }
+        if (entry.unverified_candidates_count) {
+          section.append(element("p", "need-meta", entry.unverified_candidates_count +
+            " WooCommerce candidates were excluded because the required preference could not be verified in source fields."));
+        }
         let payload = entry.products || entry.result || entry;
         if (entry.provider === "shopify_global_catalog" && entry.result && Array.isArray(entry.result.content)) {
           const textPart = entry.result.content.find((part) => part && part.type === "text" && typeof part.text === "string");
