@@ -6,13 +6,14 @@ from dataclasses import replace
 from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
+from mesa.cors import default_cors_headers
 from mesa.needs import NeedError, _assert_need_owner, change_criticality, complete_need, create_need, record_search_result
 from mesa.passport import _reconstruct_chain
 from mesa.needs_automation import NeedAutomationError, coordinate_need
 
 
 def _response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
-    return {"statusCode": status, "headers": {"content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "https://mesa-jmarin-1113.vercel.app", "vary": "Origin"},
+    return {"statusCode": status, "headers": {"content-type": "application/json", "cache-control": "no-store", **default_cors_headers()},
             "body": json.dumps(payload, separators=(",", ":"), ensure_ascii=False)}
 
 
