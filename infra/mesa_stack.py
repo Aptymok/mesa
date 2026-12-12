@@ -319,6 +319,12 @@ class MesaStack(Stack):
         webhooks.add_resource("shopify").add_method("POST", integration)
         webhooks.add_resource("woocommerce").add_method("POST", integration)
 
+        catalog = api.root.add_resource("catalog")
+        catalog.add_resource("search").add_method(
+            "POST", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         needs = api.root.add_resource("needs")
         needs.add_method(
             "GET",
