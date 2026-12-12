@@ -25,6 +25,12 @@ class MesaStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
+        web_origins = [
+            "https://mesa-zeta-six.vercel.app",
+            "https://mesa-jmarin-1113.vercel.app",
+        ]
+        web_callback_urls = [f"{origin}/operations.html" for origin in web_origins]
+
         table = dynamodb.Table(
             self,
             "OperationEvents",
@@ -108,12 +114,8 @@ class MesaStack(Stack):
             o_auth=cognito.OAuthSettings(
                 flows=cognito.OAuthFlows(authorization_code_grant=True),
                 scopes=[cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL],
-                callback_urls=[
-                    "https://mesa-jmarin-1113.vercel.app/operations.html",
-                ],
-                logout_urls=[
-                    "https://mesa-jmarin-1113.vercel.app/operations.html",
-                ],
+                callback_urls=web_callback_urls,
+                logout_urls=web_callback_urls,
             ),
             supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
             prevent_user_existence_errors=True,
@@ -175,6 +177,7 @@ class MesaStack(Stack):
             environment={
                 "MESA_EVENTS_TABLE": table.table_name,
                 "MESA_READINESS": "incomplete",
+                "MESA_WEB_ORIGINS": ",".join(web_origins),
                 "MESA_EVIDENCE_BUCKET": evidence_bucket.bucket_name,
                 "MESA_MODEL_GATEWAY_SECRET_ARN": model_gateway_secret.secret_arn,
                 "PEY_API_KEY_SECRET_ARN": pey_api_key.secret_arn,
@@ -279,9 +282,7 @@ class MesaStack(Stack):
             "MesaHttpApi",
             rest_api_name="mesa-api",
             default_cors_preflight_options=apigateway.CorsOptions(
-                allow_origins=[
-                    "https://mesa-jmarin-1113.vercel.app",
-                ],
+                allow_origins=web_origins,
                 allow_methods=apigateway.Cors.ALL_METHODS,
                 allow_headers=["Accept", "Authorization", "Content-Type"],
                 max_age=Duration.hours(1),
