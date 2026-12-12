@@ -85,3 +85,28 @@ def test_preference_mode_rejects_unknown_values():
         pass
     else:
         raise AssertionError("Unknown preference mode was accepted")
+
+
+def test_required_preferences_exclude_unverified_woocommerce_candidates():
+    payload = [
+        {
+            "id": 1, "name": "Black shirt", "permalink": "https://tienda.example/product/black",
+            "prices": {"price": "10000", "currency_code": "MXN", "currency_minor_unit": 2},
+            "is_in_stock": True, "stock_status": "instock",
+        },
+        {
+            "id": 2, "name": "Blue shirt", "permalink": "https://tienda.example/product/blue",
+            "prices": {"price": "9000", "currency_code": "MXN", "currency_minor_unit": 2},
+            "is_in_stock": True, "stock_status": "instock",
+        },
+    ]
+    with patch.object(discovery, "search_shopify_global", return_value={"provider": "shopify_global_catalog"}), \
+         patch.object(discovery, "_safe_store_base", return_value="https://tienda.example"), \
+         patch.object(discovery, "_json_request", return_value=payload):
+        result = discovery.discover_products(
+            query="shirt", store_url="https://tienda.example",
+            preferences="black", preference_mode="REQUIRED",
+        )
+    woo = next(entry for entry in result["results"] if entry["provider"] == "woocommerce_store_api")
+    assert [product["id"] for product in woo["products"]] == [1]
+    assert woo["unverified_candidates_count"] == 1
