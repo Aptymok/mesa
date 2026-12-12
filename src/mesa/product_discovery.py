@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 from typing import Any, Mapping
 
 SHOPIFY_MCP_URL = "https://catalog.shopify.com/api/ucp/mcp"
-SHOPIFY_AGENT_PROFILE = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/valid-with-capabilities.json"
+SHOPIFY_AGENT_PROFILE = "https://raw.githubusercontent.com/Aptymok/mesa/main/web/ucp-agent-profile.json"
 SHOPIFY_TIMEOUT = 20
 WOO_TIMEOUT = 15
 
