@@ -204,10 +204,20 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
             results.append(search_woocommerce_store(store_url, query, limit=limit, preferences=preferences))
         except ProductDiscoveryError as exc:
             errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
-    # Verified WooCommerce preference matches are surfaced first for both modes.
+    # Required preferences are eligibility constraints: unverified products are not
+    # returned as eligible matches. Preferred settings only affect ranking.
     for entry in results:
         if entry.get("provider") == "woocommerce_store_api":
             entry["products"].sort(key=lambda product: product.get("preference_evaluation") != "MATCHED")
+            if preference_mode == "REQUIRED" and _preference_terms(preferences):
+                candidates = entry["products"]
+                entry["unverified_candidates_count"] = sum(
+                    product.get("preference_evaluation") != "MATCHED" for product in candidates
+                )
+                entry["products"] = [
+                    product for product in candidates
+                    if product.get("preference_evaluation") == "MATCHED"
+                ]
     return {
         "query": query.strip() if isinstance(query, str) else "",
         "declared_preferences": {
