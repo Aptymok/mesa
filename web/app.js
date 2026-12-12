@@ -533,6 +533,9 @@
       (data.results || []).forEach((entry) => {
         const section = element("section", "need-card");
         section.append(element("h3", "", entry.provider === "shopify_global_catalog" ? "Shopify · Global Catalog" : "WooCommerce · " + entry.store));
+        if (data.declared_preferences && data.declared_preferences.value) {
+          section.append(element("p", "need-meta", "PREFERENCE CHECK: NOT VERIFIED — this is a catalog candidate, not a confirmed match."));
+        }
         let payload = entry.products || entry.result || entry;
         if (entry.provider === "shopify_global_catalog" && entry.result && Array.isArray(entry.result.content)) {
           const textPart = entry.result.content.find((part) => part && part.type === "text" && typeof part.text === "string");
