@@ -4,13 +4,14 @@ import json, uuid
 from datetime import datetime, timezone
 from typing import Any, Mapping
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
+from mesa.cors import default_cors_headers
 from mesa.observatory import calculate_observatory
 from mesa.public_evidence import build_public_evidence_record, validate_public_record, PublicEvidenceError
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.passport_events import append_operation_event
 
 def response(status: int, payload: Mapping[str, Any]) -> dict[str, Any]:
-    return {"statusCode": status, "headers": {"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"https://mesa-jmarin-1113.vercel.app","vary":"Origin"}, "body": json.dumps(payload,separators=(",",":"),ensure_ascii=False)}
+    return {"statusCode": status, "headers": {"content-type":"application/json","cache-control":"no-store",**default_cors_headers()}, "body": json.dumps(payload,separators=(",",":"),ensure_ascii=False)}
 
 def scan_all(client: Any, table_name: str) -> list[dict[str, Any]]:
     items=[]; kwargs={"TableName":table_name}
