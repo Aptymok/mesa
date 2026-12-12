@@ -131,6 +131,12 @@
             </div>
             <label for="maximum-unit-price">Maximum unit price <span class="optional">OPTIONAL · DECIMAL</span></label>
             <input id="maximum-unit-price" name="maximum_unit_price" inputmode="decimal" placeholder="e.g. 125.50">
+            <div class="field-grid">
+              <div style="grid-column:1/-1"><label for="item-preferences">What matters about this item? <span class="optional">OPTIONAL</span></label><input id="item-preferences" name="preferences" maxlength="240" placeholder="e.g. black, cotton, size M, USB-C"></div>
+              <div><label for="preference-mode">How important is it?</label><select id="preference-mode" name="preference_mode"><option value="REQUIRED">Must have — do not substitute</option><option value="PREFERRED">Preferred — use to rank options</option></select></div>
+            </div>
+            <label style="display:flex;gap:10px;align-items:center;margin-top:12px"><input id="remember-preferences" type="checkbox" style="width:auto"> Remember these as defaults on this device</label>
+            <p class="form-footnote">Required means MESA must not present a known mismatch as a match. Preferred means it may rank other options, but must disclose the difference. Unknown product details remain unverified.</p>
             <div class="form-footnote"><span class="state-indicator state-blue"></span><span>Your need is stored as <strong>DECLARED</strong>. Priority sets coordination urgency; it does not authorize a purchase.</span></div>
             <div class="form-actions"><button class="button button-primary" id="submit-request" type="submit" disabled>Create need <span>→</span></button><span class="form-lock" id="request-lock">Sign-in and API connection required</span></div>
             <div class="form-feedback" id="request-feedback" role="status" aria-live="polite"></div>
