@@ -52,6 +52,8 @@ def create_need_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name:
             needed_by=body.get("needed_by"),
             currency=body.get("currency"),
             maximum_unit_price=body.get("maximum_unit_price"),
+            preferences=body.get("preferences"),
+            preference_mode=body.get("preference_mode", "PREFERRED"),
         )
     except NeedError as exc:
         return _response(400, {"error": "need_rejected", "detail": str(exc)})
@@ -161,6 +163,8 @@ def list_needs_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: 
                 "search_deadline_at": item.get("search_deadline_at", {}).get("S", ""),
                 "currency": item.get("currency", {}).get("S", ""),
                 "maximum_unit_price": item.get("maximum_unit_price", {}).get("S", ""),
+                "preferences": item.get("preferences", {}).get("S", ""),
+                "preference_mode": item.get("preference_mode", {}).get("S", "PREFERRED"),
             })
     except Exception:
         return _response(503, {"error": "owned_need_list_not_available"})
