@@ -1,0 +1,50 @@
+import json
+from unittest.mock import patch
+
+from mesa import product_discovery as discovery
+
+
+def test_shopify_global_uses_current_catalog_mcp_contract():
+    captured = {}
+    def fake(url, payload=None, **kwargs):
+        captured["url"] = url
+        captured["payload"] = payload
+        return {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{\"products\":[]}"}]}}
+    with patch.object(discovery, "_json_request", side_effect=fake):
+        result = discovery.search_shopify_global("calzones", country="MX")
+    assert result["provider"] == "shopify_global_catalog"
+    assert captured["url"] == "https://catalog.shopify.com/api/ucp/mcp"
+    assert captured["payload"]["params"]["name"] == "search_catalog"
+    args = captured["payload"]["params"]["arguments"]
+    assert args["catalog"]["query"] == "calzones"
+    assert args["catalog"]["filters"]["ships_to"]["country"] == "MX"
+
+
+def test_woocommerce_store_search_uses_public_store_api_and_normalizes():
+    payload = [{
+        "id": 12, "name": "Calzón", "permalink": "https://tienda.example/product/c",
+        "prices": {"price": "12900", "regular_price": "14900", "currency_code": "MXN", "currency_minor_unit": 2},
+        "is_in_stock": True, "stock_status": "instock", "images": [{"src": "https://tienda.example/image.jpg"}]
+    }]
+    with patch.object(discovery, "_safe_store_base", return_value="https://tienda.example"), patch.object(discovery, "_json_request", return_value=payload):
+        result = discovery.search_woocommerce_store("https://tienda.example", "calzones")
+    assert result["count"] == 1
+    assert result["products"][0]["price_minor"] == "12900"
+    assert result["products"][0]["availability"] is True
+
+
+def test_private_store_hosts_are_rejected():
+    for url in ("http://example.com", "https://localhost", "https://127.0.0.1", "https://user:pass@example.com"):
+        try:
+            discovery._safe_store_base(url)
+        except discovery.ProductDiscoveryError:
+            continue
+        raise AssertionError(f"unsafe URL accepted: {url}")
+
+
+def test_global_discovery_reports_woocommerce_scope_honestly():
+    with patch.object(discovery, "search_shopify_global", return_value={"provider": "shopify_global_catalog"}):
+        result = discovery.discover_products(query="calzones")
+    assert result["coverage"]["shopify"] == "GLOBAL_CATALOG"
+    assert result["coverage"]["woocommerce"] == "NOT_SEARCHED_NO_STORE_URL"
+    assert result["purchase_authorized"] is False
