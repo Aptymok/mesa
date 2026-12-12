@@ -2619,6 +2619,8 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
                 store_url=body.get("store_url"),
                 country=body.get("country", "MX"),
                 limit=body.get("limit", 10),
+                preferences=body.get("preferences"),
+                preference_mode=body.get("preference_mode", "PREFERRED"),
             )
         except (json.JSONDecodeError, ProductDiscoveryError, TypeError, ValueError) as exc:
             return _response(400, {"error": "product_search_rejected", "detail": str(exc)})
