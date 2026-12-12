@@ -552,6 +552,11 @@
             const amount = Number(product.price_minor);
             const price = Number.isFinite(amount) && Number.isInteger(unit) ? (amount / Math.pow(10, unit)).toFixed(unit) + " " + (product.currency_code || "") : "Price not reported";
             card.append(element("p", "need-meta", price + " · Availability: " + (product.stock_status || "NOT_REPORTED")));
+            if (data.declared_preferences && data.declared_preferences.value) {
+              card.append(element("p", "need-meta", product.preference_evaluation === "MATCHED"
+                ? "SOURCE CHECK: MATCHED · every declared phrase appears in returned product fields."
+                : "SOURCE CHECK: NOT VERIFIED · do not treat as a confirmed match."));
+            }
             if (product.permalink) {
               const link = element("a", "text-button", "Open source product ↗");
               link.href = product.permalink; link.target = "_blank"; link.rel = "noopener noreferrer";
