@@ -1,0 +1,193 @@
+"""Read-only cross-merchant Shopify and public WooCommerce product discovery.
+
+Shopify uses its current Global Catalog MCP endpoint. WooCommerce uses the
+unauthenticated Store API for a specific public store URL. No cart, checkout,
+order, payment, or inventory mutation is performed here.
+"""
+from __future__ import annotations
+
+import json
+import ipaddress
+import re
+import socket
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
+from typing import Any, Mapping
+
+SHOPIFY_MCP_URL = "https://catalog.shopify.com/api/ucp/mcp"
+SHOPIFY_AGENT_PROFILE = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/valid-with-capabilities.json"
+SHOPIFY_TIMEOUT = 20
+WOO_TIMEOUT = 15
+
+
+class ProductDiscoveryError(RuntimeError):
+    pass
+
+
+def _json_request(url: str, payload: Mapping[str, Any] | None = None, *, timeout: int = 15) -> Any:
+    body = None if payload is None else json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    headers = {"Accept": "application/json", "User-Agent": "MESA-Product-Discovery/1.0"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ProductDiscoveryError("Product source response exceeded the size limit.")
+            return json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        raise ProductDiscoveryError(f"Product source returned HTTP {exc.code}.") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ProductDiscoveryError("Product source could not be reached.") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ProductDiscoveryError("Product source returned invalid JSON.") from exc
+
+
+def _safe_store_base(value: str) -> str:
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ProductDiscoveryError("A valid public store URL is required for WooCommerce search.")
+    parts = urlsplit(value.strip())
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ProductDiscoveryError("Store URL must be an HTTPS public address.")
+    if parts.port not in (None, 443):
+        raise ProductDiscoveryError("Custom store URL ports are not supported.")
+    host = parts.hostname.lower().rstrip(".")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost") or host.endswith(".local"):
+        raise ProductDiscoveryError("Private network addresses are not accepted.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if not ip.is_global:
+            raise ProductDiscoveryError("Private network addresses are not accepted.")
+    except ValueError:
+        try:
+            addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ProductDiscoveryError("Store domain could not be resolved.") from exc
+        if not addresses:
+            raise ProductDiscoveryError("Store domain could not be resolved.")
+        for address in addresses:
+            if not ipaddress.ip_address(address[4][0]).is_global:
+                raise ProductDiscoveryError("Store domain resolves to a non-public address.")
+    return urlunsplit(("https", host, parts.path.rstrip("/"), "", ""))
+
+
+def _shopify_call(name: str, arguments: Mapping[str, Any], request_id: int) -> Any:
+    payload = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {
+            "name": name,
+            "arguments": {
+                "meta": {"ucp-agent": {"profile": SHOPIFY_AGENT_PROFILE}},
+                **dict(arguments),
+            },
+        },
+    }
+    response = _json_request(SHOPIFY_MCP_URL, payload, timeout=SHOPIFY_TIMEOUT)
+    if not isinstance(response, dict):
+        raise ProductDiscoveryError("Shopify Global Catalog returned a malformed MCP response.")
+    if response.get("error"):
+        raise ProductDiscoveryError("Shopify Global Catalog rejected the search request.")
+    result = response.get("result")
+    if not isinstance(result, dict):
+        raise ProductDiscoveryError("Shopify Global Catalog returned no result.")
+    if result.get("isError"):
+        raise ProductDiscoveryError("Shopify Global Catalog reported a search error.")
+    return result
+
+
+def search_shopify_global(query: str, *, country: str = "MX", limit: int = 10) -> dict[str, Any]:
+    if not isinstance(query, str) or not query.strip() or len(query) > 240:
+        raise ProductDiscoveryError("Search text must contain between 1 and 240 characters.")
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise ProductDiscoveryError("Country must be a two-letter ISO code.")
+    limit = max(1, min(int(limit), 50))
+    result = _shopify_call("search_catalog", {
+        "catalog": {
+            "query": query.strip(),
+            "view": "compact",
+            "filters": {"available": True, "ships_to": {"country": country}},
+            "context": {"address_country": country, "intent": "Product discovery and comparison"},
+            "pagination": {"limit": limit},
+        }
+    }, 1)
+    return {
+        "provider": "shopify_global_catalog",
+        "status": "OBSERVED",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "result": result,
+        "source": SHOPIFY_MCP_URL,
+    }
+
+
+def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10) -> dict[str, Any]:
+    if not isinstance(query, str) or not query.strip() or len(query) > 240:
+        raise ProductDiscoveryError("Search text must contain between 1 and 240 characters.")
+    base = _safe_store_base(store_url)
+    limit = max(1, min(int(limit), 100))
+    endpoint = base + "/wp-json/wc/store/v1/products?" + urlencode({
+        "search": query.strip(), "per_page": limit, "catalog_visibility": "search"
+    })
+    payload = _json_request(endpoint, timeout=WOO_TIMEOUT)
+    if not isinstance(payload, list):
+        raise ProductDiscoveryError("WooCommerce Store API returned an unexpected response.")
+    products = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        prices = item.get("prices") if isinstance(item.get("prices"), dict) else {}
+        images = item.get("images") if isinstance(item.get("images"), list) else []
+        products.append({
+            "id": item.get("id"),
+            "name": item.get("name"),
+            "permalink": item.get("permalink"),
+            "price_minor": prices.get("price"),
+            "regular_price_minor": prices.get("regular_price"),
+            "currency_code": prices.get("currency_code"),
+            "currency_minor_unit": prices.get("currency_minor_unit"),
+            "availability": item.get("is_in_stock"),
+            "stock_status": item.get("stock_status"),
+            "images": [image.get("src") for image in images if isinstance(image, dict) and isinstance(image.get("src"), str)],
+            "epistemic_status": "OBSERVED",
+        })
+    return {
+        "provider": "woocommerce_store_api",
+        "store": base,
+        "status": "OBSERVED",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+        "count": len(products),
+        "products": products,
+        "source": endpoint,
+    }
+
+
+def discover_products(*, query: str, store_url: str | None = None, country: str = "MX", limit: int = 10) -> dict[str, Any]:
+    """Search global Shopify inventory and, when supplied, a specific WooCommerce store."""
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    try:
+        results.append(search_shopify_global(query, country=country, limit=limit))
+    except ProductDiscoveryError as exc:
+        errors.append({"provider": "shopify_global_catalog", "error": str(exc)})
+    if store_url:
+        try:
+            results.append(search_woocommerce_store(store_url, query, limit=limit))
+        except ProductDiscoveryError as exc:
+            errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
+    return {
+        "query": query.strip() if isinstance(query, str) else "",
+        "results": results,
+        "errors": errors,
+        "coverage": {
+            "shopify": "GLOBAL_CATALOG",
+            "woocommerce": "ONLY_THE_EXPLICIT_STORE_URL" if store_url else "NOT_SEARCHED_NO_STORE_URL",
+        },
+        "epistemic_status": "OBSERVED" if results else "NOT_OBSERVED",
+        "purchase_authorized": False,
+        "orders_created": False,
+        "payments_authorized": False,
+    }
