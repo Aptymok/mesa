@@ -116,6 +116,7 @@ def test_required_preference_excludes_unverified_shopify_candidates():
     shopify_response = {"provider": "shopify_global_catalog", "result": {
         "content": [{"type": "text", "text": '{"products":[{"title":"Black shirt"}]}'}]
     }}
+    original_source_evidence = shopify_response["result"]
     with patch.object(discovery, "search_shopify_global", return_value=shopify_response):
         result = discovery.discover_products(
             query="shirt", preferences="black", preference_mode="REQUIRED"
@@ -123,7 +124,7 @@ def test_required_preference_excludes_unverified_shopify_candidates():
     shopify = result["results"][0]
     assert shopify["unverified_candidates_excluded"] is True
     assert "result" not in shopify
-    assert shopify["source_evidence"] == shopify_response["result"]
+    assert shopify["source_evidence"] == original_source_evidence
     assert result["declared_preferences"]["evaluation"] == "NOT_VERIFIED"
 
 
