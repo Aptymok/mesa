@@ -42,6 +42,24 @@ jobs:
         run: python -m pip install -r infra/requirements.txt
       - name: Synthesize AWS infrastructure
         run: python infra/app.py
+      - name: Smoke-test deployed MESA API from GitHub runner
+        if: github.event_name != 'pull_request'
+        env:
+          MESA_API_BASE_URL: https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors --max-time 20 \
+            "${MESA_API_BASE_URL}/health" --output /tmp/mesa-health.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          health = json.loads(Path("/tmp/mesa-health.json").read_text())
+          assert health.get("service") == "mesa-api", health
+          assert health.get("status") == "alive", health
+          assert health.get("readiness") == "incomplete", health
+          assert health.get("production_payments_enabled") is False, health
+          print("MESA API reachable; backend alive; readiness remains incomplete; production payments remain disabled.")
+          PY
       - name: Publish synthesized CloudFormation template for review
         uses: actions/upload-artifact@v4
         with:

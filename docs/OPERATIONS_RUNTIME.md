@@ -78,10 +78,13 @@ The commerce adapters expose provider-side idempotency lookup for reconciliation
 
 ## Deployment and validation boundary
 
-GitHub Actions runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. The synchronous API Lambda is configured for 25 seconds; model calls are bounded to 6 seconds and the HTTP agent-run paths are capped at two handoffs and one attempt to fit the API integration window. This validates the repository contract in GitHub-hosted CI. It does not mean the CDK stack has been deployed, that AWS resources exist, that a model provider has been called, that MCP is connected, or that a real CoDi payment or merchant fulfillment has occurred.
+**AWS deployment observed:** GitHub Actions run `49044775604` completed successfully for commit `4298ea7`. Its job log records `MesaStack UPDATE_COMPLETE` in account `206678448700`, region `us-east-1`. The deployed API Gateway base URL is `https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/`. This supersedes earlier historical notes in this repository that say the stack had not yet been deployed.
 
-No new MESA deployment is authorized by these code changes.
+The API exposes an unauthenticated `GET /health` contract returning `status=alive`, `readiness=incomplete`, and `production_payments_enabled=false`. The incomplete readiness and disabled production payments are intentional safety states, not a failed deployment. The GitHub CI workflow now performs an external HTTPS smoke check against this endpoint on pushes to `main` and manual runs. A successful smoke check proves reachability from the GitHub-hosted runner only; it does not prove reachability from a participant's browser/network or validate authenticated Cognito flows.
 
+GitHub Actions also runs `pytest`, Python compilation, JavaScript syntax checks, and CDK synthesis. The synchronous API Lambda is configured for 25 seconds; model calls are bounded to 6 seconds and the HTTP agent-run paths are capped at two handoffs and one attempt to fit the API integration window.
+
+Deployment of the backend is therefore **observed**; live provider operations remain **not observed**. No LLM provider call, external MCP session, verified Shopify/WooCommerce store, Pey settlement, real order creation, external fulfillment, IoT device RETURN, or CEP cryptographic verification is claimed by this deployment.
 
 ## Pey payment reconciliation client
 
@@ -120,4 +123,4 @@ The normal agent runtime accepts a host-supplied external-action executor. Agent
 
 ## Multi-commerce Supplier Discovery
 
-`run_multi_catalog_assessment` refreshes each registered Shopify/WooCommerce provider supplied by the trusted connector registry, preserves each provider's existing hash-linked workflow trace, and consolidates comparable observed offers without creating an offer or authorizing a purchase. A bounded freshness helper classifies observations as fresh or stale and signals when refresh is required. The production API still needs to enumerate registered connectors and invoke this multi-provider function; the existing single-store endpoint has not yet been replaced.
+`run_multi_catalog_assessment` refreshes each registered Shopify/WooCommerce provider supplied by the trusted connector registry, preserves each provider's existing hash-linked workflow trace, and consolidates comparable observed offers without creating an offer or authorizing a purchase. A bounded freshness helper classifies observations as fresh or stale and signals when refresh is required. The production API now enumerates registered merchant-store connectors and invokes this multi-provider function when more than one eligible provider is connected. This is implemented in the API route; successful live discovery still depends on real, verified merchant credentials and has not been empirically observed.

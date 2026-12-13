@@ -1,4 +1,31 @@
-# Estado operativo vigente — 9 de diciembre de 2026
+# MESA — Estado de entrega y operación verificado (12 de diciembre de 2026)
+
+## Estado actual: backend desplegado; validación externa final pendiente
+
+- Repositorio: `Aptymok/mesa`, rama `main`.
+- Último commit anterior a este lote: `4298ea731a8503c82b5d2426161b12e4887aedb4788e02a3ef3349c005a8279c`.
+- CI anterior: [run 49043681400](https://github.com/Aptymok/mesa/actions/runs/49043681400), concluido correctamente para ese commit.
+- Despliegue AWS: [run 49044775604](https://github.com/Aptymok/mesa/actions/runs/49044775604), concluido correctamente. El registro confirma `MesaStack UPDATE_COMPLETE` en la cuenta AWS `206678448700`, región `us-east-1`.
+- API Gateway: `https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/`.
+- Frontend Vercel previamente publicado: [producción](https://mesa-es0nulfkv-jmarin-1113.vercel.app), asociado al commit `4298ea7`.
+
+El despliegue AWS acredita que la infraestructura y el código de ese commit fueron actualizados. **No acredita** que las credenciales externas estén configuradas ni que una tienda, MCP, Pey, un agente con modelo real, un pago o una entrega hayan sido ejercitados.
+
+La ruta `GET /health` está diseñada para informar `status: alive`, `readiness: incomplete` y `production_payments_enabled: false`. Es deliberado: el backend puede estar vivo mientras las operaciones financieras reales siguen deshabilitadas. Este lote incorpora una comprobación automática desde GitHub Actions para comprobar la conectividad del runner con esa API. Esa comprobación no equivale a una prueba desde el navegador o la red local del participante.
+
+### Capacidades implementadas frente a operaciones aún no observadas
+
+El repositorio contiene el ciclo de necesidades y pasaportes, coordinación multiagente, descubrimiento de catálogo, registro de conectores, runtime MCP, gates de autorización, servicios de pago/QR y adaptadores comerciales. La existencia de código y pruebas unitarias no debe presentarse como integración externa validada.
+
+Siguen sin evidencia de operación real: llamada a un proveedor LLM con credenciales productivas; handshake y llamada a un servidor MCP externo; credenciales verificadas de una tienda Shopify o WooCommerce; cuenta Pey verificada y pago real; creación/read-back de un pedido real; fulfillment externo; telemetría de un dispositivo IoT; y validación criptográfica de CEP. No se deben simular ni sustituir con datos ficticios para la entrega del hackatón.
+
+La configuración del navegador en `web/config.js` contiene valores públicos de API Gateway y Cognito como fallback. No son secretos. No se debe afirmar que exista configuración dinámica de Pages por variables del workflow sin verificar el workflow de publicación y sus variables reales.
+
+**Precedencia documental:** esta sección y `docs/OPERATIONS_RUNTIME.md` describen el estado vigente. El resto del README conserva notas de evolución y decisiones históricas; si una sección antigua contradice este estado, no debe tratarse como estado operativo actual.
+
+---
+
+# Registro técnico e histórico de MESA
 
 ## Identidad de producto — Pasaporte de Realidad
 
