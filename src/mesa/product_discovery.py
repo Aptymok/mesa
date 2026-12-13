@@ -163,7 +163,7 @@ def _preference_status(source_product: Mapping[str, Any], preferences: str | Non
                         )
     source_text = " ".join(fields).casefold()
     return "MATCHED" if all(
-        re.search(r"(?<!\\w)" + re.escape(term) + r"(?!\\w)", source_text)
+        re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", source_text)
         for term in terms
     ) else "NOT_VERIFIED"
 

@@ -114,7 +114,7 @@ def test_required_preferences_exclude_unverified_woocommerce_candidates():
 
 def test_required_preference_excludes_unverified_shopify_candidates():
     shopify_response = {"provider": "shopify_global_catalog", "result": {
-        "content": [{"type": "text", "text": "{\\"products\\":[{\\"title\\":\\"Black shirt\\"}]}"}]
+        "content": [{"type": "text", "text": '{"products":[{"title":"Black shirt"}]}'}]
     }}
     with patch.object(discovery, "search_shopify_global", return_value=shopify_response):
         result = discovery.discover_products(
