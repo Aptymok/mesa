@@ -110,3 +110,30 @@ def test_required_preferences_exclude_unverified_woocommerce_candidates():
     woo = next(entry for entry in result["results"] if entry["provider"] == "woocommerce_store_api")
     assert [product["id"] for product in woo["products"]] == [1]
     assert woo["unverified_candidates_count"] == 1
+
+
+def test_required_preference_excludes_unverified_shopify_candidates():
+    shopify_response = {"provider": "shopify_global_catalog", "result": {
+        "content": [{"type": "text", "text": "{\\"products\\":[{\\"title\\":\\"Black shirt\\"}]}"}]
+    }}
+    with patch.object(discovery, "search_shopify_global", return_value=shopify_response):
+        result = discovery.discover_products(
+            query="shirt", preferences="black", preference_mode="REQUIRED"
+        )
+    shopify = result["results"][0]
+    assert shopify["unverified_candidates_excluded"] is True
+    assert "result" not in shopify
+    assert shopify["source_evidence"] == shopify_response["result"]
+    assert result["declared_preferences"]["evaluation"] == "NOT_VERIFIED"
+
+
+def test_preference_matching_ignores_urls_and_unrelated_metadata():
+    product = {
+        "name": "Classic shirt",
+        "permalink": "https://shop.example/black-shirt",
+        "attributes": [{"name": "Color", "terms": [{"name": "Blue"}]}],
+        "stock_status": "instock",
+    }
+    assert discovery._preference_status(product, "black") == "NOT_VERIFIED"
+    assert discovery._preference_status(product, "blue") == "MATCHED"
+    assert discovery._preference_status(product, "bl") == "NOT_VERIFIED"

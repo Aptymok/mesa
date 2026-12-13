@@ -134,9 +134,38 @@ def _preference_status(source_product: Mapping[str, Any], preferences: str | Non
     terms = _preference_terms(preferences)
     if not terms:
         return "NOT_APPLICABLE"
-    # Search only source-returned product fields. Missing attributes never count as a match.
-    source_text = json.dumps(source_product, ensure_ascii=False, sort_keys=True, default=str).casefold()
-    return "MATCHED" if all(term in source_text for term in terms) else "NOT_VERIFIED"
+    # Only customer-facing product attributes count. URLs, IDs, stock flags and
+    # unrelated metadata cannot accidentally satisfy a preference.
+    fields: list[str] = []
+    for key in ("name", "description", "short_description", "sku", "brand"):
+        value = source_product.get(key)
+        if isinstance(value, str):
+            fields.append(re.sub(r"<[^>]*>", " ", value))
+    for key in ("attributes", "categories", "brands"):
+        values = source_product.get(key)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if isinstance(item, str):
+                fields.append(item)
+            elif isinstance(item, dict):
+                for field in ("name", "slug", "option"):
+                    value = item.get(field)
+                    if isinstance(value, str):
+                        fields.append(value)
+                for field in ("terms", "options"):
+                    terms_value = item.get(field)
+                    if isinstance(terms_value, list):
+                        fields.extend(value for value in terms_value if isinstance(value, str))
+                        fields.extend(
+                            value.get("name", "") for value in terms_value
+                            if isinstance(value, dict) and isinstance(value.get("name"), str)
+                        )
+    source_text = " ".join(fields).casefold()
+    return "MATCHED" if all(
+        re.search(r"(?<!\\w)" + re.escape(term) + r"(?!\\w)", source_text)
+        for term in terms
+    ) else "NOT_VERIFIED"
 
 
 def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10,
@@ -204,8 +233,9 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
             results.append(search_woocommerce_store(store_url, query, limit=limit, preferences=preferences))
         except ProductDiscoveryError as exc:
             errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
-    # Required preferences are eligibility constraints: unverified products are not
-    # returned as eligible matches. Preferred settings only affect ranking.
+    # Required preferences are eligibility constraints across providers. WooCommerce
+    # has structured product attributes; Shopify's current MCP response is not yet
+    # normalized into comparable product records, so its candidates cannot qualify.
     for entry in results:
         if entry.get("provider") == "woocommerce_store_api":
             entry["products"].sort(key=lambda product: product.get("preference_evaluation") != "MATCHED")
@@ -218,6 +248,11 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
                     product for product in candidates
                     if product.get("preference_evaluation") == "MATCHED"
                 ]
+        elif entry.get("provider") == "shopify_global_catalog" and _preference_terms(preferences):
+            entry["preference_evaluation"] = "NOT_VERIFIED"
+            if preference_mode == "REQUIRED":
+                entry["unverified_candidates_excluded"] = True
+                entry["source_evidence"] = entry.pop("result", None)
     return {
         "query": query.strip() if isinstance(query, str) else "",
         "declared_preferences": {
@@ -225,14 +260,20 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
             "mode": preference_mode,
             "evaluation": (
                 "NOT_APPLICABLE" if not _preference_terms(preferences)
-                else "PARTIAL_SOURCE_MATCHES" if any(
+                else "PARTIALLY_VERIFIED" if (
+                    any(product.get("preference_evaluation") == "MATCHED"
+                        for entry in results if entry.get("provider") == "woocommerce_store_api"
+                        for product in entry.get("products", []))
+                    and any(entry.get("provider") == "shopify_global_catalog" for entry in results)
+                )
+                else "SOURCE_MATCHES_FOUND" if any(
                     product.get("preference_evaluation") == "MATCHED"
                     for entry in results if entry.get("provider") == "woocommerce_store_api"
                     for product in entry.get("products", [])
                 )
                 else "NOT_VERIFIED"
             ),
-            "notice": "WooCommerce phrases are checked against returned source fields. Shopify matches remain unverified until its product attributes are normalized."
+            "notice": "WooCommerce checks declared phrases against product-facing source attributes. Shopify candidates are unverified until its response is normalized; required preferences exclude them from eligible results."
         },
         "results": results,
         "errors": errors,

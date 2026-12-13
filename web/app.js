@@ -527,15 +527,24 @@
       root.append(heading);
       if (byId("item-preferences").value.trim()) {
         const preferenceNotice = data.declared_preferences && data.declared_preferences.value
-          ? "Preference declared (" + data.declared_preferences.mode + "): " + data.declared_preferences.value + ". Verification: NOT VERIFIED. MESA will not label an option as matching until source attributes support that conclusion."
+          ? "Preference declared (" + data.declared_preferences.mode + "): " + data.declared_preferences.value +
+            ". Evaluation: " + (data.declared_preferences.evaluation || "NOT_VERIFIED") +
+            ". MESA does not claim a match without supporting product attributes."
           : "Preference entered, but this API response did not confirm that it received or evaluated it. Treat every result as unverified; no preference guarantee is active yet.";
         root.append(element("p", "need-meta", preferenceNotice));
       }
       (data.results || []).forEach((entry) => {
         const section = element("section", "need-card");
         section.append(element("h3", "", entry.provider === "shopify_global_catalog" ? "Shopify · Global Catalog" : "WooCommerce · " + entry.store));
-        if (data.declared_preferences && data.declared_preferences.value) {
-          section.append(element("p", "need-meta", "PREFERENCE CHECK: NOT VERIFIED — this is a catalog candidate, not a confirmed match."));
+        if (entry.unverified_candidates_excluded) {
+          section.append(element("p", "need-meta", "REQUIRED PREFERENCE: no Shopify products are shown as eligible. The current Shopify response does not expose normalized attributes that MESA can verify against your requirement."));
+          root.append(section);
+          return;
+        }
+        if (entry.preference_evaluation === "NOT_VERIFIED" && data.declared_preferences && data.declared_preferences.value) {
+          section.append(element("p", "need-meta", "SOURCE CHECK: NOT VERIFIED — Shopify product attributes are not yet normalized for preference matching."));
+        } else if (data.declared_preferences && data.declared_preferences.value && entry.provider === "woocommerce_store_api") {
+          section.append(element("p", "need-meta", "SOURCE CHECK: WooCommerce candidates are checked against product-facing attributes."));
         }
         if (entry.unverified_candidates_count) {
           section.append(element("p", "need-meta", entry.unverified_candidates_count +

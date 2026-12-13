@@ -26,11 +26,15 @@ def test_list_needs_queries_only_authenticated_actor_partition():
                 "need_id": {"S": "need-1"}, "description": {"S": "Paper"},
                 "criticality": {"S": "RED"}, "need_status": {"S": "OPEN"},
                 "created_by": {"S": "buyer-1"},
+                "preferences": {"S": "black, size M"},
+                "preference_mode": {"S": "REQUIRED"},
             }]}
     response = api.list_needs_endpoint(buyer_event(), dynamodb=DB(), table_name="mesa")
     body = json.loads(response["body"])
     assert response["statusCode"] == 200
     assert body["needs"][0]["need_id"] == "need-1"
+    assert body["needs"][0]["preferences"] == "black, size M"
+    assert body["needs"][0]["preference_mode"] == "REQUIRED"
 
 
 def test_list_needs_rejects_missing_identity_before_database_access():
@@ -95,6 +99,7 @@ def test_need_passport_reconstructs_verified_chain_for_owner():
         "description": {"S": "Paper"}, "quantity": {"N": "3"}, "unit": {"S": "boxes"},
         "criticality": {"S": "YELLOW"}, "coordination_lane": {"S": "SCHEDULED"},
         "need_status": {"S": "OPEN"}, "search_status": {"S": "IN_PROGRESS"},
+        "preferences": {"S": "black, size M"}, "preference_mode": {"S": "REQUIRED"},
     }
     class DB:
         def get_item(self, **kwargs):
@@ -115,6 +120,8 @@ def test_need_passport_reconstructs_verified_chain_for_owner():
     assert body["chain_status"] == "VALID"
     assert body["events"][0]["event_type"] == "NEED_CREATED"
     assert body["agent_runs"][0]["run_id"] == "run-1"
+    assert body["need"]["preferences"] == "black, size M"
+    assert body["need"]["preference_mode"] == "REQUIRED"
 
 
 def test_need_passport_denies_another_authenticated_participant():

@@ -259,6 +259,8 @@ def get_need_passport_endpoint(
             "need_status": state.get("need_status", {}).get("S", ""),
             "search_status": state.get("search_status", {}).get("S", ""),
             "linked_operation_id": state.get("linked_operation_id", {}).get("S", ""),
+            "preferences": state.get("preferences", {}).get("S", ""),
+            "preference_mode": state.get("preference_mode", {}).get("S", "PREFERRED"),
         }
     except NeedError as exc:
         return _response(403, {"error": "need_owner_access_required", "detail": str(exc)})

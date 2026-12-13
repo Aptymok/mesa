@@ -425,3 +425,19 @@ def test_merchant_owned_need_does_not_create_buyer_operation():
     assert result["operation_id"] is None
     assert result["operation_link_status"] == "NOT_LINKED"
     assert len(db.transactions[0]["TransactItems"]) == 3
+
+
+def test_need_persists_preferences_as_declared_constraints():
+    db = RecordingDynamo()
+    create_need(
+        client=db, table_name="mesa-operation-events", actor=human(),
+        description="Find a shirt", quantity=1, unit="piece", criticality="YELLOW",
+        preferences="black, size M", preference_mode="REQUIRED",
+        now=datetime(2026, 12, 6, 10, 0, tzinfo=timezone.utc),
+    )
+    state = db.transactions[0]["TransactItems"][0]["Put"]["Item"]
+    event = db.transactions[0]["TransactItems"][2]["Put"]["Item"]
+    assert state["preferences"] == {"S": "black, size M"}
+    assert state["preference_mode"] == {"S": "REQUIRED"}
+    assert '"preferences":"black, size M"' in event["payload_json"]["S"]
+    assert '"preference_mode":"REQUIRED"' in event["payload_json"]["S"]
