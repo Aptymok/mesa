@@ -105,3 +105,37 @@ def test_need_coordination_rejects_closed_need():
             secrets_client=SimpleNamespace(get_secret_value=lambda **kwargs: {}),
             model_gateway_secret_arn="secret", need_id="need-1", actor=actor(),
         )
+
+
+def test_linked_need_search_persists_even_without_model_credentials(monkeypatch):
+    db = NeedDB()
+    original = db.get_item
+    def linked(**kwargs):
+        value = original(**kwargs)
+        if kwargs["Key"]["record_key"]["S"] == "NEED_STATE":
+            value["Item"]["linked_operation_id"] = {"S": "op-1"}
+            value["Item"]["preferences"] = {"S": "Black, 2 meters"}
+        return value
+    db.get_item = linked
+    monkeypatch.setattr(automation, "build_operation_passport", lambda **kwargs: {
+        "event_chain_status": "VALID", "state": {"buyer_id": "buyer-1"}
+    })
+    def search(**kwargs):
+        assert kwargs["preferences"] == "Black, 2 meters"
+        return {"query": kwargs["query"], "declared_preferences": {"value": kwargs["preferences"]},
+                "results": [{"provider": "shopify_global_catalog", "candidates": [{"variant_id": "v1"}]}], "errors": []}
+    monkeypatch.setattr(automation, "discover_products", search)
+    captured = {}
+    def append(**kwargs):
+        captured.update(kwargs)
+        return {"event_hash": "b" * 64}
+    monkeypatch.setattr(automation, "append_operation_event", append)
+    result = coordinate_need(client=db, table_name="mesa", secrets_client=None,
+        model_gateway_secret_arn="", need_id="need-1", actor=actor())
+    assert captured["operation_id"] == "op-1"
+    assert captured["event_type"] == "SUPPLIER_DISCOVERY_RETURNED"
+    assert captured["payload"]["merchant_offer_confirmed"] is False
+    assert result["supplier_search_observed"] is True
+    assert result["run_status"] == "SEARCH_COMPLETED_MODEL_UNAVAILABLE"
+    assert result["execution_count"] == 0
+    assert result["payment_authorized"] is False
