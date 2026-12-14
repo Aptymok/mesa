@@ -186,13 +186,16 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                     discrepancies = True
                     continue
                 # Store only the non-sensitive financial evidence needed for this receipt.
-                if not tx.amount.is_finite() or tx.amount <= 0 or tx.amount > Decimal("1000000000"):
+                if not tx.amount.is_finite() or tx.amount <= 0 or tx.amount > Decimal("1000000000") or tx.amount != tx.amount.quantize(Decimal("0.01")):
                     discrepancies = True
                     continue
-                receipt = {"transaction_id": tx.transaction_id, "amount": format(tx.amount, "f"),
+                receipt = {"transaction_id": tx.transaction_id, "amount": format(tx.amount, ".2f"),
                     "currency": tx.currency, "date_paid": tx.date_paid,
                     "source": "PEY_QR_TRANSACTION_READBACK"}
                 if tx.transaction_id in seen and seen[tx.transaction_id] != receipt:
+                    discrepancies = True
+                    continue
+                if tx.transaction_id not in seen and len(seen) >= 100:
                     discrepancies = True
                     continue
                 seen[tx.transaction_id] = receipt
@@ -239,6 +242,14 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
         if _value(item, "amount") != amount_text or _value(item, "concept") != concept:
             return _response(409, {"error": "request_reference_already_used"})
         return _response(200, {"request": _record(item, include_qr=_value(item, "bank_account_id") == config["bank_account_id"]), "replayed": True})
+    try:
+        history = dynamodb.query(TableName=table_name, ConsistentRead=True, Limit=50,
+            KeyConditionExpression="operation_id = :owner AND begins_with(record_key, :prefix)",
+            ExpressionAttributeValues={":owner": {"S": partition}, ":prefix": {"S": "REQUEST#"}})
+        if history.get("LastEvaluatedKey") or any(_value(row, "status") in {"CREATION_RESERVED", "CREATION_OUTCOME_UNKNOWN"} for row in history.get("Items", [])):
+            return _response(409, {"error": "personal_history_review_required", "detail": "Review any uncertain creation or partial history before generating a new request."})
+    except Exception:
+        return _response(503, {"error": "personal_history_not_available"})
     try:
         account = pey.get_bank_account(config["bank_account_id"])
         if (account.codi_status != "ACTIVE" or account.entity.upper() != "PERSON"
