@@ -310,7 +310,7 @@ class MesaStack(Stack):
         for method in ("GET", "POST"):
             personal.add_method(method, integration, authorizer=authorizer,
                                 authorization_type=apigateway.AuthorizationType.COGNITO)
-        for action in ("verify-account", "reconcile"):
+        for action in ("verify-account", "reconcile", "request-access"):
             personal.add_resource(action).add_method("POST", integration, authorizer=authorizer,
                                 authorization_type=apigateway.AuthorizationType.COGNITO)
 
