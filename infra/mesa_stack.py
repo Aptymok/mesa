@@ -300,6 +300,15 @@ class MesaStack(Stack):
         )
         api.root.add_resource("health").add_method("GET", integration)
 
+        profile = api.root.add_resource("profile")
+        for method in ("GET", "PUT"):
+            profile.add_method(method, integration, authorizer=authorizer,
+                               authorization_type=apigateway.AuthorizationType.COGNITO)
+        api.root.add_resource("merchant-sales").add_method(
+            "GET", integration, authorizer=authorizer,
+            authorization_type=apigateway.AuthorizationType.COGNITO,
+        )
+
         observatory = api.root.add_resource("observatory")
         observatory.add_method(
             "GET", integration, authorizer=authorizer,
