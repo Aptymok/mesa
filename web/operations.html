@@ -233,7 +233,7 @@
           </form>
           <form class="form-panel merchant-form" id="payment-consent-form">
             <div class="panel-heading"><div><div class="eyebrow">PAYMENT DESTINATION AUTHORITY</div><h2>Authorize merchant account</h2></div></div>
-            <label for="consent-merchant-id">Merchant ID</label><input id="consent-merchant-id" required>
+            <label for="consent-offer">Confirmed offer</label><select id="consent-offer" required><option value="">Open a passport with a confirmed offer first</option></select><p class="need-meta" id="consent-scope">No offer selected.</p><label for="consent-merchant-id">Merchant ID</label><input id="consent-merchant-id" required readonly>
             <label for="consent-id">Consent reference</label><input id="consent-id" required>
             <label for="bank-account-id">Pey bank account ID</label><input id="bank-account-id" required>
             <label for="declared-legal-name">Declared legal name</label><input id="declared-legal-name" required>
