@@ -298,7 +298,9 @@
     panel.append(element("h3", "", "Pay with your banking app."));
     panel.append(element("p", "need-meta", "Provider-issued payment request. This is not a settlement receipt."));
     if (expiry && Number.isFinite(expiry)) panel.append(element("p", "need-meta", "Valid until " + new Date(expiry).toLocaleString()));
-    const supplied = typeof instrument.qr_image_base64 === "string" ? instrument.qr_image_base64.replace(/^data:image\\/png;base64,/, "") : "";
+    const rawImage = typeof instrument.qr_image_base64 === "string" ? instrument.qr_image_base64 : "";
+    const prefix = "data:image/png;base64,";
+    const supplied = rawImage.startsWith(prefix) ? rawImage.slice(prefix.length) : rawImage;
     if (supplied.length <= 120000 && /^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(supplied)) {
       const image = document.createElement("img"); image.className = "mesa-codi-qr";
       image.alt = "CoDi payment QR issued by Pey"; image.src = "data:image/png;base64," + supplied; panel.append(image);
