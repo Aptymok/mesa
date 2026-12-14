@@ -159,3 +159,22 @@ body{background:var(--canvas);color:var(--ink)}
 .main-footer{border-top:1px solid var(--line)}
 .quick-guide-panel{border-radius:2px;box-shadow:0 12px 28px #17191c12}
 @media(max-width:720px){.sidebar{background:#f6f5f1}.nav-item.is-active{box-shadow:inset 0 -2px 0 var(--blue)}}
+
+/* Reality Passport · chronological evidence edition */
+.mesa-timeline{margin:28px 0 16px;padding:clamp(18px,3vw,32px);border:1px solid var(--line);border-radius:12px;background:var(--surface);text-align:left}
+.mesa-timeline h3,.mesa-codi h3{font-family:var(--display,Manrope,sans-serif);font-size:clamp(21px,3vw,30px);letter-spacing:-.06em;line-height:1.15;margin:10px 0}
+.mesa-timeline-list{list-style:none;padding:8px 0 0;margin:20px 0}
+.mesa-timeline-item{display:grid;grid-template-columns:40px minmax(0,1fr);gap:18px;position:relative;padding:0 0 25px}
+.mesa-timeline-item:not(:last-child)::before{content:"";position:absolute;top:34px;bottom:0;left:19px;width:1px;background:var(--line)}
+.mesa-timeline-index{height:38px;width:38px;display:grid;place-items:center;font:500 12px var(--mono);color:var(--blue);border:1px solid var(--blue);background:var(--surface);border-radius:50%;z-index:1}
+.mesa-timeline-content h4{margin:5px 0 9px;font-size:17px;font-weight:650;letter-spacing:-.025em}
+.mesa-timeline-time,.mesa-timeline-hash{font:11px/1.6 var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.mesa-timeline-hash{margin:7px 0 0}.mesa-next-steps{margin-top:22px;border-top:1px solid var(--line);padding-top:15px}
+.mesa-checkpoint{display:flex;justify-content:space-between;gap:14px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}
+.mesa-checkpoint strong{font:500 11px/1.5 var(--mono);text-align:right;overflow-wrap:anywhere}
+.mesa-export-actions{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 24px}
+.mesa-codi{padding:24px;margin:16px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface);text-align:center}
+.mesa-codi-qr{display:block;width:min(240px,100%);height:auto;margin:20px auto;padding:12px;background:white;image-rendering:pixelated}
+#woocommerce-store-url{box-sizing:border-box;width:100%;resize:vertical;font:inherit;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+@media(max-width:520px){.mesa-timeline-item{gap:12px}.mesa-checkpoint{flex-wrap:wrap}.mesa-checkpoint strong{text-align:left}}
+@media print{.mesa-timeline{box-shadow:none;border:0}.mesa-timeline-item{break-inside:avoid}.mesa-export-actions,.mesa-codi{display:none}}

@@ -138,3 +138,23 @@ def test_preference_matching_ignores_urls_and_unrelated_metadata():
     assert discovery._preference_status(product, "black") == "NOT_VERIFIED"
     assert discovery._preference_status(product, "blue") == "MATCHED"
     assert discovery._preference_status(product, "bl") == "NOT_VERIFIED"
+
+
+def test_multi_store_search_returns_each_source_and_does_not_authorize_payment():
+    def woo(url, query, **kwargs):
+        return {"provider": "woocommerce_store_api", "store": url, "products": []}
+    with patch.object(discovery, "search_shopify_global", return_value={"provider": "shopify_global_catalog"}), \
+         patch.object(discovery, "search_woocommerce_store", side_effect=woo):
+        result = discovery.discover_products(query="paper", store_urls=[
+            "https://one.example", "https://two.example", "https://one.example"])
+    assert result["coverage"]["woocommerce_stores_requested"] == 2
+    assert [entry["store"] for entry in result["results"] if entry.get("store")] == [
+        "https://one.example", "https://two.example"]
+    assert result["payments_authorized"] is False
+
+
+def test_multi_store_search_rejects_excessive_sources():
+    import pytest
+    with pytest.raises(discovery.ProductDiscoveryError):
+        discovery.discover_products(query="paper", store_urls=[
+            "https://one.example", "https://two.example", "https://three.example", "https://four.example"])

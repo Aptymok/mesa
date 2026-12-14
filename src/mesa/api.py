@@ -1128,6 +1128,7 @@ def create_authorized_qr_endpoint(
         "operation_id": operation_id,
         "qr_id": qr.qr_id,
         "qr_string": qr.qr_string,
+        "qr_image_base64": getattr(qr, "qr_image_base64", None),
         "amount": format(offer.amount, "f"),
         "currency": offer.currency,
         "payment_status": "PENDING",
@@ -1282,6 +1283,7 @@ def create_buyer_payment_authorization_endpoint(
                             elif existing_status == "QR_CREATED":
                                 qr_issuance = {"status": "QR_CREATED", "qr_id": existing_intent.get("qr_id", {}).get("S", ""),
                                                "qr_string": existing_intent.get("qr_string", {}).get("S", ""),
+                                               "qr_image_base64": existing_intent.get("qr_image_base64", {}).get("S"),
                                                "idempotent_replay": True}
                             else:
                                 qr_issuance = {"status": existing_status, "idempotent_replay": True}
@@ -1305,7 +1307,8 @@ def create_buyer_payment_authorization_endpoint(
                                 num_ref=str(int(hashlib.sha256(authorization.authorization_id.encode()).hexdigest()[:12], 16) % 9999999 + 1).zfill(7),
                                 expiration_seconds=qr_expiry, now=now,
                             )
-                            qr_issuance = {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string}
+                            qr_issuance = {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string,
+                                           "qr_image_base64": getattr(qr, "qr_image_base64", None)}
                     else:
                         qr_issuance = {"status": "BLOCKED_INSUFFICIENT_VALIDITY"}
                 else:
@@ -2628,6 +2631,7 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             result = discover_products(
                 query=body.get("query"),
                 store_url=body.get("store_url"),
+                store_urls=body.get("store_urls"),
                 country=body.get("country", "MX"),
                 limit=body.get("limit", 10),
                 preferences=body.get("preferences"),
