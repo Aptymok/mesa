@@ -371,6 +371,9 @@ def create_authorized_qr(
             f"QR creation outcome is {failure_status}; do not retry automatically. Reconcile with Pey first."
         ) from exc
 
+    image = getattr(qr, "qr_image_base64", None)
+    # Only retain a bounded provider image; QR text remains the source payload.
+    image = image if isinstance(image, str) and 0 < len(image) <= 120000 else None
     try:
         dynamodb.transact_write_items(
             TransactItems=[
@@ -396,7 +399,8 @@ def create_authorized_qr(
                         "TableName": table_name,
                         "Key": intent_key,
                         "UpdateExpression": (
-                            "SET intent_status = :created, qr_id = :qr, qr_string = :qr_string"
+                            "SET intent_status = :created, qr_id = :qr, qr_string = :qr_string" +
+                            (", qr_image_base64 = :qr_image" if image else "")
                         ),
                         "ConditionExpression": "intent_status = :creating",
                         "ExpressionAttributeValues": {
@@ -404,6 +408,7 @@ def create_authorized_qr(
                             ":creating": {"S": "CREATING"},
                             ":qr": {"S": qr.qr_id},
                             ":qr_string": {"S": qr.qr_string},
+                            **({":qr_image": {"S": image}} if image else {}),
                         },
                     }
                 },
