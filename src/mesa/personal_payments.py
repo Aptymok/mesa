@@ -110,13 +110,33 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             page = dynamodb.query(TableName=table_name, ConsistentRead=True, Limit=50,
                 KeyConditionExpression="operation_id = :owner AND begins_with(record_key, :prefix)",
                 ExpressionAttributeValues={":owner": {"S": partition}, ":prefix": {"S": "REQUEST#"}})
-            records = [_record(item, include_qr=True) for item in page.get("Items", [])]
+            records = [_record(item, include_qr=bool(config and _value(item, "bank_account_id") == config["bank_account_id"])) for item in page.get("Items", [])]
             records.sort(key=lambda item: item["created_at"], reverse=True)
+            access = _load(dynamodb, table_name, {"operation_id": {"S": partition}, "record_key": {"S": "ACCESS_REQUEST"}})
             return _response(200, {"account_status": "APPROVAL_RECORDED" if config else "APPROVAL_REQUIRED",
+                "access_request": {"status": "REQUESTED", "requested_at": _value(access, "requested_at")} if access else None,
                 "requests": records, "coverage": "PARTIAL" if page.get("LastEvaluatedKey") else "COMPLETE",
                 "account_holder_name": config["account_holder_name"] if config else None})
         except Exception:
             return _response(503, {"error": "personal_history_not_available"})
+
+    if method == "POST" and route.endswith("/request-access"):
+        try:
+            body = json.loads(event.get("body") or "{}")
+            if not isinstance(body, dict) or set(body) != {"confirmed"} or body["confirmed"] is not True:
+                return _response(400, {"error": "personal_access_request_requires_confirmation"})
+            access_key = {"operation_id": {"S": partition}, "record_key": {"S": "ACCESS_REQUEST"}}
+            existing = _load(dynamodb, table_name, access_key)
+            if existing:
+                return _response(200, {"status": "REQUESTED", "requested_at": _value(existing, "requested_at")})
+            requested_at = _now().isoformat()
+            dynamodb.put_item(TableName=table_name, Item={**access_key,
+                "actor_id": {"S": actor.actor_id}, "requested_at": {"S": requested_at},
+                "status": {"S": "REQUESTED"}, "purpose": {"S": "OWN_ACCOUNT_PERSONAL_CODI_COLLECTION"}},
+                ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+            return _response(201, {"status": "REQUESTED", "requested_at": requested_at})
+        except Exception:
+            return _response(503, {"error": "personal_access_request_not_confirmed"})
 
     if not config:
         return _response(403, {"error": "personal_provider_approval_required",
@@ -166,9 +186,16 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                     discrepancies = True
                     continue
                 # Store only the non-sensitive financial evidence needed for this receipt.
-                seen[tx.transaction_id] = {"transaction_id": tx.transaction_id, "amount": str(tx.amount),
+                if not tx.amount.is_finite() or tx.amount <= 0 or tx.amount > Decimal("1000000000"):
+                    discrepancies = True
+                    continue
+                receipt = {"transaction_id": tx.transaction_id, "amount": format(tx.amount, "f"),
                     "currency": tx.currency, "date_paid": tx.date_paid,
                     "source": "PEY_QR_TRANSACTION_READBACK"}
+                if tx.transaction_id in seen and seen[tx.transaction_id] != receipt:
+                    discrepancies = True
+                    continue
+                seen[tx.transaction_id] = receipt
             receipts = list(seen.values())
             expected = Decimal(_value(item, "amount"))
             if any(Decimal(r["amount"]) != expected for r in receipts):
@@ -211,7 +238,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     if item:
         if _value(item, "amount") != amount_text or _value(item, "concept") != concept:
             return _response(409, {"error": "request_reference_already_used"})
-        return _response(200, {"request": _record(item, include_qr=True), "replayed": True})
+        return _response(200, {"request": _record(item, include_qr=_value(item, "bank_account_id") == config["bank_account_id"]), "replayed": True})
     try:
         account = pey.get_bank_account(config["bank_account_id"])
         if (account.codi_status != "ACTIVE" or account.entity.upper() != "PERSON"
