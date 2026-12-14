@@ -5,7 +5,8 @@
   let session = window.MESA_SESSION || null;
   let idToken = null;
   const byId = (id) => document.getElementById(id);
-  const views = ["overview", "requests", "merchant", "passport", "observatory", "settings"];
+  const views = ["overview", "profile", "requests", "pay", "money", "activity", "merchant", "sales", "agents", "passport", "observatory", "settings"];
+  let ownedNeeds = [];
   let healthState = "unknown";
   document.body.classList.toggle("is-guest", !session);
 
@@ -108,9 +109,8 @@
       const encoded = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
       const claims = JSON.parse(atob(encoded + "=".repeat((4 - encoded.length % 4) % 4)));
       const groups = claims["cognito:groups"] || [];
-      return ["buyer", "merchant_owner"].filter((role) =>
-        groups.includes(role === "buyer" ? "buyers" : "merchant_owners")
-      );
+      const roles = ["buyer", "merchant_owner"].filter((role) => groups.includes(role === "buyer" ? "buyers" : "merchant_owners"));
+      return roles.length ? roles : ["buyer"];
     } catch { return []; }
   }
 
@@ -145,6 +145,10 @@
     byId("create-payment-qr").disabled = !ready;
     byId("save-connection").disabled = !ready;
     byId("refresh-connections").disabled = !ready;
+    byId("profile-save").disabled = !ready;
+    const vendor = ready && assignedRoles().includes("merchant_owner");
+    document.querySelectorAll("[data-vendor-only]").forEach(node => {node.hidden = !vendor;});
+    byId("save-connection").disabled = !vendor;
 
     byId("sign-in").hidden = Boolean(session);
     byId("sign-in").disabled = !authConfigReady();
@@ -166,17 +170,18 @@
   }
 
   function routeForView(name) {
-    return { overview: "", requests: "requests", merchant: "merchant", passport: "passport", observatory: "observatory", settings: "settings" }[name] ?? "";
+    return name === "overview" ? "" : views.includes(name) ? name : "";
   }
 
   function viewFromLocation() {
     const route = window.location.hash.replace(/^#\/?/, "").split(/[/?]/)[0].toLowerCase();
     const aliases = { home: "overview", overview: "overview", requests: "requests", request: "requests", merchant: "merchant", passport: "passport", observatory: "observatory", settings: "settings", connections: "settings" };
-    return aliases[route] || "overview";
+    return aliases[route] || (views.includes(route) ? route : "overview");
   }
 
   function showView(name, options = {}) {
     if (!views.includes(name)) return;
+    if (["merchant","sales"].includes(name) && !assignedRoles().includes("merchant_owner")) name = "overview";
     views.forEach((view) => {
       const section = byId("view-" + view);
       if (!section) return;
@@ -187,7 +192,7 @@
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.classList.toggle("is-active", button.dataset.view === name);
     });
-    const labels = { overview: "Overview", requests: "Requests", merchant: "Merchant workspace", passport: "Reality Passport", observatory: "Operational Observatory", settings: "Settings / Connections" };
+    const labels = {overview:"Overview",profile:"My Profile",requests:"Find & Purchase",pay:"Pay",money:"Request Money",activity:"Activity & Receipts",merchant:"Your Stores",sales:"Your Sales",agents:"Your Agents",passport:"Reality Passports",observatory:"Observatory",settings:"Settings"};
     byId("breadcrumb-current").textContent = labels[name];
     if (options.syncUrl !== false) {
       const route = routeForView(name);
@@ -195,6 +200,11 @@
       if (window.location.pathname + window.location.hash !== next) window.history.pushState({ mesaView: name }, "", next);
     }
     if (name === "observatory") loadObservatory();
+    if (name === "profile") loadProfile();
+    if (name === "pay" || name === "activity") renderParticipantActivity();
+    if (name === "agents") renderAgentChoices();
+    if (name === "sales") loadSales();
+    if (name === "merchant") refreshConnections();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -230,7 +240,7 @@
     try { payload = raw ? JSON.parse(raw) : {}; } catch { payload = { message: raw }; }
     if (!response.ok) {
       const message = typeof payload.error === "string" ? payload.error : "The request could not be completed.";
-      throw new Error(message + " (HTTP " + response.status + ")");
+      throw new Error(humanLabel(message) + (typeof payload.detail === "string" ? " — " + payload.detail : "") + " (HTTP " + response.status + ")");
     }
     return payload;
   }
@@ -999,7 +1009,8 @@
     root.setAttribute("aria-busy", "true");
     try {
       const result = await requestJson("/needs", { method: "GET" });
-      renderNeeds(Array.isArray(result.needs) ? result.needs : []);
+      ownedNeeds = Array.isArray(result.needs) ? result.needs : [];
+      renderNeeds(ownedNeeds); renderParticipantActivity(); renderAgentChoices();
     } catch (error) {
       root.replaceChildren(element("p", "empty-note is-error", error.message));
     } finally {
@@ -1088,6 +1099,11 @@
     try {
       const data = await requestJson("/connectors", { method: "GET" });
       renderConnections(data.connections || []);
+      const stores=byId("stores-summary"); stores.replaceChildren();
+      const registered=(data.connections || []).filter(x=>["shopify","woocommerce"].includes(x.provider));
+      stores.append(element("h2","","Connected stores · "+registered.length));
+      for(const store of registered){const card=element("article","need-card");card.append(element("h3","",store.connection_id || "Store"),element("p","need-meta",humanLabel(store.provider)+" · "+humanLabel(store.connection_status)));const link=sourceLink("Visit store",store.store_url);if(link)card.append(link);stores.append(card);}
+      if(!registered.length)stores.append(element("p","need-meta","No store registrations returned. Connect an authorized store in Settings."));
     } catch (error) {
       feedback("settings-feedback", error.message, "is-error");
     }
@@ -1303,6 +1319,104 @@
     }
   }
 
+  async function loadProfile() {
+    if(!session)return;
+    try {
+      const data=await requestJson("/profile");
+      const p=data.profile || {};
+      for(const [id,key] of [["profile-given","given_name"],["profile-family","family_name"],["profile-display","display_name"],["profile-birth","birth_date"]])byId(id).value=p[key] || "";
+      byId("profile-age").textContent=data.age ?? "Not provided";
+      byId("profile-email").textContent=data.email || "Not reported";
+      byId("profile-roles").textContent=(data.roles || []).map(humanLabel).join(" · ");
+      feedback("profile-feedback",data.profile_status==="SELF_DECLARED"?"Profile saved privately.":"You can add optional profile information.","");
+    } catch(error){feedback("profile-feedback",error.message,"is-error");}
+  }
+  byId("profile-form").addEventListener("submit",async event=>{
+    event.preventDefault();const button=byId("profile-save");button.disabled=true;
+    try {
+      await requestJson("/profile",{method:"PUT",body:JSON.stringify({given_name:byId("profile-given").value,family_name:byId("profile-family").value,display_name:byId("profile-display").value,birth_date:byId("profile-birth").value})});
+      await loadProfile();
+    }catch(error){feedback("profile-feedback",error.message,"is-error");}finally{button.disabled=false;}
+  });
+  byId("reset-password").addEventListener("click",()=>{
+    if(window.confirm("Sign out to recover your password through the secure Cognito sign-in screen? Choose Forgot your password there."))signOut();
+  });
+  function openOperation(id) {byId("operation-id").value=id;showView("passport");return loadPassport(id);}
+  function operationButton(id,label="Open passport") {
+    const button=element("button","button button-secondary",label);button.type="button";
+    button.addEventListener("click",()=>openOperation(id));return button;
+  }
+  function renderParticipantActivity() {
+    const activity=byId("activity-results"), pay=byId("pay-operations");activity.replaceChildren();pay.replaceChildren();
+    const filter=byId("activity-filter").value;
+    for(const need of ownedNeeds) {
+      if(filter==="all" || (filter==="open"&&need.need_status==="OPEN") || (filter==="completed"&&need.need_status==="COMPLETED")){
+        const card=element("article","need-card");card.append(element("h3","",need.description),element("p","need-meta",humanLabel(need.need_status)+" · Search "+humanLabel(need.search_status)),element("p","need-meta",String(need.quantity)+" "+need.unit+" · "+(need.currency || "")));
+        if(need.operation_id)card.append(operationButton(need.operation_id,"View evidence & receipts"));activity.append(card);
+      }
+      if(need.operation_id && need.need_status==="OPEN"){
+        const card=element("article","need-card");card.append(element("h3","",need.description),element("p","need-meta","Payment availability must be checked in the operation."),operationButton(need.operation_id,"Review payment"));pay.append(card);
+      }
+    }
+    if(!activity.childNodes.length)activity.append(element("p","need-meta","No requests returned for this filter."));
+    if(!pay.childNodes.length)pay.append(element("p","need-meta","No open linked requests returned."));
+  }
+  byId("activity-filter").addEventListener("change",renderParticipantActivity);
+  byId("activity-refresh").addEventListener("click",refreshNeeds);
+  function renderAgentChoices(){
+    const select=byId("agents-need"), previous=select.value;select.replaceChildren();
+    for(const need of ownedNeeds){const option=element("option","",need.description);option.value=need.need_id;select.append(option);}
+    if(ownedNeeds.some(n=>n.need_id===previous))select.value=previous;
+    if(!ownedNeeds.length){byId("agents-results").replaceChildren();byId("agents-status").textContent="No owned requests returned.";}
+  }
+  async function loadAgents(){
+    const id=byId("agents-need").value,root=byId("agents-results"),status=byId("agents-status");
+    root.replaceChildren();if(!id){status.textContent="Choose a request.";return;}
+    status.textContent="Loading recorded decisions…";
+    try {
+      const history=await requestJson("/needs/"+encodeURIComponent(id)+"/passport");
+      const linked=history.linked_operation || {};
+      const runs=[...(history.agent_runs || []),...(linked.agent_runs || [])];
+      const executions=[...(history.agent_executions || []),...(linked.agent_executions || [])];
+      const handoffs=[...(history.agent_handoffs || []),...(linked.agent_handoffs || [])];
+      const groups=new Map();
+      for(const execution of executions){const key=execution.agent_id || "Unreported agent";if(!groups.has(key))groups.set(key,[]);groups.get(key).push(execution);}
+      for(const [agent,items] of groups){
+        const card=element("details","agent-passport-card");card.append(element("summary","",humanLabel(agent)+" · "+items.length+" recorded action(s)"));
+        for(const execution of items){
+          const run=runs.find(x=>x.run_id===execution.run_id) || {};
+          const body=element("article","agent-execution");
+          let output={};try{output=JSON.parse(execution.output_json || "{}");}catch{}
+          body.append(element("h4","",humanLabel(execution.status)),element("p","need-meta",execution.executed_at || "Time not reported"),
+            element("p","","Responsibility: "+(execution.agent_responsibility || "Not reported")),
+            element("p","","Recorded decision: "+(typeof output.summary==="string"?output.summary:"No decision summary recorded.")),
+            element("p","","Initiated by: "+humanLabel(run.initiated_by_role)+" · "+(run.initiated_by_id || "Identity not reported")),
+            element("p","need-meta","Initiation does not authorize payment. Human authorization is shown in the operation passport."));
+          for(const reason of handoffs.filter(h=>h.run_id===execution.run_id && h.from_agent===agent))body.append(element("p","","Handoff reason: "+(reason.reason || "Not reported")));
+          for(const field of ["findings","blockers"]){if(Array.isArray(output[field]))for(const item of output[field])if(typeof item==="string")body.append(element("p","need-meta",humanLabel(field)+": "+item));}
+          if(history.need?.linked_operation_id)body.append(operationButton(history.need.linked_operation_id,"Read operation passport"));
+          const raw=element("details","passport-json");raw.append(element("summary","","Machine-readable action"),element("pre","",JSON.stringify({execution,run},null,2)));body.append(raw);card.append(body);
+        }
+        root.append(card);
+      }
+      const discovery=[...(history.events || []),...(linked.events || [])].filter(e=>e.event_type==="SUPPLIER_DISCOVERY_RETURNED");
+      if(discovery.length){const card=element("details","agent-passport-card");card.append(element("summary","","Catalog discovery · "+discovery.length+" recorded action(s)"));for(const e of discovery){card.append(element("p","",String((e.payload?.candidates || []).length)+" observed variants · "+(e.occurred_at || "Time not reported")));}if(history.need?.linked_operation_id)card.append(operationButton(history.need.linked_operation_id));root.append(card);}
+      status.textContent=groups.size||discovery.length?"Recorded actions only. Missing reasons remain unreported.":"No agent executions or catalog discovery recorded for this request.";
+    }catch(error){status.textContent=error.message;}
+  }
+  byId("agents-need").addEventListener("change",loadAgents);
+  byId("agents-refresh").addEventListener("click",loadAgents);
+  async function loadSales(){
+    const root=byId("sales-results"),status=byId("sales-status");root.replaceChildren();status.textContent="Loading merchant offer history…";
+    try{
+      const result=await requestJson("/merchant-sales");for(const sale of result.offers || []){
+        const card=element("article","need-card");card.append(element("h3","",sale.description || "Merchant offer"),element("strong","",sale.amount+" "+sale.currency),element("p","need-meta","Offer: "+humanLabel(sale.offer_status)+" · Payment: "+humanLabel(sale.payment_status)+" · Delivery: "+humanLabel(sale.fulfillment_status)));if(sale.operation_id)card.append(operationButton(sale.operation_id));root.append(card);
+      }
+      status.textContent=(result.offers || []).length+" offers returned. "+(result.coverage==="PARTIAL"?"History is partial; older records may be omitted.":"Bounded history scan completed.")+" An offer is not proof of payment.";
+    }catch(error){status.textContent=error.message;}
+  }
+  byId("sales-refresh").addEventListener("click",loadSales);
+
   async function loadObservatory() {
     const status = byId("observatory-status");
     const output = byId("observatory-result");
@@ -1334,7 +1448,7 @@
     updateActionAvailability();
     if (session && apiBase()) {
       await refreshNeeds();
-      await refreshConnections();
+      if (assignedRoles().includes("merchant_owner")) await refreshConnections();
     }
   }
   initialize();
