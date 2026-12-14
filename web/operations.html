@@ -133,8 +133,20 @@
         <article class="form-panel">
           <div class="eyebrow">YOUR RECEIVING ACCOUNT</div><h2>Personal CoDi account</h2>
           <p id="personal-account-status" role="status">Checking access…</p>
-          <div id="personal-onboarding" hidden><p>Register your own Mexican receiving account with Pey. Personal use must be approved by the provider and enabled by the MESA operator. Do not send bank passwords, PINs or API keys in this form.</p><a class="text-button" href="https://portal.pey.mx/" target="_blank" rel="noopener noreferrer">Open Pey portal ↗</a>
-            <form id="personal-access-form"><label><input type="checkbox" id="personal-access-confirm" required> I request activation for collections to my own account, subject to provider approval.</label><button class="button button-secondary" type="submit" id="personal-access-button">Request activation</button></form></div>
+          <div id="personal-onboarding" hidden>
+          <p>Connect your own Pey account. No approval from MESA is required. Pey must accept your declared activity and activate the receiving account before you can collect.</p>
+          <a class="text-button" href="https://portal.pey.mx/" target="_blank" rel="noopener noreferrer">Open Pey portal ↗</a>
+          <form id="personal-connect-form">
+            <label for="personal-key">Your own Pey API key</label><input id="personal-key" type="password" autocomplete="off" required maxlength="512">
+            <label for="personal-holder">Full legal name on your bank account</label><input id="personal-holder" autocomplete="name" required maxlength="255">
+            <label for="personal-connect-mode">Receiving account</label><select id="personal-connect-mode"><option value="link">Connect an account already registered via Pey API</option><option value="register">Register my own CLABE with Pey</option></select>
+            <div id="personal-id-wrap"><label for="personal-bank-id">Pey bank account ID (not CLABE)</label><input id="personal-bank-id" maxlength="26" autocomplete="off" required></div>
+            <div id="personal-clabe-wrap" hidden><label for="personal-clabe">Your own CLABE (18 digits)</label><input id="personal-clabe" maxlength="18" inputmode="numeric" autocomplete="off" disabled></div>
+            <label><input type="checkbox" id="personal-connect-confirm" required> I own this account and credential, have accepted <a href="https://pey.mx/legal/terminos-api" target="_blank" rel="noopener noreferrer">Pey's API terms</a>, have informed Pey of MESA's role where required, and this use is within my authorized activity. I authorize MESA to store my key securely and register or connect my account.</label>
+            <p class="need-meta">One account per profile for now. Account registration may take up to five business days. A private credential stored in AWS Secrets Manager can incur storage charges. Never enter your banking password or PIN.</p>
+            <button class="button button-primary" type="submit" id="personal-connect-button">Connect my account</button>
+          </form>
+          </div>
           <button type="button" id="personal-verify" class="button button-secondary" disabled>Verify receiving account</button>
           <form id="personal-create-form" hidden><label for="personal-amount">Amount (MXN)</label><input id="personal-amount" inputmode="decimal" placeholder="1.00" maxlength="8" required>
             <label for="personal-concept">Concept</label><input id="personal-concept" maxlength="40" placeholder="Transfer between my accounts" required>
