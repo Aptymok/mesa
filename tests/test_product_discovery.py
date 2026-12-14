@@ -158,3 +158,24 @@ def test_multi_store_search_rejects_excessive_sources():
     with pytest.raises(discovery.ProductDiscoveryError):
         discovery.discover_products(query="paper", store_urls=[
             "https://one.example", "https://two.example", "https://three.example", "https://four.example"])
+
+
+def test_shopify_uses_documented_compatibility_profile_and_structured_content():
+    response = {"jsonrpc": "2.0", "id": 1, "result": {
+        "structuredContent": {"ucp": {"status": "success"}, "products": [{"title": "Cable"}]}
+    }}
+    with patch.object(discovery, "_json_request", return_value=response) as call:
+        result = discovery.search_shopify_global("USB-C charging cable")
+    args = call.call_args.args[1]["params"]["arguments"]
+    assert args["meta"]["ucp-agent"]["profile"] == "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/valid-with-capabilities.json"
+    assert args["catalog"]["context"] == {"address_country": "MX"}
+    assert result["products"] == [{"title": "Cable"}]
+
+
+def test_required_preference_does_not_expose_unverified_structured_products():
+    source = {"provider": "shopify_global_catalog", "products": [{"title": "Cable"}],
+              "result": {"structuredContent": {"products": [{"title": "Cable"}]}}}
+    with patch.object(discovery, "search_shopify_global", return_value=source):
+        result = discovery.discover_products(query="cable", preferences="black", preference_mode="REQUIRED")
+    assert "products" not in result["results"][0]
+    assert result["results"][0]["unverified_candidates_excluded"] is True
