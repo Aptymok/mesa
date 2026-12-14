@@ -7,6 +7,7 @@ order, payment, or inventory mutation is performed here.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import re
 import socket
@@ -213,7 +214,7 @@ def search_woocommerce_store(store_url: str, query: str, *, limit: int = 10,
     }
 
 
-def discover_products(*, query: str, store_url: str | None = None, country: str = "MX", limit: int = 10,
+def discover_products(*, query: str, store_url: str | None = None, store_urls: list[str] | None = None, country: str = "MX", limit: int = 10,
                      preferences: str | None = None, preference_mode: str = "PREFERRED") -> dict[str, Any]:
     """Search global Shopify inventory and, when supplied, a specific WooCommerce store."""
     if not isinstance(query, str) or not query.strip() or len(query) > 240:
@@ -224,15 +225,28 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
         raise ProductDiscoveryError("preference_mode must be REQUIRED or PREFERRED.")
     results: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
-    try:
-        results.append(search_shopify_global(query, country=country, limit=limit))
-    except ProductDiscoveryError as exc:
-        errors.append({"provider": "shopify_global_catalog", "error": str(exc)})
-    if store_url:
-        try:
-            results.append(search_woocommerce_store(store_url, query, limit=limit, preferences=preferences))
-        except ProductDiscoveryError as exc:
-            errors.append({"provider": "woocommerce_store_api", "error": str(exc)})
+    if store_urls is not None and (not isinstance(store_urls, list) or any(
+        not isinstance(url, str) or not url.strip() or len(url) > 2048 for url in store_urls
+    )):
+        raise ProductDiscoveryError("Store URLs must be a list of nonempty HTTPS addresses.")
+    if store_url is not None and (not isinstance(store_url, str) or len(store_url) > 2048):
+        raise ProductDiscoveryError("Store URL must be an HTTPS address.")
+    urls = list(dict.fromkeys([url.strip() for url in ([store_url] if store_url else []) + (store_urls or [])]))
+    if len(urls) > 3:
+        raise ProductDiscoveryError("Search at most three explicit WooCommerce stores per request.")
+    # Independent source reads run concurrently to stay within the API integration window.
+    with ThreadPoolExecutor(max_workers=1 + len(urls)) as pool:
+        jobs = [("shopify_global_catalog", None, pool.submit(search_shopify_global, query, country=country, limit=limit))]
+        jobs.extend(("woocommerce_store_api", url, pool.submit(
+            search_woocommerce_store, url, query, limit=limit, preferences=preferences)) for url in urls)
+        for provider, url, job in jobs:
+            try:
+                results.append(job.result())
+            except (ProductDiscoveryError, ValueError) as exc:
+                error = {"provider": provider, "error": str(exc)}
+                if url:
+                    error["store"] = url
+                errors.append(error)
     # Required preferences are eligibility constraints across providers. WooCommerce
     # has structured product attributes; Shopify's current MCP response is not yet
     # normalized into comparable product records, so its candidates cannot qualify.
@@ -279,7 +293,8 @@ def discover_products(*, query: str, store_url: str | None = None, country: str 
         "errors": errors,
         "coverage": {
             "shopify": "GLOBAL_CATALOG",
-            "woocommerce": "ONLY_THE_EXPLICIT_STORE_URL" if store_url else "NOT_SEARCHED_NO_STORE_URL",
+            "woocommerce": "EXPLICIT_STORE_URLS" if len(urls) > 1 else "ONLY_THE_EXPLICIT_STORE_URL" if urls else "NOT_SEARCHED_NO_STORE_URL",
+            "woocommerce_stores_requested": len(urls),
         },
         "epistemic_status": "OBSERVED" if results else "NOT_OBSERVED",
         "purchase_authorized": False,
