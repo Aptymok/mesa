@@ -39,13 +39,15 @@ def _normalize(text):
 
 
 def _approved_account(secrets, owner):
-    # Provisioning is deliberately outside the participant-facing API.
+    # Legacy operator-provisioned and self-service credentials share an owner-scoped path.
     secret_id = "mesa/personal/" + owner + "/pey"
     try:
         config = json.loads(secrets.get_secret_value(SecretId=secret_id)["SecretString"])
     except Exception:
         return None
-    if not isinstance(config, dict) or config.get("personal_collections_approved") is not True:
+    if not isinstance(config, dict):
+        return None
+    if config.get("personal_collections_approved") is not True and config.get("connection_authority") != "OWNER_DECLARED_PROVIDER_SCOPE":
         return None
     fields = ("api_key", "bank_account_id", "account_holder_name", "provider_approval_reference")
     if any(not isinstance(config.get(f), str) or not config[f].strip() for f in fields):
@@ -105,6 +107,81 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     route = event.get("resource") or event.get("path") or ""
     config = _approved_account(secrets_client, owner)
 
+    if method == "POST" and route.endswith("/connect-account"):
+        # Never accept another participant ID or a platform API key.
+        if config:
+            return _response(409, {"error": "personal_account_already_connected",
+                "detail": "Use the existing account. Account replacement is not supported yet."})
+        try:
+            body = json.loads(event.get("body") or "{}")
+            if not isinstance(body, dict) or set(body) - {"api_key", "account_holder_name", "bank_account_id", "clabe", "confirmed"} or body.get("confirmed") is not True:
+                raise ValueError()
+            api_key = body.get("api_key")
+            name = body.get("account_holder_name")
+            account_id = body.get("bank_account_id", "")
+            clabe = body.get("clabe", "")
+            if not isinstance(api_key, str) or not 8 <= len(api_key.strip()) <= 512 or any(c.isspace() for c in api_key.strip()):
+                raise ValueError()
+            if not isinstance(name, str) or not 2 <= len(name.strip()) <= 255 or any(ord(c) < 32 for c in name):
+                raise ValueError()
+            if not isinstance(account_id, str) or not isinstance(clabe, str) or bool(account_id) == bool(clabe):
+                raise ValueError()
+            if account_id and not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", account_id.upper()):
+                raise ValueError()
+            if clabe and (not re.fullmatch(r"[0-9]{18}", clabe) or
+                (10 - sum((int(n) * (3, 7, 1)[i % 3]) % 10 for i, n in enumerate(clabe[:17])) % 10) % 10 != int(clabe[-1])):
+                raise ValueError()
+            name, api_key = name.strip(), api_key.strip()
+        except (ValueError, TypeError):
+            return _response(400, {"error": "invalid_personal_account_fields"})
+        # No bank credentials or full CLABE are persisted in the event table.
+        provider = pey_factory(api_key=api_key, timeout_seconds=5)
+        if clabe:
+            registration_key = {"operation_id": {"S": partition}, "record_key": {"S": "BANK_REGISTRATION_INTENT"}}
+            try:
+                dynamodb.put_item(TableName=table_name, Item={**registration_key,
+                    "requested_at": {"S": _now().isoformat()}, "status": {"S": "REGISTRATION_RESERVED"}},
+                    ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+            except Exception:
+                return _response(409, {"error": "bank_registration_already_reserved",
+                    "detail": "Check the prior registration in Pey. If it exists, connect it using its account ID; do not register again."})
+            try:
+                account_id, provider_status = provider.register_personal_bank_account(name=name, clabe=clabe)
+                if not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", account_id.upper()):
+                    raise ValueError()
+                _change(dynamodb, table_name, registration_key, {"status": "REGISTRATION_RETURNED", "bank_account_id": account_id},
+                        condition="#status = :old", values={":old": {"S": "REGISTRATION_RESERVED"}})
+            except Exception:
+                return _response(503, {"error": "bank_registration_outcome_not_confirmed",
+                    "detail": "Check Pey before retrying. If an account was created, use its ID to connect it."})
+        else:
+            account_id = account_id.upper()
+            try:
+                account = provider.get_bank_account(account_id)
+                if (account.bank_account_id != account_id or account.entity.upper() != "PERSON"
+                    or _normalize(account.account_holder_name) != _normalize(name)):
+                    return _response(409, {"error": "personal_account_holder_or_scope_mismatch"})
+                provider_status = account.codi_status
+            except Exception:
+                return _response(409, {"error": "pey_account_not_confirmed",
+                    "detail": "Use the API-registered account ID for this same Pey key, not the CLABE or a portal payment-account ID."})
+        if provider_status not in {"PENDING", "PROCESSING", "ACTIVE"}:
+            return _response(409, {"error": "pey_registration_not_ready", "bank_account_id": account_id})
+        # This records the owner's declaration, not an independent Pey approval.
+        secret = {"api_key": api_key, "account_holder_name": name, "bank_account_id": account_id,
+            "connection_authority": "OWNER_DECLARED_PROVIDER_SCOPE",
+            "provider_approval_reference": "OWNER_DECLARATION_NOT_INDEPENDENT_APPROVAL",
+            "connected_at": _now().isoformat()}
+        try:
+            secrets_client.create_secret(Name="mesa/personal/" + owner + "/pey",
+                SecretString=json.dumps(secret, ensure_ascii=False))
+        except Exception:
+            return _response(503, {"error": "personal_account_save_not_confirmed",
+                "detail": "Refresh account status. If no connection was saved, use the returned account ID to connect it.",
+                "bank_account_id": account_id})
+        return _response(201, {"account_status": "CONNECTION_RECORDED", "provider_status": provider_status,
+            "bank_account_id": account_id, "account_holder_name": name, "verification_required": True})
+
     if method == "GET":
         try:
             page = dynamodb.query(TableName=table_name, ConsistentRead=True, Limit=50,
@@ -113,7 +190,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             records = [_record(item, include_qr=bool(config and _value(item, "bank_account_id") == config["bank_account_id"])) for item in page.get("Items", [])]
             records.sort(key=lambda item: item["created_at"], reverse=True)
             access = _load(dynamodb, table_name, {"operation_id": {"S": partition}, "record_key": {"S": "ACCESS_REQUEST"}})
-            return _response(200, {"account_status": "APPROVAL_RECORDED" if config else "APPROVAL_REQUIRED",
+            return _response(200, {"account_status": "CONNECTION_RECORDED" if config else "CONNECTION_REQUIRED",
                 "access_request": {"status": "REQUESTED", "requested_at": _value(access, "requested_at")} if access else None,
                 "requests": records, "coverage": "PARTIAL" if page.get("LastEvaluatedKey") else "COMPLETE",
                 "account_holder_name": config["account_holder_name"] if config else None})
@@ -139,8 +216,8 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             return _response(503, {"error": "personal_access_request_not_confirmed"})
 
     if not config:
-        return _response(403, {"error": "personal_provider_approval_required",
-            "detail": "An approved personal receiving account with its own Pey credentials is required."})
+        return _response(403, {"error": "personal_account_connection_required",
+            "detail": "Connect your own Pey credential and receiving account first."})
     pey = pey_factory(api_key=config["api_key"], timeout_seconds=5)
     if route.endswith("/verify-account"):
         try:
