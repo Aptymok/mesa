@@ -7,6 +7,8 @@
   const byId = (id) => document.getElementById(id);
   const views = ["overview", "profile", "requests", "pay", "money", "activity", "merchant", "sales", "agents", "passport", "observatory", "settings"];
   let ownedNeeds = [];
+  let consentOffers = [];
+  let consentOperationId = "";
   let healthState = "unknown";
   document.body.classList.toggle("is-guest", !session);
 
@@ -202,7 +204,7 @@
     if (name === "observatory") loadObservatory();
     if (name === "profile") loadProfile();
     if (name === "pay" || name === "activity") renderParticipantActivity();
-    if (name === "agents") renderAgentChoices();
+    if (name === "agents") {renderAgentChoices();loadAgents();}
     if (name === "sales") loadSales();
     if (name === "merchant") refreshConnections();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -377,9 +379,14 @@
       byId("qr-concept").value = (offer.description || "").slice(0, 100);
     }
     const paymentProposal = proposal.payment || {};
+    consentOperationId = id;
+    consentOffers = (data.offers || []).filter(offer=>offer.offer_status==="CONFIRMED_BY_MERCHANT" && Date.parse(offer.expires_at)>Date.now());
+    const consentSelect=byId("consent-offer"); consentSelect.replaceChildren(element("option","","Choose a confirmed offer")); consentSelect.firstChild.value="";
+    for(const offer of consentOffers){const option=element("option","",offer.description+" · "+offer.amount+" "+offer.currency);option.value=offer.offer_id;consentSelect.append(option);}
+    byId("consent-scope").textContent="Choose the exact offer before granting account consent.";
     const formReady = Boolean(apiBase() && session && typeof session.getIdToken === "function");
     byId("confirm-offer").disabled = !formReady || !proposal.offer;
-    byId("authorize-account").disabled = !formReady || Boolean(activeConsent);
+    byId("authorize-account").disabled = true;
     const paymentConnectionStatus = data.merchant_payment_connection_status || "UNKNOWN";
     const paymentConnectionReady = ["CONNECTED", "NOT_OBSERVED"].includes(paymentConnectionStatus);
     byId("create-payment-qr").disabled = !formReady || !paymentProposal.buyer_authorization_id || !paymentProposal.merchant_account_consent_id || !paymentConnectionReady;
@@ -1011,6 +1018,7 @@
       const result = await requestJson("/needs", { method: "GET" });
       ownedNeeds = Array.isArray(result.needs) ? result.needs : [];
       renderNeeds(ownedNeeds); renderParticipantActivity(); renderAgentChoices();
+      if(!byId("view-agents").hidden)loadAgents();
     } catch (error) {
       root.replaceChildren(element("p", "empty-note is-error", error.message));
     } finally {
@@ -1174,10 +1182,20 @@
     finally { button.disabled = false; }
   });
 
+  byId("consent-offer").addEventListener("change",()=>{
+    const offer=consentOffers.find(x=>x.offer_id===byId("consent-offer").value);
+    byId("consent-merchant-id").value=offer?.merchant_id || "";
+    byId("consent-id").value=offer ? "mesa-consent-"+crypto.randomUUID() : "";
+    byId("consent-scope").textContent=offer ? offer.amount+" "+offer.currency+" · Valid until "+new Date(offer.expires_at).toLocaleString() : "No offer selected.";
+    byId("authorize-account").disabled=!offer || !assignedRoles().includes("merchant_owner");
+  });
   byId("payment-consent-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const merchantId = byId("consent-merchant-id").value.trim();
+    const offer=consentOffers.find(x=>x.offer_id===byId("consent-offer").value);
+    if(!offer || Date.parse(offer.expires_at)<=Date.now() || offer.merchant_id!==merchantId){feedback("merchant-feedback","Open a current confirmed offer before authorizing the receiving account.","is-error");return;}
     const payload = {
+      operation_id:consentOperationId,offer_id:offer.offer_id,amount:offer.amount,currency:offer.currency,expires_at:offer.expires_at,
       consent_id: byId("consent-id").value.trim(),
       bank_account_id: byId("bank-account-id").value.trim(),
       declared_legal_name: byId("declared-legal-name").value.trim()
