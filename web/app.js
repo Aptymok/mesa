@@ -641,6 +641,11 @@
       (data.results || []).forEach((entry) => {
         const section = element("section", "need-card");
         section.append(element("h3", "", entry.provider === "shopify_global_catalog" ? "Shopify · Global Catalog" : "WooCommerce · " + entry.store));
+        if (entry.provider === "shopify_global_catalog" && Array.isArray(entry.candidates)) {
+          section.append(renderCandidates(entry.candidates));
+          if (entry.unverified_candidates_excluded) section.append(element("p","need-meta","Required preferences excluded unverified variants."));
+          root.append(section); return;
+        }
         if (entry.unverified_candidates_excluded) {
           section.append(element("p", "need-meta", "REQUIRED PREFERENCE: no Shopify products are shown as eligible. The current Shopify response does not expose normalized attributes that MESA can verify against your requirement."));
           root.append(section);
@@ -765,6 +770,78 @@
   });
 
 
+  const humanEvent = {
+    NEED_CREATED: "Request registered", REQUEST_CREATED: "Purchase request registered",
+    NEED_CRITICALITY_CHANGED: "Priority changed", RESEARCH_STARTED: "Research started",
+    SUPPLIER_DISCOVERY_RETURNED: "Live catalog results recorded", AGENT_RUN_RECORDED: "AI coordination recorded",
+    NEED_SEARCH_RESULT_RECORDED: "Search outcome recorded"
+  };
+  function humanLabel(value) {
+    const s = String(value || "Not reported");
+    return s.replaceAll("_", " ").toLowerCase().replace(/^./, x => x.toUpperCase());
+  }
+  function moneyMinor(amount, currency) {
+    if (!Number.isSafeInteger(amount) || !/^[A-Z]{3}$/.test(currency || "")) return "Price not reported";
+    try {
+      const formatter = new Intl.NumberFormat("en", {style:"currency",currency,currencyDisplay:"code"});
+      return formatter.format(amount / Math.pow(10,formatter.resolvedOptions().maximumFractionDigits));
+    } catch { return "Price not reported"; }
+  }
+  function sourceLink(label, url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+      const a = element("a","text-button",label); a.href = parsed.href; a.target="_blank"; a.rel="noopener noreferrer"; return a;
+    } catch { return null; }
+  }
+  function renderCandidates(candidates) {
+    const grid = element("div","mesa-catalog-grid");
+    if (!candidates.length) { grid.append(element("p","need-meta","No eligible variants returned.")); return grid; }
+    for (const item of candidates) {
+      const card = element("article","mesa-product-card");
+      if (typeof item.image_url === "string" && item.image_url.startsWith("https://cdn.shopify.com/")) {
+        const image = document.createElement("img"); image.src=item.image_url; image.alt=item.title || "Catalog product"; image.loading="lazy"; image.referrerPolicy="no-referrer"; card.append(image);
+      }
+      const body=element("div","mesa-product-body");
+      body.append(element("div","eyebrow",item.merchant || "Merchant not reported"),element("h4","",item.title || "Product"),element("strong","mesa-price",moneyMinor(item.price_minor,item.currency)));
+      body.append(element("p","need-meta",item.available === true ? "Available in source catalog" : item.available === false ? "Unavailable" : "Availability not confirmed"));
+      if (item.options?.length) body.append(element("p","need-meta",item.options.map(o=>o.name+": "+o.label).join(" · ")));
+      if (item.matched_preferences?.length) body.append(element("p","mesa-match","Matches: "+item.matched_preferences.join(", ")));
+      if (item.unverified_preferences?.length) body.append(element("p","need-meta","Not verified: "+item.unverified_preferences.join(", ")));
+      const shipping = (item.shipping || []).map(s=>s.title+": "+moneyMinor(s.amount_minor,s.currency));
+      body.append(element("p","need-meta",shipping.length ? "Shipping estimate · "+shipping.join(" / ") : "Shipping cost not reported"));
+      body.append(element("p","need-meta","CoDi acceptance not verified · final price and merchant offer pending."));
+      const link=sourceLink("View source product ↗",item.product_url); if(link)body.append(link);
+      card.append(body);grid.append(card);
+    }
+    return grid;
+  }
+  function renderNeedHistory(history) {
+    const root=element("section","mesa-history");
+    const linked=history.linked_operation || {};
+    const runs=[...(history.agent_runs || []),...(linked.agent_runs || [])];
+    root.append(element("div","eyebrow","REQUEST HISTORY"),element("h3","",history.need?.description || "Request"),element("p","need-meta","Priority: "+(history.need?.criticality || "Not reported")+" · "+humanLabel(history.need?.search_status)));
+    root.append(element("p","need-meta","Need record integrity: "+humanLabel(history.chain_status)+" · Linked operation: "+humanLabel(linked.event_chain_status)+" · "+runs.length+" recorded AI run(s)"));
+    const events=[...(history.events || []),...(linked.events || [])].sort((a,b)=>String(a.occurred_at).localeCompare(String(b.occurred_at)));
+    const list=element("ol","mesa-timeline-list");
+    events.forEach((event,index)=>{
+      const item=element("li","mesa-timeline-item"), content=element("div","mesa-timeline-content"), p=event.payload || {};
+      content.append(element("div","mesa-timeline-time",event.occurred_at ? new Date(event.occurred_at).toLocaleString() : "Time unknown"),element("h4","",humanEvent[event.event_type] || humanLabel(event.event_type)));
+      if(event.event_type==="NEED_CRITICALITY_CHANGED")content.append(element("p","",p.previous_criticality+" → "+p.criticality));
+      if(event.event_type==="SUPPLIER_DISCOVERY_RETURNED")content.append(element("p","",String((p.candidates || []).length)+" recorded variants; "+String((p.errors || []).length)+" source errors."));
+      if(event.event_type==="AGENT_RUN_RECORDED")content.append(element("p","",humanLabel(p.status)));
+      content.append(element("span","state-pill state-pill-muted",humanLabel(event.epistemic_status)));
+      item.append(element("span","mesa-timeline-index",String(index+1).padStart(2,"0")),content);list.append(item);
+    });
+    root.append(list);
+    const discoveries=events.filter(e=>e.event_type==="SUPPLIER_DISCOVERY_RETURNED");
+    if(discoveries.length){const last=discoveries[discoveries.length-1].payload || {};root.append(element("h4","","Latest catalog results"),renderCandidates(last.candidates || []));for(const error of last.errors || [])root.append(element("p","need-meta",error.provider+": "+error.error));}
+    if(!runs.length)root.append(element("p","need-meta","No AI agent execution has been recorded. Catalog search and AI coordination are separate."));
+    for(const run of runs)root.append(element("p","need-meta","AI coordination · "+humanLabel(run.status)+" · "+(run.recorded_at || "Time not reported")));
+    const tech=element("details","passport-json");tech.append(element("summary","","Technical record"),element("pre","",JSON.stringify(history,null,2)));root.append(tech);
+    return root;
+  }
+
   function renderNeeds(needs) {
     const root = byId("needs-list");
     root.replaceChildren();
@@ -777,7 +854,7 @@
       const head = element("div", "need-card-head");
       const identity = element("div", "");
       identity.append(element("h3", "", need.description || "Undescribed need"));
-      identity.append(element("small", "", "NEED · " + need.need_id));
+      const identityDetails=element("details","mesa-id-details"); identityDetails.append(element("summary","","Reference"),element("small","","NEED · "+need.need_id)); identity.append(identityDetails);
       const state = element("div", "need-state");
       state.append(element("span", "state-pill " + (need.criticality === "RED" ? "state-pill-red" : need.criticality === "ORANGE" ? "state-pill-amber" : "state-pill-muted"), need.criticality));
       state.append(element("span", "state-pill state-pill-muted", need.need_status + " · SEARCH " + need.search_status));
@@ -786,32 +863,30 @@
       card.append(element("p", "need-meta", String(need.quantity) + " " + need.unit + (need.currency ? " · " + need.currency : "") + (need.maximum_unit_price ? " · max/unit " + need.maximum_unit_price : "") + " · " + (need.coordination_lane || "LANE NOT REPORTED")));
       if (need.preferences) card.append(element("p", "need-meta",
         (need.preference_mode === "REQUIRED" ? "MUST HAVE · " : "PREFERRED · ") + need.preferences));
+      const navigation=element("div","mesa-need-navigation");
       if (need.operation_id) {
-        const linked = element("button", "text-button", "Open linked operation · " + need.operation_id);
+        const linked = element("button", "button button-secondary", "Open operation passport");
         linked.type = "button";
         linked.addEventListener("click", async () => {
           byId("operation-id").value = need.operation_id;
           showView("passport");
           await loadPassport(need.operation_id);
         });
-        card.append(linked);
+        navigation.append(linked);
       }
-      const historyButton = element("button", "text-button", "View need evidence and agent history");
+      const historyButton = element("button", "button button-secondary", "View activity & evidence");
       historyButton.type = "button";
       const historyPanel = element("div", "need-history");
       historyButton.addEventListener("click", async () => {
         historyButton.disabled = true;
         try {
           const history = await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/passport", { method: "GET" });
-          historyPanel.replaceChildren(
-            element("p", "need-meta", "Evidence chain · " + history.chain_status + " · " + history.events.length + " events · " + history.agent_runs.length + " agent runs"),
-            element("pre", "", JSON.stringify(history, null, 2))
-          );
+          historyPanel.replaceChildren(renderNeedHistory(history));
         } catch (error) {
           historyPanel.replaceChildren(element("p", "form-feedback is-error", error.message));
         } finally { historyButton.disabled = false; }
       });
-      card.append(historyButton, historyPanel);
+      navigation.append(historyButton); card.append(navigation, historyPanel);
       if (need.search_deadline_at) card.append(element("p", "need-deadline", "RED deadline: " + need.search_deadline_at + " · " + need.search_sla_status));
       const actions = element("div", "need-actions");
       const needIsOpen = need.need_status === "OPEN";
@@ -824,7 +899,8 @@
         try {
           const result = await requestJson("/needs/" + encodeURIComponent(need.need_id) + "/coordinate", { method: "POST", body: "{}" });
           const output = result.final_output || {};
-          feedback("needs-feedback", "Agent run " + result.run_status + " · " + (output.summary || "No summary returned") + (result.supplier_search_performed ? "" : " · No live supplier search was performed."), result.run_status === "COMPLETED" ? "is-success" : "is-error");
+          feedback("needs-feedback", humanLabel(result.run_status) + " · " + (output.summary || "No summary returned") + (result.supplier_search_performed ? "" : " · No live supplier search was performed."), result.run_status === "COMPLETED" ? "is-success" : "");
+          historyButton.click();
         } catch (error) {
           feedback("needs-feedback", error.message, "is-error");
         } finally {
@@ -1234,7 +1310,14 @@
     status.textContent = "Loading persisted event metrics…";
     try {
       const result = await requestJson("/observatory", { method: "GET" });
-      output.textContent = JSON.stringify(result, null, 2);
+      output.replaceChildren();
+      const grid=element("div","mesa-metrics-grid");
+      for (const [key,metric] of Object.entries(result.metrics || {})) {
+        const card=element("article","mesa-metric");
+        card.append(element("div","eyebrow",humanLabel(key)),element("strong","mesa-metric-value",metric.evidence_status==="NOT_OBSERVED" ? "—" : String(metric.value ?? "—")),element("p","need-meta",humanLabel(metric.evidence_status)),element("p","need-meta",metric.definition || ""),element("small","need-meta","Denominator: "+String(metric.denominator ?? "—")));
+        grid.append(card);
+      }
+      output.append(grid); const tech=element("details","passport-json");tech.append(element("summary","","Technical metrics"),element("pre","",JSON.stringify(result,null,2)));output.append(tech);
       status.textContent = result.operation_count ? "Metrics returned from persisted event records." : "No persisted operation events were observed for this period.";
     } catch (error) { status.textContent = error.message; output.textContent = ""; }
   }
