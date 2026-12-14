@@ -2,12 +2,14 @@
 
 This implements a separate owner-scoped collection flow. It does not create commercial offers, act as a wallet, initiate outgoing bank debits, or receive customer funds in a MESA account.
 
-## Activation
+## Self-service connection
 
-1. The participant requests activation from My Profile / Request Money. This records intent, not approval.
-2. Register the participant's own receiving account in the Pey portal and confirm it is CoDi ACTIVE. Before enabling non-commercial collections, obtain the provider's confirmation that the use and MESA's technological-provider relationship are authorized. See https://pey.mx/legal/terminos-api clauses 3.3, 3.8, 4.1, 5.4. Do not use a shared platform API key or somebody else's receiving account.
-3. An authorized operator, after checking the participant identity and account ownership, provisions a secret in AWS Secrets Manager, named mesa/personal/<sha256 of authenticated Cognito subject>/pey. Only the operator may write this secret. Required JSON fields: personal_collections_approved (true), api_key (that participant's own approved key), bank_account_id, account_holder_name and provider_approval_reference (a real approval reference). No secrets in Git, browser, or chat. Do not provision an approval on the basis of a self-declaration alone.
-4. The participant verifies the account in MESA. Every creation repeats the active account, person entity and holder-name check.
+1. Use the Pey portal to create your own account and production API key for your authorized activity. Accept Pey's terms; when applicable notify Pey that MESA is the technology provider (clause 3.8). Personal collections must be within the activity authorized by Pey.
+2. In Request Money enter your own API key and legal account-holder name. Connect an account already registered under that key using its Pey bank account ID, or choose Register and provide your own CLABE. The account ID is not the CLABE or a portal payment account identifier.
+3. Explicitly confirm ownership, authorized scope and permission to store the credential. MESA calls Pey and saves the key in owner-scoped Secrets Manager only; no manual MESA approval is required. Registration can take up to five business days. Refresh Verify receiving account until Pey reports ACTIVE.
+4. If a registration outcome is uncertain, use the recovered provider account ID or check Pey; never repeat the registration blindly. One account per profile in this release; no self-service replacement/rotation yet. Legacy approved secrets remain supported.
+
+The user's declaration is not independent approval by Pey. The provider account status and ownership scope must be checked independently before creating any QR. AWS Secrets Manager storage and API usage may incur charges.
 
 ## Processing
 
@@ -19,4 +21,4 @@ An uncertain QR creation is never automatically retried. New requests are blocke
 
 ## Not exercised / open
 
-No personal provider authorization, credentials, active account, production QR, transfer or receipt is asserted by this code or the unit tests. Outgoing arbitrary-recipient payment initiation, direct bank account registration in MESA, automatic webhook corroboration per participant, automatic uncertain-outcome recovery and scalable history pagination are not enabled. Deployment remains separate and authorized. No paid or irreversible call is performed by CI.
+No personal provider authorization, credentials, active account, production QR, transfer or receipt is asserted by this code or the unit tests. Outgoing arbitrary-recipient payment initiation, account replacement, automatic webhook corroboration per participant, automatic uncertain-outcome recovery and scalable history pagination are not enabled. Deployment remains separate and authorized. No paid or irreversible call is performed by CI.
