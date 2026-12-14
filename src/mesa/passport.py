@@ -448,7 +448,7 @@ def build_operation_passport(
             "merchant_account_authorization_source", "merchant_owner_verified_at",
             "buyer_verified_at", "buyer_authorization_source_reference", "authorization_authorized_at", "authorization_expires_at",
             "authorization_purpose", "offer_description", "offer_observed_at",
-            "offer_expires_at", "num_ref", "concept", "created_at", "qr_id",
+            "offer_expires_at", "num_ref", "concept", "created_at", "qr_id", "qr_string", "qr_image_base64",
         ):
             value = _string(payment_intent, field)
             if value:
