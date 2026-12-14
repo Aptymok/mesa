@@ -8,7 +8,7 @@ from typing import Any, Mapping
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.cors import default_cors_headers
 from mesa.needs import NeedError, _assert_need_owner, change_criticality, complete_need, create_need, record_search_result
-from mesa.passport import _reconstruct_chain
+from mesa.passport import _reconstruct_chain, build_operation_passport
 from mesa.needs_automation import NeedAutomationError, coordinate_need
 
 
@@ -266,8 +266,16 @@ def get_need_passport_endpoint(
         return _response(403, {"error": "need_owner_access_required", "detail": str(exc)})
     except Exception:
         return _response(503, {"error": "need_passport_not_available"})
+    linked = None
+    if need.get("linked_operation_id"):
+        try:
+            passport = build_operation_passport(client=dynamodb, table_name=table_name, operation_id=need["linked_operation_id"])
+            if actor.role == "buyer" and passport.get("state", {}).get("buyer_id") == actor.actor_id:
+                linked = {key: passport.get(key) for key in ("event_chain_status", "events", "agent_runs", "agent_executions")}
+        except Exception:
+            linked = None
     return _response(200, {
-        "need": need, "chain_status": chain_status, "events": events,
+        "need": need, "chain_status": chain_status, "events": events, "linked_operation": linked,
         "agent_runs": runs, "agent_executions": executions,
         "epistemic_status": "OBSERVED" if chain_status == "VALID" else chain_status,
     })

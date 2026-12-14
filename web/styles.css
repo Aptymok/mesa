@@ -178,3 +178,15 @@ body{background:var(--canvas);color:var(--ink)}
 #woocommerce-store-url{box-sizing:border-box;width:100%;resize:vertical;font:inherit;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
 @media(max-width:520px){.mesa-timeline-item{gap:12px}.mesa-checkpoint{flex-wrap:wrap}.mesa-checkpoint strong{text-align:left}}
 @media print{.mesa-timeline{box-shadow:none;border:0}.mesa-timeline-item{break-inside:avoid}.mesa-export-actions,.mesa-codi{display:none}}
+
+/* Human workspace: evidence is read, not decoded. */
+.mesa-need-navigation{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:14px 0}
+.mesa-id-details{font:11px/1.5 var(--mono);color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+.mesa-id-details summary{cursor:pointer}.mesa-history{padding:20px;border-top:1px solid var(--line);margin:12px 0;text-align:left}
+.mesa-history h3{font-size:23px;letter-spacing:-.04em;margin:8px 0}.mesa-catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin:16px 0}
+.mesa-product-card{min-width:0;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.mesa-product-card img{width:100%;height:155px;object-fit:contain;background:white}.mesa-product-body{padding:14px}.mesa-product-body h4{margin:8px 0;font-size:15px;line-height:1.4}
+.mesa-price{font-size:22px;letter-spacing:-.04em}.mesa-match{color:var(--green);font-size:12px;font-weight:600}
+.mesa-metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;white-space:normal}
+.mesa-metric{border:1px solid var(--line);background:var(--surface);padding:18px;border-radius:9px}.mesa-metric-value{display:block;font-size:32px;letter-spacing:-.05em;margin:10px 0}
+@media(max-width:560px){.mesa-need-navigation{justify-content:flex-start}.mesa-history{padding:12px}.mesa-product-card img{height:135px}}

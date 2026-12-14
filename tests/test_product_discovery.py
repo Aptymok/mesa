@@ -179,3 +179,17 @@ def test_required_preference_does_not_expose_unverified_structured_products():
         result = discovery.discover_products(query="cable", preferences="black", preference_mode="REQUIRED")
     assert "products" not in result["results"][0]
     assert result["results"][0]["unverified_candidates_excluded"] is True
+
+
+def test_selected_variant_options_not_parent_title_decide_match():
+    from mesa.catalog_candidates import shopify_candidates
+    source = {"products": [{"title": "Black 2m cable", "options": [{"name": "Color", "values": [{"label": "Black"}]}],
+        "variants": [
+            {"id": "v1", "options": [{"name": "Color", "label": "Orange"}, {"name": "Length", "label": "1m"}]},
+            {"id": "v2", "options": [{"name": "Color", "label": "Black"}, {"name": "Length", "label": "2.0 Meters"}]}
+        ]}]}
+    results = shopify_candidates(source, "Black, 2 meters")
+    assert results[0]["variant_id"] == "v2"
+    assert results[0]["preference_evaluation"] == "MATCHED"
+    assert results[1]["preference_evaluation"] == "NOT_VERIFIED"
+    assert results[0]["codi_status"] == "NOT_VERIFIED"
