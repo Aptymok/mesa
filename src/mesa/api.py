@@ -17,6 +17,7 @@ from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.cors import apply_request_cors, default_cors_headers
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.participant_workspace import profile_endpoint, merchant_sales_endpoint
+from mesa.personal_payments import personal_payments_endpoint
 from mesa.reality_controls import persist_passport_access_audit, sanitize_trace
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
@@ -2536,6 +2537,16 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     method = event.get("httpMethod")
     path = event.get("path")
     resource = event.get("resource")
+
+    personal_route = resource or path
+    if ((personal_route == "/personal-payments" and method in {"GET", "POST"})
+            or (personal_route in {"/personal-payments/verify-account", "/personal-payments/reconcile"} and method == "POST")):
+        try:
+            import boto3
+            return personal_payments_endpoint(event, dynamodb=boto3.client("dynamodb"),
+                table_name=os.environ["MESA_EVENTS_TABLE"], secrets_client=boto3.client("secretsmanager"))
+        except Exception:
+            return _response(503, {"error": "personal_payment_service_not_available"})
 
     if (path == "/profile" or resource == "/profile") and method in {"GET", "PUT"}:
         try:
