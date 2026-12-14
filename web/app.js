@@ -1395,15 +1395,14 @@
     const status=byId("personal-account-status");
     try{
       const data=await requestJson("/personal-payments");
-      const approved=data.account_status==="APPROVAL_RECORDED";
+      const approved=data.account_status==="CONNECTION_RECORDED";
       const rows=data.requests || [];
       const unknown=rows.some(r=>["CREATION_RESERVED","CREATION_OUTCOME_UNKNOWN"].includes(r.status));
       personalBlocked=unknown || data.coverage==="PARTIAL";
       if(!approved)personalVerified=false;
-      status.textContent=approved?(personalVerified?"Receiving account verified during this session.":"Approval recorded. Verify the account before creating requests."):(data.access_request?"Activation requested. Awaiting provider and MESA approval.":"Personal account activation required.");
+      status.textContent=approved?(personalVerified?"Receiving account verified during this session.":"Account connected. Verify its activation directly with Pey."):"Connect or register your own receiving account. No MESA approval queue.";
       byId("profile-personal-status").textContent=status.textContent;
       byId("personal-onboarding").hidden=approved;
-      byId("personal-access-button").disabled=!!data.access_request;
       byId("personal-verify").disabled=!approved;
       byId("personal-create-form").hidden=!approved;
       updatePersonalCreation();
@@ -1416,11 +1415,31 @@
       if(unknown)feedback("personal-feedback","A previous QR creation has an uncertain outcome. Check it with the operator before creating a replacement.","is-error");
     }catch(e){personalVerified=false;personalBlocked=true;updatePersonalCreation();status.textContent=e.message;byId("profile-personal-status").textContent=e.message;}
   }
-  byId("personal-access-form").addEventListener("submit",async event=>{
-    event.preventDefault();if(!byId("personal-access-confirm").checked)return;
-    byId("personal-access-button").disabled=true;
-    try{await requestJson("/personal-payments/request-access",{method:"POST",body:JSON.stringify({confirmed:true})});await loadPersonal();}
-    catch(e){feedback("personal-feedback",e.message,"is-error");byId("personal-access-button").disabled=false;}
+  function personalConnectionMode() {
+    const register=byId("personal-connect-mode").value==="register";
+    byId("personal-id-wrap").hidden=register;
+    byId("personal-bank-id").disabled=register;
+    byId("personal-bank-id").required=!register;
+    byId("personal-clabe-wrap").hidden=!register;
+    byId("personal-clabe").disabled=!register;
+    byId("personal-clabe").required=register;
+    byId("personal-connect-button").textContent=register?"Register my account with Pey":"Connect my account";
+  }
+  byId("personal-connect-mode").addEventListener("change",personalConnectionMode);
+  byId("personal-connect-form").addEventListener("submit",async event=>{
+    event.preventDefault();if(!byId("personal-connect-confirm").checked)return;
+    const button=byId("personal-connect-button");button.disabled=true;
+    const register=byId("personal-connect-mode").value==="register";
+    const payload={api_key:byId("personal-key").value.trim(),account_holder_name:byId("personal-holder").value.trim(),confirmed:true};
+    if(register)payload.clabe=byId("personal-clabe").value.trim();
+    else payload.bank_account_id=byId("personal-bank-id").value.trim();
+    try{
+      const data=await requestJson("/personal-payments/connect-account",{method:"POST",body:JSON.stringify(payload)});
+      event.currentTarget.reset();personalConnectionMode();
+      feedback("personal-feedback","Account recorded · Pey status: "+humanLabel(data.provider_status)+". Verify receiving account before collecting.","is-success");
+      await loadPersonal();
+    }catch(e){feedback("personal-feedback",e.message,"is-error");await loadPersonal();}
+    finally{byId("personal-key").value="";byId("personal-clabe").value="";button.disabled=false;}
   });
   byId("personal-verify").addEventListener("click",async()=>{
     personalVerified=false;updatePersonalCreation();
