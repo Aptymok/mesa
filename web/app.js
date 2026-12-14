@@ -7,6 +7,7 @@
   const byId = (id) => document.getElementById(id);
   const views = ["overview", "profile", "requests", "pay", "money", "activity", "merchant", "sales", "agents", "passport", "observatory", "settings"];
   let ownedNeeds = [];
+  let personalVerified = false, personalBlocked = false, personalReference = null, personalLoading = false;
   let consentOffers = [];
   let consentOperationId = "";
   let healthState = "unknown";
@@ -202,7 +203,8 @@
       if (window.location.pathname + window.location.hash !== next) window.history.pushState({ mesaView: name }, "", next);
     }
     if (name === "observatory") loadObservatory();
-    if (name === "profile") loadProfile();
+    if (name === "profile") {loadProfile();loadPersonal();}
+    if (name === "money" || name === "activity") loadPersonal();
     if (name === "pay" || name === "activity") renderParticipantActivity();
     if (name === "agents") {renderAgentChoices();loadAgents();}
     if (name === "sales") loadSales();
@@ -1337,6 +1339,115 @@
     }
   }
 
+  function personalStateLabel(status) {
+    return ({CREATION_RESERVED:"Creation reserved — check provider before repeating",
+      CREATION_OUTCOME_UNKNOWN:"Creation uncertain — operator review required",
+      QR_CREATED:"Request created — payment not yet observed",
+      PAYMENT_OBSERVED:"Payment observed by provider read-back",
+      REVIEW_REQUIRED:"Payment discrepancy or multiple payments — review required"})[status] || humanLabel(status);
+  }
+  function personalRecordCard(record, showQR) {
+    const card=element("article","need-card");
+    card.append(element("div","eyebrow","PERSONAL COLLECTION"),element("h3","",record.concept || "CoDi request"),
+      element("strong","",record.amount+" "+record.currency),element("p","need-meta",personalStateLabel(record.status)),
+      element("p","need-meta","Created: "+(record.created_at ? new Date(record.created_at).toLocaleString() : "Not reported")));
+    if(record.expires_at)card.append(element("p","need-meta","QR validity: "+new Date(record.expires_at).toLocaleString()));
+    if(showQR && record.qr_string && Date.parse(record.expires_at)>Date.now())renderCodiInstrument(card,record,Date.parse(record.expires_at));
+    if(record.qr_id){
+      const reconcile=element("button","button button-secondary","Check received payments");reconcile.type="button";
+      reconcile.addEventListener("click",async()=>{
+        reconcile.disabled=true;
+        try{await requestJson("/personal-payments/reconcile",{method:"POST",body:JSON.stringify({request_id:record.request_id})});await loadPersonal();}
+        catch(e){feedback("personal-feedback",e.message,"is-error");card.append(element("p","need-meta",e.message));}
+        finally{reconcile.disabled=false;}
+      });card.append(reconcile);
+    }
+    const receipts=record.receipts || [];
+    if(receipts.length){
+      const section=element("section","mesa-history");section.append(element("h4","","Received payments"));
+      for(const receipt of receipts){section.append(element("p","",receipt.amount+" "+receipt.currency+" · "+new Date(receipt.date_paid*1000).toLocaleString()),element("p","need-meta","Pey transaction "+receipt.transaction_id+" · Direct provider read-back"));}
+      section.append(element("p","need-meta",record.evidence_notice));card.append(section);
+    }
+    const safe={...record};delete safe.qr_string;delete safe.qr_image_base64;
+    const controls=element("div","mesa-export-actions");
+    const json=element("button","button button-secondary","Export record · JSON");json.type="button";
+    json.addEventListener("click",()=>downloadPrivateFile("mesa-personal-"+record.request_id+".json",JSON.stringify(safe,null,2),"application/json"));
+    const html=element("button","button button-secondary","Export readable record");html.type="button";
+    html.addEventListener("click",()=>{
+      const doc=document.implementation.createHTMLDocument("MESA · Personal CoDi record");
+      const style=doc.createElement("style");style.textContent="body{font:16px/1.6 system-ui;color:#1b222c;max-width:760px;margin:48px auto;padding:24px}h1{font-size:36px}p{overflow-wrap:anywhere}";
+      doc.head.append(style);doc.body.append(element("h1","","MESA · Personal collection"),element("h2","",record.amount+" "+record.currency),
+        element("p","","Concept: "+record.concept),element("p","","Status: "+personalStateLabel(record.status)),
+        element("p","","Created: "+record.created_at),element("p","","Provider returned: "+(record.provider_returned_at || "Not reported")),
+        element("p","","Last checked: "+(record.last_checked_at || "Not checked")));
+      for(const receipt of receipts)doc.body.append(element("p","",receipt.amount+" "+receipt.currency+" · "+new Date(receipt.date_paid*1000).toISOString()+" · "+receipt.transaction_id));
+      doc.body.append(element("p","",record.evidence_notice),element("p","","Private record; not a CEP or signed-webhook verification."));
+      downloadPrivateFile("mesa-personal-"+record.request_id+".html","<!doctype html>"+doc.documentElement.outerHTML,"text/html");
+    });controls.append(html,json);card.append(controls);
+    const raw=element("details","passport-json");raw.append(element("summary","","Machine-readable record"),element("pre","",JSON.stringify(safe,null,2)));card.append(raw);
+    return card;
+  }
+  function updatePersonalCreation(){
+    byId("personal-create").disabled=!personalVerified || personalBlocked || personalLoading;
+  }
+  async function loadPersonal(){
+    if(!session)return;
+    const status=byId("personal-account-status");
+    try{
+      const data=await requestJson("/personal-payments");
+      const approved=data.account_status==="APPROVAL_RECORDED";
+      const rows=data.requests || [];
+      const unknown=rows.some(r=>["CREATION_RESERVED","CREATION_OUTCOME_UNKNOWN"].includes(r.status));
+      personalBlocked=unknown || data.coverage==="PARTIAL";
+      if(!approved)personalVerified=false;
+      status.textContent=approved?(personalVerified?"Receiving account verified during this session.":"Approval recorded. Verify the account before creating requests."):(data.access_request?"Activation requested. Awaiting provider and MESA approval.":"Personal account activation required.");
+      byId("profile-personal-status").textContent=status.textContent;
+      byId("personal-onboarding").hidden=approved;
+      byId("personal-access-button").disabled=!!data.access_request;
+      byId("personal-verify").disabled=!approved;
+      byId("personal-create-form").hidden=!approved;
+      updatePersonalCreation();
+      for(const [id,showQR] of [["personal-requests",true],["personal-activity",false]]){
+        const target=byId(id);target.replaceChildren();
+        if(!rows.length)target.append(element("p","need-meta","No personal requests recorded."));
+        for(const row of rows)target.append(personalRecordCard(row,showQR));
+        if(data.coverage==="PARTIAL")target.append(element("p","need-meta","History is partial. Review with operator before creating another request."));
+      }
+      if(unknown)feedback("personal-feedback","A previous QR creation has an uncertain outcome. Check it with the operator before creating a replacement.","is-error");
+    }catch(e){personalVerified=false;personalBlocked=true;updatePersonalCreation();status.textContent=e.message;byId("profile-personal-status").textContent=e.message;}
+  }
+  byId("personal-access-form").addEventListener("submit",async event=>{
+    event.preventDefault();if(!byId("personal-access-confirm").checked)return;
+    byId("personal-access-button").disabled=true;
+    try{await requestJson("/personal-payments/request-access",{method:"POST",body:JSON.stringify({confirmed:true})});await loadPersonal();}
+    catch(e){feedback("personal-feedback",e.message,"is-error");byId("personal-access-button").disabled=false;}
+  });
+  byId("personal-verify").addEventListener("click",async()=>{
+    personalVerified=false;updatePersonalCreation();
+    const button=byId("personal-verify");button.disabled=true;
+    try{
+      const data=await requestJson("/personal-payments/verify-account",{method:"POST",body:"{}"});
+      personalVerified=data.account_status==="ACTIVE";
+      feedback("personal-feedback",personalVerified?"Pey confirmed active receiving account: "+data.account_holder_name:"Account not ready. Provider status: "+humanLabel(data.provider_status),personalVerified?"is-success":"is-error");
+      await loadPersonal();
+    }catch(e){feedback("personal-feedback",e.message,"is-error");}
+    finally{button.disabled=false;updatePersonalCreation();}
+  });
+  byId("personal-create-form").addEventListener("submit",async event=>{
+    event.preventDefault();if(!personalVerified || personalBlocked || personalLoading || !byId("personal-confirm").checked)return;
+    personalLoading=true;updatePersonalCreation();
+    if(!personalReference)personalReference=crypto.randomUUID();
+    try{
+      const data=await requestJson("/personal-payments",{method:"POST",body:JSON.stringify({request_id:personalReference,
+        amount:byId("personal-amount").value.trim(),concept:byId("personal-concept").value.trim(),confirmed:true})});
+      if(data.request?.status==="QR_CREATED"){personalReference=null;event.currentTarget.reset();}
+      feedback("personal-feedback",personalStateLabel(data.request?.status),"");
+      await loadPersonal();
+    }catch(e){feedback("personal-feedback",e.message,"is-error");await loadPersonal();}
+    finally{personalLoading=false;updatePersonalCreation();}
+  });
+  byId("personal-refresh").addEventListener("click",loadPersonal);
+
   async function loadProfile() {
     if(!session)return;
     try {
@@ -1380,7 +1491,7 @@
     if(!pay.childNodes.length)pay.append(element("p","need-meta","No open linked requests returned."));
   }
   byId("activity-filter").addEventListener("change",renderParticipantActivity);
-  byId("activity-refresh").addEventListener("click",refreshNeeds);
+  byId("activity-refresh").addEventListener("click",()=>{refreshNeeds();loadPersonal();});
   function renderAgentChoices(){
     const select=byId("agents-need"), previous=select.value;select.replaceChildren();
     for(const need of ownedNeeds){const option=element("option","",need.description);option.value=need.need_id;select.append(option);}
