@@ -7,6 +7,7 @@ order, payment, or inventory mutation is performed here.
 from __future__ import annotations
 
 import json
+from mesa.catalog_candidates import shopify_candidates
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import re
@@ -271,12 +272,16 @@ def discover_products(*, query: str, store_url: str | None = None, store_urls: l
                     product for product in candidates
                     if product.get("preference_evaluation") == "MATCHED"
                 ]
-        elif entry.get("provider") == "shopify_global_catalog" and _preference_terms(preferences):
-            entry["preference_evaluation"] = "NOT_VERIFIED"
-            if preference_mode == "REQUIRED":
-                entry["unverified_candidates_excluded"] = True
-                entry["source_evidence"] = entry.pop("result", None)
-                entry.pop("products", None)
+        elif entry.get("provider") == "shopify_global_catalog":
+            candidates = shopify_candidates(entry, preferences)
+            entry["candidates"] = candidates
+            if _preference_terms(preferences):
+                entry["preference_evaluation"] = "MATCHED" if any(x["preference_evaluation"] == "MATCHED" for x in candidates) else "PARTIAL" if any(x["matched_preferences"] for x in candidates) else "NOT_VERIFIED"
+                if preference_mode == "REQUIRED":
+                    entry["candidates"] = [x for x in candidates if x["preference_evaluation"] == "MATCHED"]
+                    entry["unverified_candidates_excluded"] = not bool(entry["candidates"])
+                    entry["source_evidence"] = entry.pop("result", None)
+                    entry.pop("products", None)
     return {
         "query": query.strip() if isinstance(query, str) else "",
         "declared_preferences": {
@@ -297,7 +302,7 @@ def discover_products(*, query: str, store_url: str | None = None, store_urls: l
                 )
                 else "NOT_VERIFIED"
             ),
-            "notice": "WooCommerce checks declared phrases against product-facing source attributes. Shopify candidates are unverified until its response is normalized; required preferences exclude them from eligible results."
+            "notice": "Shopify checks selected variant options only; WooCommerce checks source product fields. Required preferences exclude unverified candidates."
         },
         "results": results,
         "errors": errors,
