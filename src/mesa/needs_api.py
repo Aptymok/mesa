@@ -249,6 +249,7 @@ def get_need_passport_endpoint(
                     if isinstance(value, Mapping) and len(value) == 1}
         runs = [decode(item) for item in items if item.get("record_key", {}).get("S", "").startswith("AGENT_RUN#")]
         executions = [decode(item) for item in items if item.get("record_key", {}).get("S", "").startswith("AGENT_EXECUTION#")]
+        handoffs = [decode(item) for item in items if item.get("record_key", {}).get("S", "").startswith("AGENT_HANDOFF#")]
         need = {
             "need_id": state.get("need_id", {}).get("S", need_id),
             "description": state.get("description", {}).get("S", ""),
@@ -271,11 +272,11 @@ def get_need_passport_endpoint(
         try:
             passport = build_operation_passport(client=dynamodb, table_name=table_name, operation_id=need["linked_operation_id"])
             if actor.role == "buyer" and passport.get("state", {}).get("buyer_id") == actor.actor_id:
-                linked = {key: passport.get(key) for key in ("event_chain_status", "events", "agent_runs", "agent_executions")}
+                linked = {key: passport.get(key) for key in ("event_chain_status", "events", "agent_runs", "agent_executions", "agent_handoffs")}
         except Exception:
             linked = None
     return _response(200, {
         "need": need, "chain_status": chain_status, "events": events, "linked_operation": linked,
-        "agent_runs": runs, "agent_executions": executions,
+        "agent_runs": runs, "agent_executions": executions, "agent_handoffs": handoffs,
         "epistemic_status": "OBSERVED" if chain_status == "VALID" else chain_status,
     })
