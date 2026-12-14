@@ -72,7 +72,7 @@ def profile_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str
 
 
 def merchant_sales_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str):
-    """Owner-only, paged offer history; a confirmed offer is not a sale."""
+    """Owner-only, bounded offer history; a confirmed offer is not a sale."""
     try:
         actor = actor_from_apigateway_event(event)
     except AuthenticationError:
@@ -83,20 +83,20 @@ def merchant_sales_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_na
         "FilterExpression": "begins_with(record_key, :prefix) AND merchant_id = :merchant AND merchant_owner_actor_id = :owner",
         "ExpressionAttributeValues": {":prefix": {"S": "OFFER#"}, ":merchant": {"S": actor.organization_id},
                                       ":owner": {"S": actor.actor_id}}}
-    params = event.get("queryStringParameters") or {}
-    if params.get("cursor"):
-        try:
-            cursor = json.loads(params["cursor"])
-            if set(cursor) != {"operation_id", "record_key"} or any(
-                not isinstance(v, str) or not v or len(v) > 1024 for v in cursor.values()):
-                raise ValueError()
-            args["ExclusiveStartKey"] = {k: {"S": v} for k, v in cursor.items()}
-        except (ValueError, TypeError):
-            return _response(400, {"error": "invalid_sales_cursor"})
     try:
-        page = dynamodb.scan(**args)
+        # Bound read cost and never expose the table cursor (it could identify
+        # another participant's private record). Show coverage explicitly.
+        items = []
+        last = None
+        for _ in range(5):
+            page = dynamodb.scan(**args)
+            items.extend(page.get("Items", []))
+            last = page.get("LastEvaluatedKey")
+            if not last:
+                break
+            args["ExclusiveStartKey"] = last
         rows = []
-        for item in page.get("Items", []):
+        for item in items[:50]:
             if _s(item, "merchant_id") != actor.organization_id or _s(item, "merchant_owner_actor_id") != actor.actor_id:
                 continue
             row = {field: _s(item, field) for field in ("operation_id", "offer_id", "description", "amount", "currency", "offer_status", "created_at", "expires_at")}
@@ -108,9 +108,7 @@ def merchant_sales_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_na
             else:
                 row.update(payment_status="NOT_LINKED", fulfillment_status="NOT_LINKED")
             rows.append(row)
-        last = page.get("LastEvaluatedKey")
-        next_cursor = json.dumps({k: v["S"] for k, v in last.items()}) if last else None
-        return _response(200, {"offers": rows, "next_cursor": next_cursor,
-            "coverage": "PAGED_OFFER_HISTORY", "notice": "Offers are not sales unless payment is verified."})
+        return _response(200, {"offers": rows,
+            "coverage": "PARTIAL" if last or len(items) > 50 else "COMPLETE_SCAN", "notice": "Offers are not sales unless payment is verified."})
     except Exception:
         return _response(503, {"error": "merchant_history_not_available"})
