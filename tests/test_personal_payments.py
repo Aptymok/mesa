@@ -1,0 +1,160 @@
+import hashlib
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+
+from mesa.personal_payments import personal_payments_endpoint
+from mesa.pey_client import PeyBankAccount, PeyQr, PeyTransaction
+
+RID = "12345678-1234-1234-1234-123456789abc"
+RID2 = "12345678-1234-1234-1234-123456789abd"
+
+
+def event(method="POST", route="/personal-payments", body=None, actor="buyer-1"):
+    return {"httpMethod": method, "resource": route, "body": json.dumps(body or {}),
+            "requestContext": {"authorizer": {"claims": {"sub": actor, "email": "verified@example.test",
+                "email_verified": "true", "auth_time": "1796493600", "cognito:groups": ["buyers"]}}}}
+
+
+class DB:
+    def __init__(self):
+        self.rows = {}
+    def _key(self, values):
+        return (values["operation_id"]["S"], values["record_key"]["S"])
+    def get_item(self, **kwargs):
+        return {"Item": self.rows.get(self._key(kwargs["Key"]), {}).copy()}
+    def put_item(self, **kwargs):
+        item = kwargs["Item"]
+        key = self._key(item)
+        if key in self.rows:
+            raise RuntimeError("Conditional conflict")
+        self.rows[key] = item.copy()
+    def query(self, **kwargs):
+        owner = kwargs["ExpressionAttributeValues"][":owner"]["S"]
+        return {"Items": [v.copy() for (p, k), v in self.rows.items()
+                           if p == owner and k.startswith("REQUEST#")]}
+    def update_item(self, **kwargs):
+        row = self.rows[self._key(kwargs["Key"])]
+        names = kwargs["ExpressionAttributeNames"]
+        values = kwargs["ExpressionAttributeValues"]
+        if row["status"] != values[":old"]:
+            raise RuntimeError("Conditional conflict")
+        if ":previous" in values and row["last_checked_at"] != values[":previous"]:
+            raise RuntimeError("Conditional conflict")
+        for part in kwargs["UpdateExpression"].removeprefix("SET ").split(", "):
+            alias, token = part.split(" = ")
+            row[names[alias]] = values[token]
+
+
+class Provider:
+    def __init__(self, *, fail=False, entity="PERSON"):
+        self.calls = 0
+        self.fail = fail
+        self.entity = entity
+        self.transactions = []
+    def get_bank_account(self, account_id):
+        return PeyBankAccount(account_id, "Example Owner", self.entity, "ACTIVE")
+    def create_personal_qr(self, **kwargs):
+        self.calls += 1
+        assert kwargs["bank_account_id"] == "own-account"
+        if self.fail:
+            raise TimeoutError()
+        return PeyQr("qr-1", "provider-payload", None)
+    def list_qr_transactions(self, qr_id):
+        assert qr_id == "qr-1"
+        return tuple(self.transactions), None
+
+
+def invoke(db, provider, ev, *, approved=True):
+    allowed = "mesa/personal/" + hashlib.sha256(b"buyer-1").hexdigest() + "/pey"
+    def secret(SecretId):
+        if not approved or SecretId != allowed:
+            raise KeyError()
+        return {"SecretString": json.dumps({"personal_collections_approved": True, "api_key": "private",
+            "account_holder_name": "Example Owner", "bank_account_id": "own-account",
+            "provider_approval_reference": "approved-example"})}
+    return personal_payments_endpoint(ev, dynamodb=db, table_name="mesa",
+        secrets_client=SimpleNamespace(get_secret_value=secret), pey_factory=lambda **kwargs: provider)
+
+
+def request(rid=RID):
+    return {"request_id": rid, "amount": "1.00", "concept": "Own transfer", "confirmed": True}
+
+
+def body(response):
+    return json.loads(response["body"])
+
+
+def test_activation_is_not_provider_approval_and_no_global_key_fallback():
+    db, provider = DB(), Provider()
+    result = invoke(db, provider, event(route="/personal-payments/request-access", body={"confirmed": True}), approved=False)
+    assert result["statusCode"] == 201
+    result = invoke(db, provider, event("GET"), approved=False)
+    assert body(result)["account_status"] == "APPROVAL_REQUIRED"
+    assert body(result)["access_request"]["status"] == "REQUESTED"
+    assert invoke(db, provider, event(body=request()), approved=False)["statusCode"] == 403
+    assert provider.calls == 0
+
+
+def test_personal_qr_replays_without_duplicate_creation_and_is_owner_private():
+    db, provider = DB(), Provider()
+    result = invoke(db, provider, event(body=request()))
+    assert result["statusCode"] == 201
+    assert body(result)["request"]["status"] == "QR_CREATED"
+    assert body(result)["request"]["receipts"] == []
+    result = invoke(db, provider, event(body=request()))
+    assert body(result)["replayed"] is True
+    assert provider.calls == 1
+    result = invoke(db, provider, event("GET", actor="other-user"))
+    assert body(result)["requests"] == []
+    result = invoke(db, provider, event("GET"), approved=False)
+    assert "qr_string" not in body(result)["requests"][0]
+
+
+def test_unknown_creation_blocks_new_request_without_second_provider_post():
+    db, provider = DB(), Provider(fail=True)
+    assert invoke(db, provider, event(body=request()))["statusCode"] == 503
+    assert body(invoke(db, provider, event("GET")))["requests"][0]["status"] == "CREATION_OUTCOME_UNKNOWN"
+    assert invoke(db, provider, event(body=request(RID2)))["statusCode"] == 409
+    assert provider.calls == 1
+
+
+def test_account_scope_and_exact_user_consent_are_mandatory():
+    db, provider = DB(), Provider(entity="BUSINESS")
+    assert invoke(db, provider, event(body=request()))["statusCode"] == 409
+    assert invoke(db, provider, event(body={**request(), "bank_account_id": "other"}))["statusCode"] == 400
+    assert invoke(db, provider, event(body={**request(), "confirmed": False}))["statusCode"] == 400
+    assert provider.calls == 0
+
+
+def transaction(txid, amount="1.00", qr="qr-1"):
+    return PeyTransaction(txid, "PAID", Decimal(amount), "MXN", "CODI", "API_CODI_QR", qr, 1797000000, {})
+
+
+def test_reconciliation_preserves_receipts_and_flags_duplicates():
+    db, provider = DB(), Provider()
+    invoke(db, provider, event(body=request()))
+    read = event(route="/personal-payments/reconcile", body={"request_id": RID})
+    assert body(invoke(db, provider, read))["request"]["status"] == "QR_CREATED"
+    provider.transactions = [transaction("tx-1")]
+    result = body(invoke(db, provider, read))["request"]
+    assert result["status"] == "PAYMENT_OBSERVED"
+    assert len(result["receipts"]) == 1
+    assert "qr_string" not in result
+    provider.transactions = [transaction("tx-1"), transaction("tx-2")]
+    result = body(invoke(db, provider, read))["request"]
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert len(result["receipts"]) == 2
+    provider.transactions = [transaction("wrong", qr="other")]
+    result = body(invoke(db, provider, read))["request"]
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert len(result["receipts"]) == 2
+
+
+def test_reconciliation_flags_wrong_amount():
+    db, provider = DB(), Provider()
+    invoke(db, provider, event(body=request()))
+    provider.transactions = [transaction("tx-1", "2")]
+    result = body(invoke(db, provider, event(route="/personal-payments/reconcile", body={"request_id": RID})))["request"]
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["receipts"][0]["amount"] == "2.00"
