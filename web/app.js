@@ -242,6 +242,82 @@
     return node;
   }
 
+  function downloadPrivateFile(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], {type}));
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function passportTimeline(data) {
+    const panel = element("section", "mesa-timeline");
+    panel.append(element("div", "eyebrow", "REALITY CHAIN / RECORDED SEQUENCE"));
+    panel.append(element("h3", "", "How this operation unfolded."));
+    panel.append(element("p", "need-meta", "Recorded chain order · timestamps and provenance supplied by MESA. Missing steps are not invented."));
+    const events = Array.isArray(data.events) ? data.events : [];
+    const list = element("ol", "mesa-timeline-list");
+    events.forEach((event, index) => {
+      const item = element("li", "mesa-timeline-item");
+      const marker = element("span", "mesa-timeline-index", String(index + 1).padStart(2, "0"));
+      const content = element("div", "mesa-timeline-content");
+      const label = String(event.event_type || "Unreported event").replaceAll("_", " ").toLowerCase();
+      content.append(element("div", "mesa-timeline-time", event.occurred_at || "Time not reported"));
+      content.append(element("h4", "", label.charAt(0).toUpperCase() + label.slice(1)));
+      content.append(element("span", "state-pill state-pill-muted", event.epistemic_status || "NOT_REPORTED"));
+      if (event.source_reference) content.append(element("p", "need-meta", "Source · " + event.source_reference));
+      if (event.event_hash) content.append(element("p", "mesa-timeline-hash", "Digest · " + event.event_hash));
+      item.append(marker, content); list.append(item);
+    });
+    if (events.length) panel.append(list);
+    else panel.append(element("p", "need-meta", "No reconstructable events returned."));
+    const diag = data.completeness_diagnostics || {};
+    panel.append(element("p", "need-meta", "Chain integrity: " + (data.event_chain_status || "NOT_REPORTED") + " · Evidence completeness: " + (diag.completeness_status || "NOT_ASSESSED")));
+    const state = data.state || {};
+    const next = element("div", "mesa-next-steps");
+    next.append(element("h4", "", "Commercial checkpoints"));
+    const checks = [
+      ["Merchant-confirmed offer", (data.offers || []).some(x => x.offer_status === "CONFIRMED_BY_MERCHANT") ? "RECORDED" : "NOT_OBSERVED"],
+      ["Buyer authorization", (data.buyer_authorizations || []).length ? "RECORDED · check validity" : "NOT_OBSERVED"],
+      ["Merchant payment consent", (data.merchant_account_consent || {}).consent_id ? "RECORDED · check validity" : "NOT_OBSERVED"],
+      ["Pey connection", data.merchant_payment_connection_status || "NOT_OBSERVED"],
+      ["Payment", state.payment_status || "NOT_OBSERVED"],
+      ["Fulfillment", state.fulfillment_status || "NOT_OBSERVED"]
+    ];
+    checks.forEach(([label, status]) => {
+      const row = element("div", "mesa-checkpoint");
+      row.append(element("span", "", label), element("strong", "", status)); next.append(row);
+    });
+    panel.append(next);
+    return panel;
+  }
+
+  function renderCodiInstrument(root, instrument, expiry) {
+    if (!instrument || !instrument.qr_id || !instrument.qr_string) return;
+    const panel = element("section", "mesa-codi");
+    panel.append(element("div", "eyebrow", "CoDi / PAYMENT REQUEST"));
+    panel.append(element("h3", "", "Pay with your banking app."));
+    panel.append(element("p", "need-meta", "Provider-issued payment request. This is not a settlement receipt."));
+    if (expiry && Number.isFinite(expiry)) panel.append(element("p", "need-meta", "Valid until " + new Date(expiry).toLocaleString()));
+    const supplied = typeof instrument.qr_image_base64 === "string" ? instrument.qr_image_base64.replace(/^data:image\\/png;base64,/, "") : "";
+    if (supplied.length <= 120000 && /^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(supplied)) {
+      const image = document.createElement("img"); image.className = "mesa-codi-qr";
+      image.alt = "CoDi payment QR issued by Pey"; image.src = "data:image/png;base64," + supplied; panel.append(image);
+    } else panel.append(element("p", "need-meta", "No usable QR image was returned by Pey. The original payment payload can be copied."));
+    const copy = element("button", "button button-secondary", "Copy CoDi payload");
+    copy.type = "button"; copy.addEventListener("click", async () => {
+      if (expiry && Date.now() >= expiry) { copy.disabled = true; copy.textContent = "Payment request expired"; return; }
+      try { await navigator.clipboard.writeText(instrument.qr_string); copy.textContent = "Copied"; }
+      catch { copy.textContent = "Clipboard unavailable"; }
+    }); panel.append(copy);
+    if (expiry && Number.isFinite(expiry)) {
+      const expire = () => {
+        if (Date.now() >= expiry) { panel.replaceChildren(element("p", "need-meta", "Payment request expired. Reconcile before issuing another QR.")); }
+      };
+      setTimeout(expire, Math.max(0, expiry - Date.now()));
+    }
+    root.append(panel);
+  }
+
   function renderPassport(data) {
     const root = byId("passport-result");
     root.replaceChildren();
@@ -304,13 +380,14 @@
     if (paymentProposal.merchant_legal_name) byId("declared-legal-name").value = paymentProposal.merchant_legal_name;
 
     const grid = element("div", "passport-grid");
+    const observedState = data.state || {};
     const values = [
-      ["OPERATION STATUS", data.operation_status || data.status || "Not supplied"],
-      ["PAYMENT STATUS", data.payment_status || "Not supplied"],
-      ["FULFILLMENT STATUS", data.fulfillment_status || "Not supplied"],
-      ["EPISTEMIC STATUS", data.epistemic_status || "Not supplied"],
-      ["EVENT COUNT", Array.isArray(data.events) ? data.events.length : "Not supplied"],
-      ["CHAIN VALIDATION", data.chain_valid === true ? "Valid" : data.chain_valid === false ? "Contradicted" : "Not supplied"],
+      ["OPERATION STATUS", observedState.operation_status || "NOT_REPORTED"],
+      ["PAYMENT STATUS", observedState.payment_status || "NOT_OBSERVED"],
+      ["FULFILLMENT STATUS", observedState.fulfillment_status || "NOT_OBSERVED"],
+      ["EPISTEMIC STATUS", observedState.epistemic_status || "NOT_REPORTED"],
+      ["EVENT COUNT", Array.isArray(data.events) ? data.events.length : "NOT_REPORTED"],
+      ["CHAIN VALIDATION", data.event_chain_status || "NOT_REPORTED"],
       ["MERCHANT PEY CONNECTION", data.merchant_payment_connection_status || "NOT_OBSERVED"]
     ];
     values.forEach(([label, value]) => {
@@ -319,6 +396,30 @@
       grid.append(cell);
     });
     root.append(grid);
+    const timeline = passportTimeline(data);
+    root.append(timeline);
+    const exports = element("div", "mesa-export-actions");
+    const json = element("button", "button button-secondary", "Export private record · JSON");
+    json.type = "button"; json.addEventListener("click", () => {
+      const record = JSON.parse(JSON.stringify(data));
+      if (record.payment_intent) {
+        delete record.payment_intent.qr_string; delete record.payment_intent.qr_image_base64;
+      }
+      downloadPrivateFile("mesa-passport-" + id + ".json", JSON.stringify(record, null, 2), "application/json");
+    });
+    const html = element("button", "button button-secondary", "Export timeline · HTML");
+    html.type = "button"; html.addEventListener("click", () => {
+      const documentExport = document.implementation.createHTMLDocument("MESA · Reality Passport");
+      const style = documentExport.createElement("style");
+      style.textContent = "body{font:15px/1.55 system-ui,sans-serif;color:#17191c;background:#f6f5f1;max-width:860px;margin:48px auto;padding:28px}h1{font-size:44px;letter-spacing:-2px}h3{font-size:26px}ol{list-style:none;padding:0}li{border-left:2px solid #2457d6;padding:0 0 22px 22px;margin-left:12px}h4{margin:5px 0}.mesa-timeline-time,.eyebrow,.mesa-timeline-hash{font:12px/1.6 monospace;color:#66707a;overflow-wrap:anywhere}.mesa-checkpoint{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #d9dde1;padding:10px 0}.state-pill{font-size:12px;color:#2457d6}@media print{body{background:white;margin:0}li{break-inside:avoid}}";
+      documentExport.head.append(style);
+      documentExport.body.append(element("h1", "", "MESA / Reality Passport"), element("p", "", "Operation · " + id), element("p", "", "Private export · " + new Date().toISOString()), timeline.cloneNode(true), element("p", "", "A valid hash chain establishes record integrity, not independent truth or settlement. This export is not a payment receipt."));
+      downloadPrivateFile("mesa-timeline-" + id + ".html", "<!doctype html>\n" + documentExport.documentElement.outerHTML, "text/html");
+    });
+    exports.append(html, json); root.append(exports);
+    const intent = data.payment_intent || {};
+    const expires = Date.parse(observedState.qr_created_at || "") + Number(intent.expiration_seconds) * 1000;
+    if (intent.intent_status === "QR_CREATED" && observedState.payment_status === "PENDING" && Number.isFinite(expires) && Date.now() < expires) renderCodiInstrument(root, intent, expires);
 
     if (Array.isArray(data.offers) && data.offers.length) {
       root.append(element("h3", "passport-section-title", "Merchant-confirmed offers"));
@@ -353,7 +454,8 @@
                 method: "POST",
                 body: JSON.stringify({ purpose: purpose.value.trim(), expires_at: expiresAt.toISOString() })
               });
-              feedback("passport-feedback", "Authorization persisted for this exact offer · " + result.authorization_id + ". Payment is not yet initiated.", "is-success");
+              const issuance = result.qr_issuance || {};
+              feedback("passport-feedback", "Authorization recorded · CoDi: " + (issuance.status || "NOT_REPORTED") + ". No settlement is implied.", "is-success");
               await loadPassport(id);
             } catch (error) {
               feedback("passport-feedback", error.message, "is-error");
@@ -504,19 +606,20 @@
   byId("search-products").addEventListener("click", async () => {
     const button = byId("search-products");
     const query = byId("item-query").value.trim();
-    const storeUrl = byId("woocommerce-store-url").value.trim();
+    const storeUrls = byId("woocommerce-store-url").value.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+    if (storeUrls.length > 3) { feedback("product-search-results", "Enter at most three WooCommerce store URLs.", "is-error"); return; }
     if (!query) {
       feedback("product-search-results", "Write the product you want to find first.", "is-error");
       return;
     }
     button.disabled = true;
     button.textContent = "Searching live catalogs…";
-    feedback("product-search-results", "Querying Shopify Global Catalog" + (storeUrl ? " and the supplied WooCommerce store." : "."), "");
+    feedback("product-search-results", "Querying Shopify Global Catalog" + (storeUrls.length ? " and " + storeUrls.length + " supplied WooCommerce store(s)." : "."), "");
     try {
       const data = await requestJson("/catalog/search", {
         method: "POST",
         body: JSON.stringify({
-          query, store_url: storeUrl || undefined, country: "MX", limit: 10,
+          query, store_urls: storeUrls, country: "MX", limit: 10,
           preferences: byId("item-preferences").value.trim() || undefined,
           preference_mode: byId("preference-mode").value
         })
@@ -879,7 +982,7 @@
       } else if (["shopify", "woocommerce"].includes(connection.provider) && connection.connection_status !== "CONNECTED") {
         card.append(element("p", "need-meta", "Verification occurs when a real catalog assessment succeeds."));
       } else if (connection.provider === "mcp") {
-        card.append(element("p", "need-meta", "MCP handshake and tool discovery are not yet implemented; this remains pending."));
+        card.append(element("p", "need-meta", "MCP verification requires an actual external handshake; no connection is assumed."));
       }
       if (connection.connection_status !== "REVOKED") {
         const revoke = element("button", "button button-secondary", "Revoke connection");
@@ -1013,7 +1116,9 @@
     const button = byId("create-payment-qr"); button.disabled = true;
     try {
       const result = await requestJson("/operations/" + encodeURIComponent(operationId) + "/payment-qr", { method: "POST", body: JSON.stringify(payload) });
-      feedback("merchant-feedback", "Authorized CoDi QR request returned from Pey. " + JSON.stringify(result), "is-success");
+      feedback("merchant-feedback", "CoDi payment request returned from Pey. Awaiting independent payment confirmation.", "is-success");
+      showView("passport");
+      await loadPassport(operationId);
     } catch (error) { feedback("merchant-feedback", error.message, "is-error"); }
     finally { button.disabled = false; }
   });
