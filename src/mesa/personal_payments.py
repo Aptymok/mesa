@@ -190,8 +190,10 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             records = [_record(item, include_qr=bool(config and _value(item, "bank_account_id") == config["bank_account_id"])) for item in page.get("Items", [])]
             records.sort(key=lambda item: item["created_at"], reverse=True)
             access = _load(dynamodb, table_name, {"operation_id": {"S": partition}, "record_key": {"S": "ACCESS_REQUEST"}})
+            registration = _load(dynamodb, table_name, {"operation_id": {"S": partition}, "record_key": {"S": "BANK_REGISTRATION_INTENT"}})
             return _response(200, {"account_status": "CONNECTION_RECORDED" if config else "CONNECTION_REQUIRED",
                 "access_request": {"status": "REQUESTED", "requested_at": _value(access, "requested_at")} if access else None,
+                "registration": {"status": _value(registration, "status"), "bank_account_id": _value(registration, "bank_account_id")} if registration else None,
                 "requests": records, "coverage": "PARTIAL" if page.get("LastEvaluatedKey") else "COMPLETE",
                 "account_holder_name": config["account_holder_name"] if config else None})
         except Exception:
