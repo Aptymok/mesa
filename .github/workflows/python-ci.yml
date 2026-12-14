@@ -38,6 +38,25 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run tests
         run: python -m pytest
+      - name: Live read-only Shopify catalog verification
+        run: |
+          python - <<'PY'
+          import json
+          from mesa.product_discovery import search_shopify_global
+          entry = search_shopify_global("USB-C charging cable", country="MX", limit=3)
+          products = entry.get("products")
+          if products is None:
+              for part in entry["result"].get("content", []):
+                  if part.get("type") == "text":
+                      try:
+                          products = json.loads(part["text"]).get("products")
+                      except (ValueError, AttributeError):
+                          continue
+                      if isinstance(products, list):
+                          break
+          assert isinstance(products, list), "Catalog response did not contain a product list."
+          print("Shopify live catalog accepted request; returned product count:", len(products))
+          PY
       - name: Install CDK dependencies
         run: python -m pip install -r infra/requirements.txt
       - name: Synthesize AWS infrastructure
