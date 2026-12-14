@@ -1403,6 +1403,12 @@
       status.textContent=approved?(personalVerified?"Receiving account verified during this session.":"Account connected. Verify its activation directly with Pey."):"Connect or register your own receiving account. No MESA approval queue.";
       byId("profile-personal-status").textContent=status.textContent;
       byId("personal-onboarding").hidden=approved;
+      if(!approved && data.registration){
+        byId("personal-connect-mode").value="link";personalConnectionMode();
+        byId("personal-connect-mode").querySelector('option[value="register"]').disabled=true;
+        if(data.registration.bank_account_id)byId("personal-bank-id").value=data.registration.bank_account_id;
+        status.textContent="Previous registration recorded. Connect its returned ID, or check Pey before trying again. Do not register a duplicate.";
+      }
       byId("personal-verify").disabled=!approved;
       byId("personal-create-form").hidden=!approved;
       updatePersonalCreation();
