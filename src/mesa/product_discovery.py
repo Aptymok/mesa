@@ -289,17 +289,12 @@ def discover_products(*, query: str, store_url: str | None = None, store_urls: l
             "mode": preference_mode,
             "evaluation": (
                 "NOT_APPLICABLE" if not _preference_terms(preferences)
-                else "PARTIALLY_VERIFIED" if (
-                    any(product.get("preference_evaluation") == "MATCHED"
-                        for entry in results if entry.get("provider") == "woocommerce_store_api"
-                        for product in entry.get("products", []))
-                    and any(entry.get("provider") == "shopify_global_catalog" for entry in results)
-                )
                 else "SOURCE_MATCHES_FOUND" if any(
                     product.get("preference_evaluation") == "MATCHED"
-                    for entry in results if entry.get("provider") == "woocommerce_store_api"
-                    for product in entry.get("products", [])
+                    for entry in results
+                    for product in (entry.get("candidates", []) if entry.get("provider") == "shopify_global_catalog" else entry.get("products", []))
                 )
+                else "PARTIALLY_VERIFIED" if any(entry.get("preference_evaluation") == "PARTIAL" for entry in results)
                 else "NOT_VERIFIED"
             ),
             "notice": "Shopify checks selected variant options only; WooCommerce checks source product fields. Required preferences exclude unverified candidates."
