@@ -1327,6 +1327,17 @@ def create_buyer_payment_authorization_endpoint(
             evidence={"authorization_id": authorization.authorization_id},
         )
         state_transition = "OBSERVED"
+        if qr_issuance.get("status") == "QR_CREATED":
+            execution_actor = Actor(
+                actor_id="mesa-api-execution", role="coordinator", verified_at=now,
+                contact_reference="internal-service", identity_provider="internal:mesa",
+                roles=frozenset({"coordinator"}),
+            )
+            _advance_operation_state(
+                dynamodb=dynamodb, table_name=table_name, operation_id=operation_id,
+                actor=execution_actor, target_state="IN_EXECUTION",
+                evidence={"authorization_id": authorization.authorization_id},
+            )
     except Exception:
         state_transition = "PENDING_RECONCILIATION"
     return _response(201, {
@@ -2790,7 +2801,17 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
                 "operation_id": {"S": operation_id}, "record_key": {"S": "OFFER#" + offer_id}
             }, ConsistentRead=True).get("Item") if operation_id and offer_id else None
             merchant_id = offer_record.get("merchant_id", {}).get("S") if offer_record else None
+            merchant_owner_id = offer_record.get("merchant_owner_actor_id", {}).get("S") if offer_record else None
             api_key = None
+            if merchant_owner_id:
+                connection = dynamodb.get_item(
+                    TableName=table_name,
+                    Key={"operation_id": {"S": f"CONNECTOR#{merchant_owner_id}"},
+                         "record_key": {"S": "CONNECTION#pey#primary"}},
+                    ConsistentRead=True,
+                ).get("Item")
+                if connection and connection.get("connection_status", {}).get("S") != "CONNECTED":
+                    raise RuntimeError("Merchant Pey connection is not verified or is revoked.")
             if merchant_id:
                 try:
                     secret = secrets_client.get_secret_value(SecretId=f"mesa/merchants/{merchant_id}/pey/primary")
