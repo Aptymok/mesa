@@ -2540,7 +2540,7 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
 
     personal_route = resource or path
     if ((personal_route == "/personal-payments" and method in {"GET", "POST"})
-            or (personal_route in {"/personal-payments/verify-account", "/personal-payments/reconcile"} and method == "POST")):
+            or (personal_route in {"/personal-payments/verify-account", "/personal-payments/reconcile", "/personal-payments/request-access"} and method == "POST")):
         try:
             import boto3
             return personal_payments_endpoint(event, dynamodb=boto3.client("dynamodb"),
