@@ -174,6 +174,7 @@ class PeyClient:
                 "amount": float(amount),
                 "concept": concept,
                 "expiration": expiration_seconds,
+                "generateImage": True,
                 "numRef": num_ref,
                 "bankAccountId": bank_account_id,
                 "metadata": {
@@ -196,6 +197,16 @@ class PeyClient:
             qr_image_base64=qr_image if isinstance(qr_image, str) else None,
         )
 
+    def register_personal_bank_account(self, *, name: str, clabe: str) -> tuple[str, str]:
+        """Register the caller's own destination under their dedicated API key."""
+        payload = self._request("POST", "/bank-account", {
+            "alias": "MESA personal", "name": name, "clabe": clabe, "entity": "PERSON",
+        })
+        account_id, status = payload.get("id"), payload.get("codiStatus")
+        if not isinstance(account_id, str) or not account_id or status not in {"PENDING", "PROCESSING", "ACTIVE", "ERROR"}:
+            raise PeyApiError("Bank registration response not confirmed.")
+        return account_id, status
+
     def create_personal_qr(self, *, amount: Decimal, concept: str, bank_account_id: str,
                            request_id: str, expiration_seconds: int = 600) -> PeyQr:
         """One provider POST; caller reserves the approved personal request first."""
@@ -207,7 +218,7 @@ class PeyClient:
         num_ref = str(int.from_bytes(hashlib.sha256(request_id.encode()).digest()[:4], "big") % 10000000).zfill(7)
         payload = self._request("POST", "/codi/qr", {
             "amount": float(amount), "concept": concept, "expiration": expiration_seconds,
-            "numRef": num_ref, "bankAccountId": bank_account_id,
+            "generateImage": True, "numRef": num_ref, "bankAccountId": bank_account_id,
             "metadata": {"mesaPersonalRequestId": request_id, "mesaPurpose": "PERSONAL_COLLECTION"},
         }, extra_headers={"Idempotency-Key": request_id})
         qr_id, qr_string = payload.get("id"), payload.get("qrString")

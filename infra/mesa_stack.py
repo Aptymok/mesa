@@ -300,7 +300,11 @@ class MesaStack(Stack):
         )
         api.root.add_resource("health").add_method("GET", integration)
 
-        # Read-only permission: a participant cannot create or edit their own approval.
+        # Participant-scoped credentials are saved only on explicit owner connection.
+        api_function.add_to_role_policy(iam.PolicyStatement(
+            actions=["secretsmanager:CreateSecret"], resources=["*"],
+            conditions={"StringLike": {"secretsmanager:Name": "mesa/personal/*/pey"}},
+        ))
         api_function.add_to_role_policy(iam.PolicyStatement(
             actions=["secretsmanager:GetSecretValue"],
             resources=[Stack.of(self).format_arn(service="secretsmanager", resource="secret",
@@ -310,7 +314,7 @@ class MesaStack(Stack):
         for method in ("GET", "POST"):
             personal.add_method(method, integration, authorizer=authorizer,
                                 authorization_type=apigateway.AuthorizationType.COGNITO)
-        for action in ("verify-account", "reconcile", "request-access"):
+        for action in ("verify-account", "reconcile", "request-access", "connect-account"):
             personal.add_resource(action).add_method("POST", integration, authorizer=authorizer,
                                 authorization_type=apigateway.AuthorizationType.COGNITO)
 
