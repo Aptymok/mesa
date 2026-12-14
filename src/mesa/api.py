@@ -2603,8 +2603,11 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
         return _response(200, {
             "service": "mesa-api",
             "status": "alive",
-            "readiness": "incomplete",
-            "production_payments_enabled": False,
+            "readiness": "account_scoped",
+            "payment_availability": "ACCOUNT_VERIFICATION_REQUIRED",
+            "production_payments_enabled": None,
+            "payment_status_scope": "AUTHENTICATED_ACCOUNT_AND_OPERATION",
+            "public_receipts": "AUTHORIZED_PUBLICATION_ONLY",
         })
 
     if method == "GET" and (path == "/needs" or resource == "/needs"):
