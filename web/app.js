@@ -1309,7 +1309,7 @@
     try {
       const response = await fetch(apiBase() + "/health", { headers: { "Accept": "application/json" } });
       const data = await response.json();
-      if (!response.ok) throw new Error("Health check returned HTTP " + response.status);
+      if (!response.ok || data.status !== "alive") throw new Error("API liveness not confirmed (HTTP " + response.status + ")");
       setConnection("connected", "API reachable", "Payments: check your verified receiving account.");
       setReadiness("API reachable", "For personal CoDi, open Request Money and verify your receiving account. Commercial payments require the exact offer and participant authorizations.");
       toast("API responded. Verify payment availability in your private workspace.");
@@ -1453,8 +1453,9 @@
     try{
       const data=await requestJson("/personal-payments/verify-account",{method:"POST",body:"{}"});
       personalVerified=data.account_status==="ACTIVE";
-      feedback("personal-feedback",personalVerified?"Pey confirmed active receiving account: "+data.account_holder_name:"Account not ready. Provider status: "+humanLabel(data.provider_status),personalVerified?"is-success":"is-error");
+      feedback("personal-feedback",personalVerified?"Pey confirmed active receiving account: "+data.account_holder_name:"Account not ready. Provider status: "+humanLabel(data.provider_status)+(data.ownership_scope_matches===false?" · Account holder or entity does not match.":""),personalVerified?"is-success":"is-error");
       await loadPersonal();
+      if(!personalVerified){const detail="Receiving account not ready · Pey: "+humanLabel(data.provider_status)+(data.ownership_scope_matches===false?" · Account holder or entity does not match.":"");byId("personal-account-status").textContent=detail;byId("profile-personal-status").textContent=detail;}
     }catch(e){feedback("personal-feedback",e.message,"is-error");}
     finally{button.disabled=false;updatePersonalCreation();}
   });
