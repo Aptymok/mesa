@@ -6,6 +6,7 @@ a timeout after provider acceptance could otherwise create an additional payable
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -203,7 +204,7 @@ class PeyClient:
         if not concept or len(concept) > 40 or not bank_account_id or not request_id or expiration_seconds < 360:
             raise ValueError("A scoped receiving account, concept and request are required.")
         # Keep personal collection metadata distinct from the commercial webhook contract.
-        num_ref = str(int.from_bytes(__import__("hashlib").sha256(request_id.encode()).digest()[:4], "big") % 10000000).zfill(7)
+        num_ref = str(int.from_bytes(hashlib.sha256(request_id.encode()).digest()[:4], "big") % 10000000).zfill(7)
         payload = self._request("POST", "/codi/qr", {
             "amount": float(amount), "concept": concept, "expiration": expiration_seconds,
             "numRef": num_ref, "bankAccountId": bank_account_id,
