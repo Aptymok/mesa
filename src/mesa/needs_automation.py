@@ -68,7 +68,7 @@ def coordinate_need(
     if linked_operation_id:
         if operation_evidence["event_chain_status"] != "VALID":
             raise NeedAutomationError("The linked operation chain is not valid.")
-        if actor.role == "buyer" and passport.get("state", {}).get("buyer_id") != actor.actor_id:
+        if not actor.has_role("buyer") or passport.get("state", {}).get("buyer_id") != actor.actor_id:
             raise NeedAutomationError("The linked operation does not belong to this buyer.")
         # Public, read-only provider search; not a merchant-confirmed offer.
         discovery = discover_products(
@@ -101,7 +101,8 @@ def coordinate_need(
         try:
             config = json.loads(secret)
             gateway = OpenAICompatibleGateway(
-                endpoint=config["endpoint"], model=config["model"], api_key=config["api_key"]
+                endpoint=config["endpoint"], model=config["model"], api_key=config["api_key"],
+                timeout_seconds=3 if linked_operation_id else 6
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise NeedAutomationError("Model gateway configuration is invalid.") from exc
@@ -168,7 +169,7 @@ def coordinate_need(
         "describe payment reconciliation and fulfillment prerequisites. "
         "Report only the persisted supplier discovery evidence if present; do not claim an offer, order, payment or fulfillment happened."
     )
-    run = AgentRuntime(max_handoffs=2, max_attempts=1).run(
+    run = AgentRuntime(max_handoffs=1 if linked_operation_id else 2, max_attempts=1).run(
         gateway=gateway, task=task, initial_agent="coordinator", context=context
     )
     event_hash = persist_agent_run(
