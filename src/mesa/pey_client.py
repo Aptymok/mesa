@@ -195,6 +195,26 @@ class PeyClient:
             qr_image_base64=qr_image if isinstance(qr_image, str) else None,
         )
 
+    def create_personal_qr(self, *, amount: Decimal, concept: str, bank_account_id: str,
+                           request_id: str, expiration_seconds: int = 600) -> PeyQr:
+        """One provider POST; caller reserves the approved personal request first."""
+        if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
+            raise ValueError("Positive amount in MXN cents required.")
+        if not concept or len(concept) > 40 or not bank_account_id or not request_id or expiration_seconds < 360:
+            raise ValueError("A scoped receiving account, concept and request are required.")
+        # Keep personal collection metadata distinct from the commercial webhook contract.
+        num_ref = str(int.from_bytes(__import__("hashlib").sha256(request_id.encode()).digest()[:4], "big") % 10000000).zfill(7)
+        payload = self._request("POST", "/codi/qr", {
+            "amount": float(amount), "concept": concept, "expiration": expiration_seconds,
+            "numRef": num_ref, "bankAccountId": bank_account_id,
+            "metadata": {"mesaPersonalRequestId": request_id, "mesaPurpose": "PERSONAL_COLLECTION"},
+        }, extra_headers={"Idempotency-Key": request_id})
+        qr_id, qr_string = payload.get("id"), payload.get("qrString")
+        if not isinstance(qr_id, str) or not qr_id or not isinstance(qr_string, str) or not qr_string:
+            raise PeyApiError("Pey QR response omitted required fields.")
+        image = payload.get("qrImage")
+        return PeyQr(qr_id, qr_string, image if isinstance(image, str) else None)
+
     @staticmethod
     def _parse_transaction(payload: Mapping[str, Any]) -> PeyTransaction:
         try:
