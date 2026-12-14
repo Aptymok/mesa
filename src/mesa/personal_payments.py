@@ -1,0 +1,253 @@
+"""Owner-scoped personal CoDi requests; no merchant offer, custody or debit.
+
+Only an operator-provisioned, provider-authorized account secret can enable this
+flow. A buyer cannot self-assign a beneficiary or use the platform's global key.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Mapping
+
+from mesa.auth import AuthenticationError, actor_from_apigateway_event
+from mesa.cors import default_cors_headers
+from mesa.pey_client import PeyClient
+
+MAX_AMOUNT = Decimal("10000.00")  # conservative pilot limit; not a provider limit
+EXPIRATION = 600
+
+
+def _response(code, body):
+    return {"statusCode": code, "headers": {"content-type": "application/json",
+            "cache-control": "no-store", **default_cors_headers()},
+            "body": json.dumps(body, ensure_ascii=False, separators=(",", ":"))}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _value(item, key):
+    return item.get(key, {}).get("S", "")
+
+
+def _normalize(text):
+    return " ".join(text.casefold().split())
+
+
+def _approved_account(secrets, owner):
+    # Provisioning is deliberately outside the participant-facing API.
+    secret_id = "mesa/personal/" + owner + "/pey"
+    try:
+        config = json.loads(secrets.get_secret_value(SecretId=secret_id)["SecretString"])
+    except Exception:
+        return None
+    if not isinstance(config, dict) or config.get("personal_collections_approved") is not True:
+        return None
+    fields = ("api_key", "bank_account_id", "account_holder_name", "provider_approval_reference")
+    if any(not isinstance(config.get(f), str) or not config[f].strip() for f in fields):
+        return None
+    return config
+
+
+def _record(item, *, include_qr=False):
+    result = {key: _value(item, key) for key in (
+        "request_id", "concept", "amount", "currency", "status", "created_at",
+        "expires_at", "provider_returned_at", "last_checked_at", "qr_id")}
+    try:
+        result["receipts"] = json.loads(_value(item, "receipts_json") or "[]")
+    except ValueError:
+        result["receipts"] = []
+        result["status"] = "RECORD_REVIEW_REQUIRED"
+    result["record_type"] = "PERSONAL_COLLECTION"
+    result["evidence_notice"] = "Provider read-back receipts are not signed-webhook verification or proof of a purchase."
+    if include_qr and result["status"] == "QR_CREATED" and not result["receipts"]:
+        try:
+            active = datetime.fromisoformat(result["expires_at"]) > _now()
+        except ValueError:
+            active = False
+        if active:
+            result["qr_string"] = _value(item, "qr_string")
+            result["qr_image_base64"] = _value(item, "qr_image_base64")
+    return result
+
+
+def _load(db, table, key):
+    return db.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item") or {}
+
+
+def _change(db, table, key, fields, *, condition, values):
+    names = {"#status": "status"}
+    assignments = []
+    for index, (name, value) in enumerate(fields.items()):
+        alias = "#f" + str(index)
+        token = ":v" + str(index)
+        names[alias] = name
+        values[token] = {"S": value}
+        assignments.append(alias + " = " + token)
+    db.update_item(TableName=table, Key=key, UpdateExpression="SET " + ", ".join(assignments),
+                   ConditionExpression=condition, ExpressionAttributeNames=names,
+                   ExpressionAttributeValues=values)
+
+
+def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
+                               secrets_client: Any, pey_factory=PeyClient):
+    try:
+        actor = actor_from_apigateway_event(event)
+    except AuthenticationError:
+        return _response(401, {"error": "authenticated_human_required"})
+    owner = hashlib.sha256(actor.actor_id.encode()).hexdigest()
+    partition = "PERSONAL_COLLECTION#" + owner
+    method = event.get("httpMethod")
+    route = event.get("resource") or event.get("path") or ""
+    config = _approved_account(secrets_client, owner)
+
+    if method == "GET":
+        try:
+            page = dynamodb.query(TableName=table_name, ConsistentRead=True, Limit=50,
+                KeyConditionExpression="operation_id = :owner AND begins_with(record_key, :prefix)",
+                ExpressionAttributeValues={":owner": {"S": partition}, ":prefix": {"S": "REQUEST#"}})
+            records = [_record(item, include_qr=True) for item in page.get("Items", [])]
+            records.sort(key=lambda item: item["created_at"], reverse=True)
+            return _response(200, {"account_status": "APPROVAL_RECORDED" if config else "APPROVAL_REQUIRED",
+                "requests": records, "coverage": "PARTIAL" if page.get("LastEvaluatedKey") else "COMPLETE",
+                "account_holder_name": config["account_holder_name"] if config else None})
+        except Exception:
+            return _response(503, {"error": "personal_history_not_available"})
+
+    if not config:
+        return _response(403, {"error": "personal_provider_approval_required",
+            "detail": "An approved personal receiving account with its own Pey credentials is required."})
+    pey = pey_factory(api_key=config["api_key"], timeout_seconds=5)
+    if route.endswith("/verify-account"):
+        try:
+            account = pey.get_bank_account(config["bank_account_id"])
+            matches = (_normalize(account.account_holder_name) == _normalize(config["account_holder_name"])
+                       and account.bank_account_id == config["bank_account_id"]
+                       and account.entity.upper() == "PERSON")
+            return _response(200, {"account_status": "ACTIVE" if matches and account.codi_status == "ACTIVE" else "NOT_READY",
+                "provider_status": account.codi_status, "account_holder_name": account.account_holder_name if matches else None,
+                "ownership_scope_matches": matches, "observed_at": _now().isoformat()})
+        except Exception:
+            return _response(503, {"error": "provider_account_not_verified"})
+
+    try:
+        body = json.loads(event.get("body") or "{}")
+        if not isinstance(body, dict):
+            raise ValueError()
+        request_id = body.get("request_id")
+        if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", request_id):
+            raise ValueError()
+    except (ValueError, TypeError):
+        return _response(400, {"error": "invalid_personal_request"})
+    key = {"operation_id": {"S": partition}, "record_key": {"S": "REQUEST#" + request_id}}
+    try:
+        item = _load(dynamodb, table_name, key)
+    except Exception:
+        return _response(503, {"error": "personal_record_not_available"})
+
+    if route.endswith("/reconcile"):
+        if not item or not _value(item, "qr_id"):
+            return _response(409, {"error": "no_confirmed_qr_to_reconcile"})
+        if _value(item, "bank_account_id") != config["bank_account_id"]:
+            return _response(409, {"error": "original_account_approval_required"})
+        try:
+            txs, cursor = pey.list_qr_transactions(_value(item, "qr_id"))
+            receipts = json.loads(_value(item, "receipts_json") or "[]")
+            seen = {r["transaction_id"]: r for r in receipts}
+            discrepancies = False
+            for tx in txs:
+                if (tx.status != "PAID" or tx.currency != "MXN" or tx.payment_method != "CODI"
+                        or tx.payable_type != "API_CODI_QR" or tx.payable_id != _value(item, "qr_id")
+                        or not tx.transaction_id or tx.date_paid is None):
+                    discrepancies = True
+                    continue
+                # Store only the non-sensitive financial evidence needed for this receipt.
+                seen[tx.transaction_id] = {"transaction_id": tx.transaction_id, "amount": str(tx.amount),
+                    "currency": tx.currency, "date_paid": tx.date_paid,
+                    "source": "PEY_QR_TRANSACTION_READBACK"}
+            receipts = list(seen.values())
+            expected = Decimal(_value(item, "amount"))
+            if any(Decimal(r["amount"]) != expected for r in receipts):
+                discrepancies = True
+            if cursor or len(receipts) > 1 or discrepancies or _value(item, "status") == "REVIEW_REQUIRED":
+                status = "REVIEW_REQUIRED"
+            elif receipts:
+                status = "PAYMENT_OBSERVED"
+            else:
+                status = "QR_CREATED"
+            # Optimistic concurrency prevents a stale read from dropping receipts.
+            previous = _value(item, "last_checked_at")
+            _change(dynamodb, table_name, key,
+                {"status": status, "receipts_json": json.dumps(receipts, separators=(",", ":")),
+                 "last_checked_at": _now().isoformat()},
+                condition="attribute_exists(operation_id) AND #status = :old AND last_checked_at = :previous",
+                values={":old": {"S": _value(item, "status")}, ":previous": {"S": previous}})
+            return _response(200, {"request": _record(_load(dynamodb, table_name, key), include_qr=True),
+                "readback_coverage": "PARTIAL" if cursor else "CURRENT_PAGE_COMPLETE"})
+        except Exception:
+            return _response(503, {"error": "personal_reconciliation_not_completed",
+                "detail": "No new settlement is asserted. Refresh the request before trying again."})
+
+    try:
+        if set(body) != {"request_id", "amount", "concept", "confirmed"} or body["confirmed"] is not True:
+            raise ValueError()
+        amount_text = body["amount"]
+        if not isinstance(amount_text, str) or not re.fullmatch(r"\d{1,5}(?:\.\d{1,2})?", amount_text):
+            raise ValueError()
+        amount = Decimal(amount_text)
+        concept = body["concept"]
+        if not isinstance(concept, str) or not concept.strip() or len(concept.strip()) > 40 or any(ord(c) < 32 for c in concept):
+            raise ValueError()
+        if not Decimal("0.01") <= amount <= MAX_AMOUNT:
+            raise ValueError()
+        amount_text = format(amount, ".2f")
+        concept = concept.strip()
+    except (ValueError, KeyError, InvalidOperation):
+        return _response(400, {"error": "invalid_amount_concept_or_consent"})
+    if item:
+        if _value(item, "amount") != amount_text or _value(item, "concept") != concept:
+            return _response(409, {"error": "request_reference_already_used"})
+        return _response(200, {"request": _record(item, include_qr=True), "replayed": True})
+    try:
+        account = pey.get_bank_account(config["bank_account_id"])
+        if (account.codi_status != "ACTIVE" or account.entity.upper() != "PERSON"
+                or account.bank_account_id != config["bank_account_id"]
+                or _normalize(account.account_holder_name) != _normalize(config["account_holder_name"])):
+            return _response(409, {"error": "personal_receiving_account_not_verified"})
+    except Exception:
+        return _response(503, {"error": "provider_account_not_verified"})
+    created = _now()
+    fields = {"request_id": request_id, "amount": amount_text, "concept": concept, "currency": "MXN",
+              "status": "CREATION_RESERVED", "created_at": created.isoformat(), "bank_account_id": account.bank_account_id,
+              "expires_at": (created + timedelta(seconds=EXPIRATION)).isoformat(), "receipts_json": "[]",
+              "last_checked_at": "", "provider_approval_reference": config["provider_approval_reference"]}
+    try:
+        dynamodb.put_item(TableName=table_name, Item={**key, **{k: {"S": v} for k, v in fields.items()}},
+            ConditionExpression="attribute_not_exists(operation_id) AND attribute_not_exists(record_key)")
+    except Exception:
+        return _response(409, {"error": "request_reservation_not_confirmed",
+            "detail": "Refresh existing requests. No provider creation was attempted by this call."})
+    try:
+        qr = pey.create_personal_qr(amount=amount, concept=concept, bank_account_id=account.bank_account_id,
+            request_id=request_id, expiration_seconds=EXPIRATION)
+        if len(qr.qr_string) > 16000 or len(qr.qr_id) > 200:
+            raise ValueError("Provider returned oversized QR")
+        _change(dynamodb, table_name, key,
+            {"status": "QR_CREATED", "qr_id": qr.qr_id, "qr_string": qr.qr_string,
+             "qr_image_base64": (qr.qr_image_base64 or "") if len(qr.qr_image_base64 or "") <= 120000 else "",
+             "provider_returned_at": _now().isoformat()},
+            condition="#status = :old", values={":old": {"S": "CREATION_RESERVED"}})
+    except Exception:
+        # A timeout or failed write may follow successful provider creation. Never retry POST.
+        try:
+            _change(dynamodb, table_name, key, {"status": "CREATION_OUTCOME_UNKNOWN"},
+                condition="#status = :old", values={":old": {"S": "CREATION_RESERVED"}})
+        except Exception:
+            pass
+        return _response(503, {"error": "qr_creation_outcome_unknown",
+            "detail": "Do not create a replacement request until the original is checked in Pey."})
+    return _response(201, {"request": _record(_load(dynamodb, table_name, key), include_qr=True)})
