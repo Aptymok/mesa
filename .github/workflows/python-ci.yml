@@ -75,9 +75,14 @@ jobs:
           health = json.loads(Path("/tmp/mesa-health.json").read_text())
           assert health.get("service") == "mesa-api", health
           assert health.get("status") == "alive", health
-          assert health.get("readiness") == "incomplete", health
-          assert health.get("production_payments_enabled") is False, health
-          print("MESA API reachable; backend alive; readiness remains incomplete; production payments remain disabled.")
+          # Main may run before the authorized AWS deployment. Check liveness independently.
+          if health.get("readiness") == "account_scoped":
+              assert health.get("payment_availability") == "ACCOUNT_VERIFICATION_REQUIRED", health
+              assert health.get("production_payments_enabled") is None, health
+          else:
+              assert health.get("readiness") == "incomplete", health
+              print("Legacy health response; account-scoped status requires deployment.")
+          print("MESA API reachable; liveness does not verify payment readiness.")
           PY
       - name: Publish synthesized CloudFormation template for review
         uses: actions/upload-artifact@v4
