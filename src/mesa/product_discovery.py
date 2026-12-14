@@ -18,7 +18,8 @@ from urllib.request import Request, urlopen
 from typing import Any, Mapping
 
 SHOPIFY_MCP_URL = "https://catalog.shopify.com/api/ucp/mcp"
-SHOPIFY_AGENT_PROFILE = "https://raw.githubusercontent.com/Aptymok/mesa/main/web/ucp-agent-profile.json"
+# Shopify documents this hosted compatibility profile for read-only catalog calls.
+SHOPIFY_AGENT_PROFILE = "https://shopify.dev/ucp/agent-profiles/examples/2026-08-25/valid-with-capabilities.json"
 SHOPIFY_TIMEOUT = 20
 WOO_TIMEOUT = 15
 
@@ -112,16 +113,24 @@ def search_shopify_global(query: str, *, country: str = "MX", limit: int = 10) -
             "query": query.strip(),
             "view": "compact",
             "filters": {"available": True, "ships_to": {"country": country}},
-            "context": {"address_country": country, "intent": "Product discovery and comparison"},
+            "context": {"address_country": country},
             "pagination": {"limit": limit},
         }
     }, 1)
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict) and isinstance(structured.get("products"), list):
+        # Keep the canonical MCP envelope while exposing the provider product list.
+        products = structured["products"]
+    else:
+        products = None
     return {
         "provider": "shopify_global_catalog",
         "status": "OBSERVED",
         "observed_at": datetime.now(timezone.utc).isoformat(),
         "result": result,
+        **({"products": products} if products is not None else {}),
         "source": SHOPIFY_MCP_URL,
+        "agent_profile": SHOPIFY_AGENT_PROFILE,
     }
 
 
@@ -267,6 +276,7 @@ def discover_products(*, query: str, store_url: str | None = None, store_urls: l
             if preference_mode == "REQUIRED":
                 entry["unverified_candidates_excluded"] = True
                 entry["source_evidence"] = entry.pop("result", None)
+                entry.pop("products", None)
     return {
         "query": query.strip() if isinstance(query, str) else "",
         "declared_preferences": {
