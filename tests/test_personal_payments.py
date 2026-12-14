@@ -90,7 +90,7 @@ def test_activation_is_not_provider_approval_and_no_global_key_fallback():
     result = invoke(db, provider, event(route="/personal-payments/request-access", body={"confirmed": True}), approved=False)
     assert result["statusCode"] == 201
     result = invoke(db, provider, event("GET"), approved=False)
-    assert body(result)["account_status"] == "APPROVAL_REQUIRED"
+    assert body(result)["account_status"] == "CONNECTION_REQUIRED"
     assert body(result)["access_request"]["status"] == "REQUESTED"
     assert invoke(db, provider, event(body=request()), approved=False)["statusCode"] == 403
     assert provider.calls == 0
@@ -158,3 +158,58 @@ def test_reconciliation_flags_wrong_amount():
     result = body(invoke(db, provider, event(route="/personal-payments/reconcile", body={"request_id": RID})))["request"]
     assert result["status"] == "REVIEW_REQUIRED"
     assert result["receipts"][0]["amount"] == "2.00"
+
+
+def test_self_service_links_only_matching_account_with_own_credentials():
+    db = DB()
+    account_id = "01JBAVWE4NS5TGXHWGMX3KH23Q"
+    saved = {}
+    class Vault:
+        def get_secret_value(self, **kwargs):
+            if not saved:
+                raise KeyError()
+            return {"SecretString": saved["SecretString"]}
+        def create_secret(self, **kwargs):
+            assert kwargs["Name"] == "mesa/personal/" + hashlib.sha256(b"buyer-1").hexdigest() + "/pey"
+            saved.update(kwargs)
+    provider = Provider()
+    data = {"api_key": "personal-key-example", "account_holder_name": "Example Owner", "bank_account_id": account_id, "confirmed": True}
+    ev = event(route="/personal-payments/connect-account", body=data)
+    result = personal_payments_endpoint(ev, dynamodb=db, table_name="mesa", secrets_client=Vault(),
+                                       pey_factory=lambda **kwargs: provider)
+    assert result["statusCode"] == 201
+    assert body(result)["account_status"] == "CONNECTION_RECORDED"
+    assert "api_key" not in body(result)
+    assert json.loads(saved["SecretString"])["connection_authority"] == "OWNER_DECLARED_PROVIDER_SCOPE"
+    assert provider.calls == 0
+
+
+def test_self_service_registration_returns_pending_and_never_repeats_registration():
+    db = DB()
+    account_id = "01JBAVWE4NS5TGXHWGMX3KH23Q"
+    saved = {}
+    class Vault:
+        def get_secret_value(self, **kwargs):
+            raise KeyError()
+        def create_secret(self, **kwargs):
+            raise RuntimeError("Save failed")
+    calls = []
+    provider = Provider()
+    def register(**kwargs):
+        calls.append(kwargs)
+        return account_id, "PENDING"
+    provider.register_personal_bank_account = register
+    # Synthetic checksum-valid CLABE for unit test only.
+    digits = "12345678901234567"
+    check = (10 - sum((int(n)*(3,7,1)[i%3])%10 for i,n in enumerate(digits))%10)%10
+    ev = event(route="/personal-payments/connect-account", body={"api_key": "personal-key-example",
+        "account_holder_name": "Example Owner", "clabe": digits+str(check), "confirmed": True})
+    def call():
+        return personal_payments_endpoint(ev, dynamodb=db, table_name="mesa", secrets_client=Vault(),
+                                          pey_factory=lambda **kwargs: provider)
+    first = call()
+    assert first["statusCode"] == 503
+    assert body(first)["bank_account_id"] == account_id
+    assert call()["statusCode"] == 409
+    assert len(calls) == 1
+    assert all("clabe" not in row for row in db.rows.values())
