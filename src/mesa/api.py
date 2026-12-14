@@ -16,6 +16,7 @@ from typing import Any, Mapping
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.cors import apply_request_cors, default_cors_headers
 from mesa.passport import OperationNotFound, build_operation_passport
+from mesa.participant_workspace import profile_endpoint, merchant_sales_endpoint
 from mesa.reality_controls import persist_passport_access_audit, sanitize_trace
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
@@ -2535,6 +2536,20 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
     method = event.get("httpMethod")
     path = event.get("path")
     resource = event.get("resource")
+
+    if (path == "/profile" or resource == "/profile") and method in {"GET", "PUT"}:
+        try:
+            import boto3
+            return profile_endpoint(event, dynamodb=boto3.client("dynamodb"), table_name=os.environ["MESA_EVENTS_TABLE"])
+        except Exception:
+            return _response(503, {"error": "profile_store_not_available"})
+
+    if method == "GET" and (path == "/merchant-sales" or resource == "/merchant-sales"):
+        try:
+            import boto3
+            return merchant_sales_endpoint(event, dynamodb=boto3.client("dynamodb"), table_name=os.environ["MESA_EVENTS_TABLE"])
+        except Exception:
+            return _response(503, {"error": "merchant_history_not_available"})
 
     if method == "GET" and (path == "/observatory" or resource == "/observatory"):
         try:

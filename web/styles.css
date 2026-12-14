@@ -190,3 +190,14 @@ body{background:var(--canvas);color:var(--ink)}
 .mesa-metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px;white-space:normal}
 .mesa-metric{border:1px solid var(--line);background:var(--surface);padding:18px;border-radius:9px}.mesa-metric-value{display:block;font-size:32px;letter-spacing:-.05em;margin:10px 0}
 @media(max-width:560px){.mesa-need-navigation{justify-content:flex-start}.mesa-history{padding:12px}.mesa-product-card img{height:135px}}
+
+/* Participant workspace navigation and account screens. */
+.primary-nav .workspace-label{margin:16px 0 6px;font-size:10px;letter-spacing:.12em}
+.primary-nav [data-vendor-only][hidden], [data-vendor-only][hidden]{display:none!important}
+.sidebar{overflow-y:auto}.primary-nav{min-height:0;flex-shrink:0}
+#view-profile .form-panel,#view-pay .form-panel,#view-money .form-panel,#view-settings .form-panel{margin-bottom:18px}
+#agents-need,#activity-filter{max-width:520px;width:100%;padding:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.mesa-filter{margin-bottom:16px}.mesa-filter label{display:block;margin-bottom:6px}
+#agents-results .agent-execution{padding:16px 0;border-top:1px solid var(--line)}
+#agents-results .agent-execution h4{margin:8px 0}
+@media(max-width:760px){.primary-nav .workspace-label{display:none}.primary-nav [data-vendor-only]:not([hidden]){display:contents}}

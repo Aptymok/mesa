@@ -19,17 +19,27 @@
       <a class="brand" href="./" aria-label="MESA public home">
         <img class="brand-logo" src="./mesa-logo.svg" alt="MESA">
       </a>
-      <div class="workspace-label">WORKSPACE</div>
-      <nav class="primary-nav">
+      <nav class="primary-nav" aria-label="Participant workspace">
+        <div class="workspace-label">ACCOUNT</div>
+        <button class="nav-item" data-view="profile"><span class="nav-icon">○</span><span>My Profile</span></button>
         <button class="nav-item is-active" data-view="overview"><span class="nav-icon">◫</span><span>Overview</span></button>
-        <button class="nav-item" data-view="requests"><span class="nav-icon">＋</span><span>Requests</span></button>
-        <button class="nav-item" data-view="passport"><span class="nav-icon">▤</span><span>Reality Passport</span></button>
-        <button class="nav-item" data-view="observatory"><span class="nav-icon">◷</span><span>Operational Observatory</span></button>
-        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span>Settings / Connections</span></button>
+        <div class="workspace-label">TRANSACTIONS</div>
+        <button class="nav-item" data-view="requests"><span class="nav-icon">＋</span><span>Find &amp; Purchase</span></button>
+        <button class="nav-item" data-view="pay"><span class="nav-icon">↗</span><span>Pay</span></button>
+        <button class="nav-item" data-view="money"><span class="nav-icon">↙</span><span>Request Money</span></button>
+        <button class="nav-item" data-view="activity"><span class="nav-icon">≡</span><span>Activity &amp; Receipts</span></button>
+        <div data-vendor-only hidden>
+          <div class="workspace-label">BUSINESS</div>
+          <button class="nav-item" data-view="merchant"><span class="nav-icon">⌂</span><span>Your Stores</span></button>
+          <button class="nav-item" data-view="sales"><span class="nav-icon">↗</span><span>Your Sales</span></button>
+        </div>
+        <div class="workspace-label">INTELLIGENCE &amp; EVIDENCE</div>
+        <button class="nav-item" data-view="agents"><span class="nav-icon">◎</span><span>Your Agents</span></button>
+        <button class="nav-item" data-view="passport"><span class="nav-icon">▤</span><span>Reality Passports</span></button>
+        <button class="nav-item" data-view="observatory"><span class="nav-icon">◷</span><span>Observatory</span></button>
+        <div class="workspace-label">PREFERENCES</div>
+        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span>Settings</span></button>
       </nav>
-      <div class="sidebar-divider"></div>
-      <div class="workspace-label">PARTICIPATION</div>
-      <button class="nav-item" data-view="merchant"><span class="nav-icon">⌂</span><span>Merchant workspace</span><span class="nav-lock">Setup</span></button>
       <div class="sidebar-bottom">
         <div class="connection-card">
           <span class="connection-dot" id="connection-dot"></span>
@@ -101,13 +111,47 @@
         </div>
       </section>
 
+      <section class="view" id="view-profile" hidden>
+        <div class="page-heading"><div><div class="eyebrow">YOUR IDENTITY</div><h1>My Profile.</h1><p class="page-subtitle">Your personal information is private. Declared names and birth dates are not independent identity verification.</p></div></div>
+        <form class="form-panel" id="profile-form">
+          <div class="field-grid"><div><label for="profile-given">First name</label><input id="profile-given" autocomplete="given-name" maxlength="100"></div><div><label for="profile-family">Last name</label><input id="profile-family" autocomplete="family-name" maxlength="100"></div></div>
+          <label for="profile-display">Display name</label><input id="profile-display" maxlength="100">
+          <label for="profile-birth">Date of birth (optional)</label><input type="date" id="profile-birth">
+          <label>Age</label><p id="profile-age">Not provided</p>
+          <label>Verified sign-in email</label><p id="profile-email">Sign in to view</p><p id="profile-roles" class="need-meta"></p>
+          <button class="button button-primary" id="profile-save" type="submit">Save profile</button><p id="profile-feedback" role="status"></p>
+        </form>
+        <article class="form-panel"><h2>Payment accounts</h2><p>Personal bank account onboarding is not available in this release. Merchant owners can manage verified receiving accounts in Settings. Never send bank passwords or PINs to MESA.</p><button class="button button-secondary" data-go="settings">Manage connections</button></article>
+      </section>
+      <section class="view" id="view-pay" hidden>
+        <div class="page-heading"><div><div class="eyebrow">PAYMENTS</div><h1>Pay.</h1><p class="page-subtitle">Review an existing MESA payment or pay a CoDi request in your banking app.</p></div></div>
+        <article class="form-panel"><h2>Existing MESA operations</h2><p>Select a request to review its offer, authorization and any active CoDi QR. MESA never debits your account.</p><div id="pay-operations"></div></article>
+        <article class="form-panel"><h2>Pay someone directly</h2><p>If someone sends you a CoDi QR or collection request, open your CoDi-enabled banking app, verify the recipient and amount and authorize there. Direct non-commercial payments are not yet processed or independently verified by MESA.</p></article>
+      </section>
+      <section class="view" id="view-money" hidden>
+        <div class="page-heading"><div><div class="eyebrow">COLLECTION</div><h1>Request Money.</h1><p class="page-subtitle">Receive funds without pretending that a purchase took place.</p></div></div>
+        <article class="form-panel"><h2>Personal CoDi request</h2><p>Independent personal collections inside MESA are pending receiving-account onboarding and provider reconciliation. For now, generate a personal request in your own CoDi-enabled banking app. MESA does not generate a simulated QR.</p><a class="text-button" href="https://docs.pey.mx/" target="_blank" rel="noopener noreferrer">Pey provider documentation ↗</a></article>
+        <article class="form-panel" data-vendor-only hidden><h2>Merchant collections</h2><p>For an existing confirmed commercial offer, review the operation passport and authorize the verified receiving account.</p><button class="button button-secondary" data-go="merchant">Open merchant workspace</button></article>
+      </section>
+      <section class="view" id="view-activity" hidden>
+        <div class="page-heading"><div><div class="eyebrow">YOUR RECORD</div><h1>Activity &amp; Receipts.</h1><p class="page-subtitle">Requests, purchases, payment and delivery evidence. No receipt is created without supporting records.</p></div><button class="button button-secondary" id="activity-refresh">Refresh</button></div>
+        <div class="mesa-filter"><label for="activity-filter">Filter activity</label><select id="activity-filter"><option value="all">All requests</option><option value="open">Open requests</option><option value="completed">Completed requests</option></select></div>
+        <div id="activity-results" class="needs-list"></div>
+      </section>
+      <section class="view" id="view-sales" hidden>
+        <div class="page-heading"><div><div class="eyebrow">BUSINESS</div><h1>Your Sales.</h1><p class="page-subtitle">Your actual merchant offers and linked payment and fulfillment states. An offer is not a completed sale.</p></div><button class="button button-secondary" id="sales-refresh">Refresh</button></div><p id="sales-status" role="status"></p><div id="sales-results" class="needs-list"></div>
+      </section>
+      <section class="view" id="view-agents" hidden>
+        <div class="page-heading"><div><div class="eyebrow">DECISION HISTORY</div><h1>Your Agents.</h1><p class="page-subtitle">Inspect recorded actions by agent, why a decision was proposed, who initiated the run, and its operation passport. Initiation is not authorization to spend money.</p></div><button class="button button-secondary" id="agents-refresh">Refresh history</button></div>
+        <label for="agents-need">Choose one of your recorded requests</label><select id="agents-need"></select><p id="agents-status" role="status"></p><div id="agents-results" class="needs-list"></div>
+      </section>
       <section class="view" id="view-observatory" aria-labelledby="observatory-title" hidden>
         <div class="page-heading"><div><div class="eyebrow">PERSISTED EVIDENCE <span>·</span> 05</div><h1 id="observatory-title">Operational Observatory.</h1><p class="page-subtitle">Metrics are calculated from persisted event records. Missing evidence remains missing; agent output alone is not completion.</p></div><button class="button button-secondary" id="refresh-observatory" type="button">Refresh ↻</button></div>
         <div class="empty-workspace"><h3 id="observatory-status">Awaiting authenticated API response.</h3><p>Each indicator includes its definition, source, period, denominator and evidence status.</p><div id="observatory-result" style="overflow-wrap:anywhere;text-align:left"></div></div>
       </section>
       <section class="view" id="view-requests" aria-labelledby="requests-title" hidden>
         <div class="page-heading">
-          <div><div class="eyebrow">BUYER WORKSPACE <span>·</span> 02</div><h1 id="requests-title">Create a request.</h1><p class="page-subtitle">Declare a need, assign its urgency and coordinate evidence-backed next steps. This does not place an order.</p></div>
+          <div><div class="eyebrow">BUYER WORKSPACE <span>·</span> 02</div><h1 id="requests-title">Find &amp; Purchase.</h1><p class="page-subtitle">Declare a need, assign its urgency and coordinate evidence-backed next steps. This does not place an order.</p></div>
           <span class="stage-chip"><span class="state-indicator state-amber"></span> Buyer declaration</span>
         </div>
         <div class="request-layout">
@@ -156,11 +200,11 @@
 
       <section class="view" id="view-merchant" aria-labelledby="merchant-title" hidden>
         <div class="page-heading">
-          <div><div class="eyebrow">MERCHANT WORKSPACE <span>·</span> 04</div><h1 id="merchant-title">Your store, your authority.</h1><p class="page-subtitle">Connect a real catalog, review each request and confirm the terms you are willing to offer.</p></div>
+          <div><div class="eyebrow">MERCHANT WORKSPACE <span>·</span> 04</div><h1 id="merchant-title">Your Stores.</h1><p class="page-subtitle">Connect a real catalog, review each request and confirm the terms you are willing to offer.</p></div>
           <span class="stage-chip"><span class="state-indicator state-amber"></span> Onboarding not connected</span>
         </div>
         <div class="merchant-intro"><div><div class="eyebrow">MERCHANT CONTROL</div><h2>MESA reads with permission. You decide what becomes an offer.</h2><p>Catalog availability is an observation. Only an authorized merchant participant can confirm price, quantity, conditions and validity as a commercial offer.</p></div><div class="merchant-lock"><span class="state-indicator state-amber"></span><strong>Setup required</strong><small>No merchant identity or store credentials are connected.</small></div></div>
-        <div class="merchant-forms">
+        <div id="stores-summary" class="needs-list"></div><div class="merchant-forms">
           <article class="form-panel merchant-form">
             <div class="panel-heading"><div><div class="eyebrow">SECURE STORE CONNECTION</div><h2>Connect a store</h2></div></div>
             <p>Store URL, API credentials, permission scopes and owner consent are now handled together in Settings. MESA stores secrets directly in AWS Secrets Manager and returns only a secure reference.</p>
@@ -189,7 +233,7 @@
           </form>
           <form class="form-panel merchant-form" id="payment-consent-form">
             <div class="panel-heading"><div><div class="eyebrow">PAYMENT DESTINATION AUTHORITY</div><h2>Authorize merchant account</h2></div></div>
-            <label for="consent-merchant-id">Merchant ID</label><input id="consent-merchant-id" required>
+            <label for="consent-offer">Confirmed offer</label><select id="consent-offer" required><option value="">Open a passport with a confirmed offer first</option></select><p class="need-meta" id="consent-scope">No offer selected.</p><label for="consent-merchant-id">Merchant ID</label><input id="consent-merchant-id" required readonly>
             <label for="consent-id">Consent reference</label><input id="consent-id" required>
             <label for="bank-account-id">Pey bank account ID</label><input id="bank-account-id" required>
             <label for="declared-legal-name">Declared legal name</label><input id="declared-legal-name" required>
@@ -218,7 +262,7 @@
       <section class="view" id="view-settings" aria-labelledby="settings-title" hidden>
         <div class="page-heading"><div><div class="eyebrow">PARTICIPANT CONTROL · CONNECTIONS</div><h1 id="settings-title">Settings.</h1><p class="page-subtitle">Connect stores and payment services without editing application files. Credentials are sent directly to AWS Secrets Manager.</p></div><span class="stage-chip">Owner authenticated</span></div>
         <div class="status-strip"><div class="status-strip-label">ENVIRONMENT CONNECTION</div><div class="readiness-state"><span class="state-indicator state-amber" id="settings-api-dot"></span><strong id="settings-api-title">Checking configuration</strong></div><p id="settings-api-copy">Public API and Cognito settings are loaded from the published environment configuration.</p></div>
-        <form class="form-panel settings-panel" id="connection-settings-form">
+        <article class="form-panel"><h2>Account &amp; security</h2><button class="button button-secondary" data-go="profile">Edit personal profile</button> <button class="button button-secondary" id="reset-password" type="button">Password recovery</button><p class="need-meta">Password recovery takes place in Cognito sign-in, not in MESA.</p></article><form class="form-panel settings-panel" id="connection-settings-form">
           <div class="panel-heading"><div><div class="eyebrow">SECURE CREDENTIAL VAULT</div><h2>Connect an integration</h2></div></div>
           <label for="connection-provider">Service</label><select id="connection-provider"><option value="shopify">Shopify store</option><option value="woocommerce">WooCommerce store</option><option value="pey">Pey / CoDi account</option><option value="mcp">MCP server credentials</option><option value="iot">IoT webhook / device bridge</option></select>
           <label for="connection-id">Connection name</label><input id="connection-id" value="primary" pattern="[A-Za-z0-9_-]{1,48}" required>
