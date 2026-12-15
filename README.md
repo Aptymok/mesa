@@ -14,7 +14,7 @@ MESA coordina necesidades, propuestas, autorizaciones y evidencia entre personas
 4. [Explorador público de evidencia](https://aptymok.github.io/mesa/web/evidence.html): consulta referencias publicadas con autorización.
 5. [Respuesta real de la API](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health): verificación independiente de disponibilidad.
 
-**Alcance verificado el 14 de diciembre de 2026:** la interfaz pública y la API responden. Las ocho PR de corrección están integradas en `main`; PR #8 pasó la CI antes de fusionarse y Vercel publicó el commit de fusión. La API AWS aún devuelve el contrato anterior (`status: alive`, `readiness: incomplete`, `production_payments_enabled: false`). El contrato consolidado comprueba la disponibilidad por cuenta y operación; falta desplegarlo en AWS y observar un cobro real. La demo no crea pagos ni recibos ficticios; no acredita una transacción CoDi completa, una integración externa validada o una entrega ejecutada. El acceso autenticado exige una cuenta válida.
+**Alcance de la entrega, 14 de diciembre de 2026:** la interfaz está desplegada en Vercel y el backend AWS fue actualizado mediante el [despliegue exitoso 49468613936](https://github.com/Aptymok/mesa/actions/runs/49468613936). El contrato de disponibilidad de pagos es por cuenta y operación. La [integración #11](https://github.com/Aptymok/mesa/pull/11) incorpora conciliación de cobros personales, recepción de notificaciones y actualización periódica de la interfaz; sus pruebas automatizadas pasaron. Los recibos personales se consultan desde la cuenta de su titular y no se publican sin autorización. Para la demostración, utilizar un cobro existente y mostrar su recibo real de Pey; no generar pagos adicionales ni presentar un registro de consulta directa como verificación de webhook firmado, CEP o compra comercial. El funcionamiento de notificaciones firmadas en producción requiere evidencia independiente. Esta sección sustituye los estados operativos anteriores conservados abajo como historia.
 
 [Documentación operativa](docs/OPERATIONS_RUNTIME.md) · [Código fuente](https://github.com/Aptymok/mesa/tree/main) · [Verificaciones CI](https://github.com/Aptymok/mesa/actions)
 
@@ -43,7 +43,7 @@ Siguen sin evidencia de operación real: llamada a un proveedor LLM con credenci
 
 La configuración del navegador en `web/config.js` contiene valores públicos de API Gateway y Cognito como fallback. No son secretos. No se debe afirmar que exista configuración dinámica de Pages por variables del workflow sin verificar el workflow de publicación y sus variables reales.
 
-**Precedencia documental:** esta sección y `docs/OPERATIONS_RUNTIME.md` describen el estado vigente. El resto del README conserva notas de evolución y decisiones históricas; si una sección antigua contradice este estado, no debe tratarse como estado operativo actual.
+**Precedencia documental:** el alcance de entrega al inicio del README describe el estado vigente; esta sección histórica y `docs/OPERATIONS_RUNTIME.md` conservan el contexto anterior. El resto del README conserva notas de evolución y decisiones históricas; si una sección antigua contradice este estado, no debe tratarse como estado operativo actual.
 
 ---
 
