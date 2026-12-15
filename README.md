@@ -1,6 +1,6 @@
 # MESA — Los acuerdos mueven el mundo. MESA los coordina.
 
-[![ABRIR DEMO INTERACTIVA](https://img.shields.io/badge/ABRIR%20DEMO-MESA-2457D6?style=for-the-badge)](https://aptymok.github.io/mesa/web/demo.html) [![ABRIR APLICACIÓN](https://img.shields.io/badge/ABRIR%20APLICACI%C3%93N-LIVE-20252B?style=for-the-badge)](https://aptymok.github.io/mesa/web/index.html)
+[![ABRIR DEMO MESA](https://img.shields.io/badge/ABRIR%20DEMO-MESA-2457D6?style=for-the-badge)](https://aptymok.github.io/mesa/web/index.html) [![COMPROBAR API REAL](https://img.shields.io/badge/COMPROBAR-API%20REAL-20252B?style=for-the-badge)](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health)
 
 **Hackatón México 2026 · Demostración pública**
 
@@ -8,8 +8,8 @@ MESA coordina necesidades, propuestas, autorizaciones y evidencia entre personas
 
 ### Prueba MESA
 
-1. [Demo interactiva para jueces](https://aptymok.github.io/mesa/web/demo.html): consulta el estado real de la API en AWS, recorre las capacidades del producto y accede a evidencia pública.
-2. [Aplicación pública](https://aptymok.github.io/mesa/web/index.html): explora el producto y su cadena de realidad.
+1. [Demo pública disponible](https://aptymok.github.io/mesa/web/index.html): explora el producto, sus espacios y su cadena de realidad.
+2. [Demo guiada para jueces (código fuente)](web/demo.html): página interactiva conectada a la API real; su publicación en GitHub Pages está pendiente de verificación.
 3. [Espacio de operaciones](https://mesa-es0nulfkv-jmarin-1113.vercel.app/operations.html): requiere cuenta de participante. No se proporcionan credenciales compartidas.
 4. [Explorador público de evidencia](https://aptymok.github.io/mesa/web/evidence.html): consulta referencias publicadas con autorización.
 5. [Respuesta real de la API](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health): verificación independiente de disponibilidad.
