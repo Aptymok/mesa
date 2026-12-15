@@ -18,6 +18,8 @@ from mesa.pey_client import PeyClient
 
 MAX_AMOUNT = Decimal("10000.00")  # conservative pilot limit; not a provider limit
 EXPIRATION = 600
+LINKED_TEST = "LINKED_ACCOUNT_TEST"
+LINKED_DESTINATION = "PEY_KEY_DEFAULT_TEST"
 
 
 def _response(code, body):
@@ -47,10 +49,12 @@ def _approved_account(secrets, owner):
         return None
     if not isinstance(config, dict):
         return None
-    if config.get("personal_collections_approved") is not True and config.get("connection_authority") != "OWNER_DECLARED_PROVIDER_SCOPE":
+    if config.get("personal_collections_approved") is not True and config.get("connection_authority") not in {"OWNER_DECLARED_PROVIDER_SCOPE", LINKED_TEST}:
         return None
     fields = ("api_key", "bank_account_id", "account_holder_name", "provider_approval_reference")
     if any(not isinstance(config.get(f), str) or not config[f].strip() for f in fields):
+        return None
+    if (config.get("connection_authority") == LINKED_TEST) != (config["bank_account_id"] == LINKED_DESTINATION):
         return None
     return config
 
@@ -64,8 +68,9 @@ def _record(item, *, include_qr=False):
     except ValueError:
         result["receipts"] = []
         result["status"] = "RECORD_REVIEW_REQUIRED"
-    result["record_type"] = "PERSONAL_COLLECTION"
-    result["evidence_notice"] = "Provider read-back receipts are not signed-webhook verification or proof of a purchase."
+    linked = _value(item, "bank_account_id") == LINKED_DESTINATION
+    result["record_type"] = LINKED_TEST if linked else "PERSONAL_COLLECTION"
+    result["evidence_notice"] = ("Linked-account test: receiving-account ownership is not verified. " if linked else "") + "Provider read-back receipts are not signed-webhook verification or proof of a purchase."
     if include_qr and result["status"] == "QR_CREATED" and not result["receipts"]:
         try:
             active = datetime.fromisoformat(result["expires_at"]) > _now()
@@ -106,6 +111,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     method = event.get("httpMethod")
     route = event.get("resource") or event.get("path") or ""
     config = _approved_account(secrets_client, owner)
+    linked = bool(config and config.get("connection_authority") == LINKED_TEST)
 
     if method == "POST" and route.endswith("/connect-account"):
         # Never accept another participant ID or a platform API key.
@@ -114,7 +120,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                 "detail": "Use the existing account. Account replacement is not supported yet."})
         try:
             body = json.loads(event.get("body") or "{}")
-            if not isinstance(body, dict) or set(body) - {"api_key", "account_holder_name", "bank_account_id", "clabe", "confirmed"} or body.get("confirmed") is not True:
+            if not isinstance(body, dict) or set(body) - {"api_key", "account_holder_name", "bank_account_id", "clabe", "confirmed", "linked_account_test"} or body.get("confirmed") is not True:
                 raise ValueError()
             api_key = body.get("api_key")
             name = body.get("account_holder_name")
@@ -124,7 +130,10 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                 raise ValueError()
             if not isinstance(name, str) or not 2 <= len(name.strip()) <= 255 or any(ord(c) < 32 for c in name):
                 raise ValueError()
-            if not isinstance(account_id, str) or not isinstance(clabe, str) or bool(account_id) == bool(clabe):
+            test_mode = body.get("linked_account_test", False)
+            if not isinstance(test_mode, bool) or not isinstance(account_id, str) or not isinstance(clabe, str):
+                raise ValueError()
+            if sum((bool(account_id), bool(clabe), test_mode)) != 1:
                 raise ValueError()
             if account_id and not re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", account_id.upper()):
                 raise ValueError()
@@ -136,7 +145,14 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             return _response(400, {"error": "invalid_personal_account_fields"})
         # No bank credentials or full CLABE are persisted in the event table.
         provider = pey_factory(api_key=api_key, timeout_seconds=5)
-        if clabe:
+        if test_mode:
+            try:
+                provider.verify_api_key_access()
+            except Exception:
+                return _response(409, {"error": "pey_key_access_not_confirmed"})
+            account_id = LINKED_DESTINATION
+            provider_status = "KEY_ACCESS_CONFIRMED"
+        elif clabe:
             registration_key = {"operation_id": {"S": partition}, "record_key": {"S": "BANK_REGISTRATION_INTENT"}}
             try:
                 dynamodb.put_item(TableName=table_name, Item={**registration_key,
@@ -165,12 +181,12 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             except Exception:
                 return _response(409, {"error": "pey_account_not_confirmed",
                     "detail": "Use the API-registered account ID for this same Pey key, not the CLABE or a portal payment-account ID."})
-        if provider_status not in {"PENDING", "PROCESSING", "ACTIVE"}:
+        if provider_status not in {"PENDING", "PROCESSING", "ACTIVE", "KEY_ACCESS_CONFIRMED"}:
             return _response(409, {"error": "pey_registration_not_ready", "bank_account_id": account_id})
         # This records the owner's declaration, not an independent Pey approval.
         secret = {"api_key": api_key, "account_holder_name": name, "bank_account_id": account_id,
-            "connection_authority": "OWNER_DECLARED_PROVIDER_SCOPE",
-            "provider_approval_reference": "OWNER_DECLARATION_NOT_INDEPENDENT_APPROVAL",
+            "connection_authority": LINKED_TEST if test_mode else "OWNER_DECLARED_PROVIDER_SCOPE",
+            "provider_approval_reference": "KEY_ACCESS_OBSERVED_NOT_ACCOUNT_VERIFIED" if test_mode else "OWNER_DECLARATION_NOT_INDEPENDENT_APPROVAL",
             "connected_at": _now().isoformat()}
         try:
             secrets_client.create_secret(Name="mesa/personal/" + owner + "/pey",
@@ -180,7 +196,8 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                 "detail": "Refresh account status. If no connection was saved, use the returned account ID to connect it.",
                 "bank_account_id": account_id})
         return _response(201, {"account_status": "CONNECTION_RECORDED", "provider_status": provider_status,
-            "bank_account_id": account_id, "account_holder_name": name, "verification_required": True})
+            "bank_account_id": None if test_mode else account_id, "account_holder_name": None if test_mode else name,
+            "connection_mode": LINKED_TEST if test_mode else "PERSONAL_COLLECTION", "verification_required": True})
 
     if method == "GET":
         try:
@@ -195,7 +212,8 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                 "access_request": {"status": "REQUESTED", "requested_at": _value(access, "requested_at")} if access else None,
                 "registration": {"status": _value(registration, "status"), "bank_account_id": _value(registration, "bank_account_id")} if registration else None,
                 "requests": records, "coverage": "PARTIAL" if page.get("LastEvaluatedKey") else "COMPLETE",
-                "account_holder_name": config["account_holder_name"] if config else None})
+                "connection_mode": LINKED_TEST if linked else "PERSONAL_COLLECTION",
+                "account_holder_name": config["account_holder_name"] if config and not linked else None})
         except Exception:
             return _response(503, {"error": "personal_history_not_available"})
 
@@ -223,6 +241,10 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     pey = pey_factory(api_key=config["api_key"], timeout_seconds=5)
     if route.endswith("/verify-account"):
         try:
+            if linked:
+                pey.verify_api_key_access()
+                return _response(200, {"account_status": "KEY_ACCESS_CONFIRMED", "provider_status": "KEY_ACCESS_CONFIRMED",
+                    "connection_mode": LINKED_TEST, "ownership_scope_matches": None, "account_holder_name": None, "observed_at": _now().isoformat()})
             account = pey.get_bank_account(config["bank_account_id"])
             matches = (_normalize(account.account_holder_name) == _normalize(config["account_holder_name"])
                        and account.bank_account_id == config["bank_account_id"]
@@ -311,7 +333,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
         concept = body["concept"]
         if not isinstance(concept, str) or not concept.strip() or len(concept.strip()) > 40 or any(ord(c) < 32 for c in concept):
             raise ValueError()
-        if not Decimal("0.01") <= amount <= MAX_AMOUNT:
+        if not Decimal("0.01") <= amount <= MAX_AMOUNT or (linked and amount != Decimal("0.01")):
             raise ValueError()
         amount_text = format(amount, ".2f")
         concept = concept.strip()
@@ -330,16 +352,19 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
     except Exception:
         return _response(503, {"error": "personal_history_not_available"})
     try:
-        account = pey.get_bank_account(config["bank_account_id"])
-        if (account.codi_status != "ACTIVE" or account.entity.upper() != "PERSON"
-                or account.bank_account_id != config["bank_account_id"]
-                or _normalize(account.account_holder_name) != _normalize(config["account_holder_name"])):
-            return _response(409, {"error": "personal_receiving_account_not_verified"})
+        if linked:
+            pey.verify_api_key_access()
+        else:
+            account = pey.get_bank_account(config["bank_account_id"])
+            if (account.codi_status != "ACTIVE" or account.entity.upper() != "PERSON"
+                    or account.bank_account_id != config["bank_account_id"]
+                    or _normalize(account.account_holder_name) != _normalize(config["account_holder_name"])):
+                return _response(409, {"error": "personal_receiving_account_not_verified"})
     except Exception:
         return _response(503, {"error": "provider_account_not_verified"})
     created = _now()
     fields = {"request_id": request_id, "amount": amount_text, "concept": concept, "currency": "MXN",
-              "status": "CREATION_RESERVED", "created_at": created.isoformat(), "bank_account_id": account.bank_account_id,
+              "status": "CREATION_RESERVED", "created_at": created.isoformat(), "bank_account_id": config["bank_account_id"],
               "expires_at": (created + timedelta(seconds=EXPIRATION)).isoformat(), "receipts_json": "[]",
               "last_checked_at": "", "provider_approval_reference": config["provider_approval_reference"]}
     try:
@@ -349,7 +374,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
         return _response(409, {"error": "request_reservation_not_confirmed",
             "detail": "Refresh existing requests. No provider creation was attempted by this call."})
     try:
-        qr = pey.create_personal_qr(amount=amount, concept=concept, bank_account_id=account.bank_account_id,
+        qr = pey.create_personal_qr(amount=amount, concept=concept, bank_account_id=None if linked else config["bank_account_id"],
             request_id=request_id, expiration_seconds=EXPIRATION)
         if len(qr.qr_string) > 16000 or len(qr.qr_id) > 200:
             raise ValueError("Provider returned oversized QR")
