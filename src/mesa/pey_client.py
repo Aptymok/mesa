@@ -279,6 +279,24 @@ class PeyClient:
             raise PeyApiError("Pey bank-account transaction nextToken is invalid.")
         return transactions, token
 
+    def list_api_key_qr_transactions(self, qr_id: str) -> tuple[tuple[PeyTransaction, ...], str | None]:
+        """Alternate documented read-only path; return only the exact QR's records.
+        
+        A page token means coverage is incomplete. Never return unrelated transactions.
+        """
+        if not qr_id.strip():
+            raise ValueError("qr_id is required.")
+        payload = self._request("GET", "/transaction/api-key")
+        items = payload.get("items")
+        if not isinstance(items, list) or len(items) > 80 or any(not isinstance(item, dict) for item in items):
+            raise PeyApiError("Pey API-key transaction response has an invalid items collection.")
+        token = payload.get("nextToken")
+        if token is not None and not isinstance(token, str):
+            raise PeyApiError("Pey API-key transaction nextToken is invalid.")
+        matched = tuple(self._parse_transaction(item) for item in items
+                        if item.get("payableType") == "API_CODI_QR" and item.get("payableId") == qr_id)
+        return matched, token
+
     def list_qr_transactions(
         self, qr_id: str, *, next_token: str | None = None,
     ) -> tuple[tuple[PeyTransaction, ...], str | None]:
