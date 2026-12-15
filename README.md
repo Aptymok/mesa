@@ -1,6 +1,6 @@
 # MESA — Los acuerdos mueven el mundo. MESA los coordina.
 
-[![ABRIR DEMO MESA](https://img.shields.io/badge/ABRIR%20DEMO-MESA-2457D6?style=for-the-badge)](https://aptymok.github.io/mesa/web/index.html) [![COMPROBAR API REAL](https://img.shields.io/badge/COMPROBAR-API%20REAL-20252B?style=for-the-badge)](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health)
+[![ABRIR DEMO MESA](https://img.shields.io/badge/ABRIR%20DEMO-MESA-2457D6?style=for-the-badge)](https://mesa-zeta-six.vercel.app/demo.html) [![COMPROBAR API REAL](https://img.shields.io/badge/COMPROBAR-API%20REAL-20252B?style=for-the-badge)](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health)
 
 **Hackatón México 2026 · Demostración pública**
 
@@ -8,21 +8,21 @@ MESA coordina necesidades, propuestas, autorizaciones y evidencia entre personas
 
 ### Prueba MESA
 
-1. [Demo pública disponible](https://aptymok.github.io/mesa/web/index.html): explora el producto, sus espacios y su cadena de realidad.
-2. [Demo guiada para jueces (código fuente)](web/demo.html): página interactiva conectada a la API real; su publicación en GitHub Pages está pendiente de verificación.
-3. [Espacio de operaciones](https://mesa-es0nulfkv-jmarin-1113.vercel.app/operations.html): requiere cuenta de participante. No se proporcionan credenciales compartidas.
+1. [Demo guiada para jueces](https://mesa-zeta-six.vercel.app/demo.html): página pública interactiva conectada a la API real, verificada el 14 de diciembre de 2026.
+2. [Aplicación pública](https://mesa-zeta-six.vercel.app/): explora el producto, sus espacios y su cadena de realidad.
+3. [Espacio de operaciones](https://mesa-zeta-six.vercel.app/operations.html): requiere cuenta de participante. No se proporcionan credenciales compartidas.
 4. [Explorador público de evidencia](https://aptymok.github.io/mesa/web/evidence.html): consulta referencias publicadas con autorización.
 5. [Respuesta real de la API](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health): verificación independiente de disponibilidad.
 
-**Alcance verificado el 14 de diciembre de 2026:** la interfaz pública y la API responden. La API informó `status: alive`, `readiness: incomplete`, `production_payments_enabled: false`. La demo no crea pagos ni recibos ficticios; no acredita una transacción CoDi completa, una integración externa validada o una entrega ejecutada. El acceso autenticado exige una cuenta válida.
+**Alcance verificado el 14 de diciembre de 2026:** la interfaz pública y la API responden. Las ocho PR de corrección están integradas en `main`; PR #8 pasó la CI antes de fusionarse y Vercel publicó el commit de fusión. La API AWS aún devuelve el contrato anterior (`status: alive`, `readiness: incomplete`, `production_payments_enabled: false`). El contrato consolidado comprueba la disponibilidad por cuenta y operación; falta desplegarlo en AWS y observar un cobro real. La demo no crea pagos ni recibos ficticios; no acredita una transacción CoDi completa, una integración externa validada o una entrega ejecutada. El acceso autenticado exige una cuenta válida.
 
 [Documentación operativa](docs/OPERATIONS_RUNTIME.md) · [Código fuente](https://github.com/Aptymok/mesa/tree/main) · [Verificaciones CI](https://github.com/Aptymok/mesa/actions)
 
 ---
 
-# MESA — Estado de entrega y operación verificado (12 de diciembre de 2026)
+# MESA — Registro histórico de entrega y operación (12 de diciembre de 2026)
 
-## Estado actual: backend desplegado; validación externa final pendiente
+## Estado al 12 de diciembre: backend desplegado; validación externa final pendiente
 
 - Repositorio: `Aptymok/mesa`, rama `main`.
 - Último commit anterior a este lote: `4298ea731a8503c82b5d2426161b12e4887aedb4788e02a3ef3349c005a8279c`.
