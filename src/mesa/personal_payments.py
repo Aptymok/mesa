@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.cors import default_cors_headers
-from mesa.pey_client import PeyClient
+from mesa.pey_client import PeyApiError, PeyClient
 
 MAX_AMOUNT = Decimal("10000.00")  # conservative pilot limit; not a provider limit
 EXPIRATION = 600
@@ -62,7 +62,7 @@ def _approved_account(secrets, owner):
 def _record(item, *, include_qr=False):
     result = {key: _value(item, key) for key in (
         "request_id", "concept", "amount", "currency", "status", "created_at",
-        "expires_at", "provider_returned_at", "last_checked_at", "qr_id")}
+        "expires_at", "provider_returned_at", "last_checked_at", "qr_id", "last_readback_method")}
     try:
         result["receipts"] = json.loads(_value(item, "receipts_json") or "[]")
     except ValueError:
@@ -275,8 +275,28 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
             return _response(409, {"error": "no_confirmed_qr_to_reconcile"})
         if _value(item, "bank_account_id") != config["bank_account_id"]:
             return _response(409, {"error": "original_account_approval_required"})
+        readback_method = "QR_ENDPOINT"
+        qr_id = _value(item, "qr_id")
         try:
-            txs, cursor = pey.list_qr_transactions(_value(item, "qr_id"))
+            txs, cursor = pey.list_qr_transactions(qr_id)
+        except PeyApiError as exc:
+            if exc.status_code in {401, 403, 429}:
+                return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": exc.status_code,
+                    "detail": "Pey rejected or limited the read-only query. No payment state was changed."})
+            try:
+                txs, cursor = pey.list_api_key_qr_transactions(qr_id)
+                readback_method = "API_KEY_EXACT_QR_FILTER"
+            except PeyApiError as fallback:
+                return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": fallback.status_code,
+                    "detail": "Neither Pey read-only transaction query completed. No payment state was changed."})
+            except Exception:
+                return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Alternate query failed; no payment state was changed."})
+        except Exception:
+            return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Read-only provider query failed; no payment state was changed."})
+        if cursor and not txs:
+            return _response(503, {"error": "pey_transaction_query_partial", "detail": "The available page is incomplete; absence of a payment cannot be asserted."})
+        stage = "VALIDATE_RECEIPTS"
+        try:
             receipts = json.loads(_value(item, "receipts_json") or "[]")
             seen = {r["transaction_id"]: r for r in receipts}
             discrepancies = False
@@ -312,16 +332,21 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
                 status = "QR_CREATED"
             # Optimistic concurrency prevents a stale read from dropping receipts.
             previous = _value(item, "last_checked_at")
+            stage = "PERSIST_RECEIPTS"
             _change(dynamodb, table_name, key,
                 {"status": status, "receipts_json": json.dumps(receipts, separators=(",", ":")),
-                 "last_checked_at": _now().isoformat()},
+                 "last_checked_at": _now().isoformat(), "last_readback_method": readback_method},
                 condition="attribute_exists(operation_id) AND #status = :old AND last_checked_at = :previous",
                 values={":old": {"S": _value(item, "status")}, ":previous": {"S": previous}})
-            return _response(200, {"request": _record(_load(dynamodb, table_name, key), include_qr=True),
+            stage = "READ_PERSISTED_RECEIPTS"
+            persisted = _load(dynamodb, table_name, key)
+            if not persisted:
+                raise RuntimeError("No persisted record returned")
+            return _response(200, {"request": _record(persisted, include_qr=True),
                 "readback_coverage": "PARTIAL" if cursor else "CURRENT_PAGE_COMPLETE"})
         except Exception:
-            return _response(503, {"error": "personal_reconciliation_not_completed",
-                "detail": "No new settlement is asserted. Refresh the request before trying again."})
+            return _response(503, {"error": "personal_reconciliation_not_completed", "stage": stage,
+                "detail": "No new settlement is asserted by this response. Refresh the request before trying again. Stage: " + stage})
 
     try:
         if set(body) != {"request_id", "amount", "concept", "confirmed"} or body["confirmed"] is not True:

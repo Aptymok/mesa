@@ -264,3 +264,51 @@ def test_linked_account_test_needs_no_bank_id_and_is_limited_to_one_cent():
     result = body(call(event(route="/personal-payments/reconcile",body={"request_id":RID})))["request"]
     assert result["status"] == "PAYMENT_OBSERVED"
     assert result["record_type"] == "LINKED_ACCOUNT_TEST"
+
+
+def test_reconciliation_recovers_from_qr_endpoint_failure_without_creating_payment():
+    from mesa.pey_client import PeyApiError
+    db, provider = DB(), Provider()
+    invoke(db, provider, event(body=request()))
+    def unavailable(qr_id):
+        raise PeyApiError("provider unavailable", status_code=500)
+    provider.list_qr_transactions = unavailable
+    def alternate(qr_id):
+        assert qr_id == "qr-1"
+        return (transaction("tx-1"),), None
+    provider.list_api_key_qr_transactions = alternate
+    ev = event(route="/personal-payments/reconcile", body={"request_id": RID})
+    result = invoke(db, provider, ev)
+    assert result["statusCode"] == 200
+    assert body(result)["request"]["status"] == "PAYMENT_OBSERVED"
+    assert body(result)["request"]["last_readback_method"] == "API_KEY_EXACT_QR_FILTER"
+    assert provider.calls == 1
+
+
+def test_reconciliation_does_not_bypass_rate_limit_or_assert_payment():
+    from mesa.pey_client import PeyApiError
+    db, provider = DB(), Provider()
+    invoke(db, provider, event(body=request()))
+    def limited(qr_id):
+        raise PeyApiError("limit", status_code=429)
+    provider.list_qr_transactions = limited
+    result = invoke(db, provider, event(route="/personal-payments/reconcile", body={"request_id": RID}))
+    assert result["statusCode"] == 503
+    assert body(result)["provider_http_status"] == 429
+    assert body(invoke(db, provider, event("GET")))["requests"][0]["receipts"] == []
+    assert provider.calls == 1
+
+
+def test_api_key_readback_filters_unrelated_transactions_before_parsing():
+    from mesa.pey_client import PeyClient
+    client = PeyClient(api_key="synthetic-test-key")
+    def read(method, path):
+        assert method == "GET" and path == "/transaction/api-key"
+        return {"items": [
+            {"id":"tx-1", "status":"PAID", "amount":0.01, "currency":"MXN",
+             "paymentMethod":"CODI", "payableType":"API_CODI_QR", "payableId":"qr-1", "datePaid":1797000000},
+            {"payableId":"unrelated", "payableType":"API_CODI_QR"},
+        ], "nextToken":None}
+    client._request = read
+    txs, cursor = client.list_api_key_qr_transactions("qr-1")
+    assert len(txs) == 1 and txs[0].transaction_id == "tx-1" and cursor is None
