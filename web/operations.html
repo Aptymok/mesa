@@ -138,11 +138,11 @@
           <a class="text-button" href="https://portal.pey.mx/" target="_blank" rel="noopener noreferrer">Open Pey portal ↗</a>
           <form id="personal-connect-form">
             <label for="personal-key">Your own Pey API key</label><input id="personal-key" type="password" autocomplete="off" required maxlength="512">
-            <label for="personal-holder">Full legal name on your bank account</label><input id="personal-holder" autocomplete="name" required maxlength="255">
-            <label for="personal-connect-mode">Receiving account</label><select id="personal-connect-mode"><option value="link">Connect an account already registered via Pey API</option><option value="register">Register my own CLABE with Pey</option></select>
-            <div id="personal-id-wrap"><label for="personal-bank-id">Pey bank account ID (not CLABE)</label><input id="personal-bank-id" maxlength="26" autocomplete="off" required></div>
+            <label for="personal-holder">Full legal name (or test account label)</label><input id="personal-holder" autocomplete="name" required maxlength="255">
+            <label for="personal-connect-mode">Receiving account</label><select id="personal-connect-mode"><option value="linked-test">Use the account linked to my Pey key (MXN 0.01 test)</option><option value="link">Connect an account already registered via Pey API</option><option value="register">Register my own CLABE with Pey</option></select>
+            <div id="personal-id-wrap" hidden><label for="personal-bank-id">Pey bank account ID (not CLABE)</label><input id="personal-bank-id" maxlength="26" autocomplete="off" disabled></div>
             <div id="personal-clabe-wrap" hidden><label for="personal-clabe">Your own CLABE (18 digits)</label><input id="personal-clabe" maxlength="18" inputmode="numeric" autocomplete="off" disabled></div>
-            <label><input type="checkbox" id="personal-connect-confirm" required> I own this account and credential, have accepted <a href="https://pey.mx/legal/terminos-api" target="_blank" rel="noopener noreferrer">Pey's API terms</a>, have informed Pey of MESA's role where required, and this use is within my authorized activity. I authorize MESA to store my key securely and register or connect my account.</label>
+            <label><input type="checkbox" id="personal-connect-confirm" required> I control this credential and am authorized to use the selected account (for personal registration or ID connection, I own the account; for the linked-account test, ownership is not asserted). I have accepted <a href="https://pey.mx/legal/terminos-api" target="_blank" rel="noopener noreferrer">Pey's API terms</a>, have informed Pey of MESA's role where required, and this use is within my authorized activity. I authorize MESA to store my key securely and register or connect my account.</label>
             <p class="need-meta">One account per profile for now. Account registration may take up to five business days. A private credential stored in AWS Secrets Manager can incur storage charges. Never enter your banking password or PIN.</p>
             <button class="button button-primary" type="submit" id="personal-connect-button">Connect my account</button>
           </form>
@@ -150,8 +150,8 @@
           <button type="button" id="personal-verify" class="button button-secondary" disabled>Verify receiving account</button>
           <form id="personal-create-form" hidden><label for="personal-amount">Amount (MXN)</label><input id="personal-amount" inputmode="decimal" placeholder="1.00" maxlength="8" required>
             <label for="personal-concept">Concept</label><input id="personal-concept" maxlength="40" placeholder="Transfer between my accounts" required>
-            <label><input type="checkbox" id="personal-confirm" required> I authorize a request to receive this amount in my verified account. This does not withdraw funds or authorize a payer's bank account.</label>
-            <p class="need-meta">Pilot range: MXN 0.01–10,000.00. MESA adds no fee. Bank/provider conditions apply. A QR may receive more than one payment before expiry.</p>
+            <label><input type="checkbox" id="personal-confirm" required> I authorize a request for this amount using the selected receiving account. For the linked-account test, confirm the recipient in your banking app; ownership is not verified and test payments may be nonrefundable. This does not withdraw funds or authorize a payer's bank account.</label>
+            <p class="need-meta">Linked-account test: MXN 0.01 only. Verified personal account: MXN 0.01–10,000.00. MESA adds no fee. Bank/provider conditions apply. A QR may receive more than one payment before expiry.</p>
             <button class="button button-primary" id="personal-create" type="submit" disabled>Generate CoDi request</button></form>
           <p id="personal-feedback" role="status"></p>
         </article><section class="form-panel"><div class="section-heading"><h2>Personal requests &amp; receipts</h2><button class="button button-secondary" id="personal-refresh" type="button">Refresh</button></div><div id="personal-requests" class="needs-list"></div></section>

@@ -213,3 +213,54 @@ def test_self_service_registration_returns_pending_and_never_repeats_registratio
     assert call()["statusCode"] == 409
     assert len(calls) == 1
     assert all("clabe" not in row for row in db.rows.values())
+
+
+def test_linked_account_test_needs_no_bank_id_and_is_limited_to_one_cent():
+    db = DB()
+    saved = {}
+    calls = []
+    class Vault:
+        def get_secret_value(self, SecretId):
+            if SecretId not in saved:
+                raise KeyError()
+            return {"SecretString": saved[SecretId]}
+        def create_secret(self, Name, SecretString):
+            saved[Name] = SecretString
+    provider = Provider()
+    provider.verify_api_key_access = lambda: None
+    def no_lookup(*args):
+        raise AssertionError("No account ID available")
+    provider.get_bank_account = no_lookup
+    def create(**kwargs):
+        assert kwargs["bank_account_id"] is None
+        assert kwargs["amount"] == Decimal("0.01")
+        calls.append(kwargs)
+        return PeyQr("qr-1", "provider-payload", None)
+    provider.create_personal_qr = create
+    def call(ev):
+        return personal_payments_endpoint(ev, dynamodb=db, table_name="mesa",
+            secrets_client=Vault(), pey_factory=lambda **kwargs: provider)
+    payload = {"api_key":"test-key-example","account_holder_name":"Test account",
+               "linked_account_test":True,"confirmed":True}
+    route = "/personal-payments/connect-account"
+    assert call(event(route=route, body={**payload,"bank_account_id":"01JBAVWE4NS5TGXHWGMX3KH23Q"}))["statusCode"] == 400
+    connected = call(event(route=route, body=payload))
+    assert connected["statusCode"] == 201
+    assert body(connected)["bank_account_id"] is None
+    assert body(connected)["account_holder_name"] is None
+    check = body(call(event(route="/personal-payments/verify-account")))
+    assert check["account_status"] == "KEY_ACCESS_CONFIRMED"
+    assert check["ownership_scope_matches"] is None
+    assert call(event(body=request()))["statusCode"] == 400
+    tiny = {**request(),"amount":"0.01"}
+    created = call(event(body=tiny))
+    assert created["statusCode"] == 201
+    assert body(created)["request"]["record_type"] == "LINKED_ACCOUNT_TEST"
+    assert body(created)["request"]["receipts"] == []
+    assert call(event(body=tiny))["statusCode"] == 200
+    assert len(calls) == 1
+    assert body(call(event("GET", actor="other-user")))["requests"] == []
+    provider.transactions = [transaction("tx-1", "0.01")]
+    result = body(call(event(route="/personal-payments/reconcile",body={"request_id":RID})))["request"]
+    assert result["status"] == "PAYMENT_OBSERVED"
+    assert result["record_type"] == "LINKED_ACCOUNT_TEST"
