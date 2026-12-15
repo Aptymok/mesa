@@ -11,9 +11,8 @@ async function inspectService(){
   const response=await fetch((base.endsWith("/")?base.slice(0,-1):base)+"/health",{headers:{"Accept":"application/json"}});
   const health=await response.json();
   if(!response.ok)throw new Error("Health check returned HTTP "+response.status);
-  const readiness=health.readiness||"not reported";
-  const payments=health.production_payments_enabled===true?"enabled":"disabled";
-  setStatus("API reachable · readiness "+readiness+" · production payments "+payments+". Public receipts appear only after an authorized publication.", "good");
+  if(health.status!=="alive")throw new Error("API liveness was not confirmed.");
+  setStatus("API reachable. Payment availability is checked in each private account and operation. Public receipts appear only after authorized publication.", "good");
  }catch(error){setStatus("The API health check failed: "+error.message,"error");}
 }
 document.getElementById("lookup").addEventListener("submit",async event=>{

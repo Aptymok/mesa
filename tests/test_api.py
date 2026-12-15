@@ -6,11 +6,15 @@ class NoCall:
         raise AssertionError("Invalid signatures must be rejected before any external access.")
 
 
-def test_health_endpoint_reports_incomplete_readiness():
+def test_health_reports_account_scoped_availability_without_asserting_payment_readiness():
     response = handler({"httpMethod": "GET", "path": "/health"}, None)
     assert response["statusCode"] == 200
-    assert '"readiness":"incomplete"' in response["body"]
-    assert '"production_payments_enabled":false' in response["body"]
+    import json
+    data = json.loads(response["body"])
+    assert data["readiness"] == "account_scoped"
+    assert data["payment_availability"] == "ACCOUNT_VERIFICATION_REQUIRED"
+    assert data["production_payments_enabled"] is None
+    assert data["public_receipts"] == "AUTHORIZED_PUBLICATION_ONLY"
 
 
 def test_unknown_route_is_not_implemented():

@@ -176,7 +176,6 @@ class MesaStack(Stack):
             memory_size=256,
             environment={
                 "MESA_EVENTS_TABLE": table.table_name,
-                "MESA_READINESS": "incomplete",
                 "MESA_WEB_ORIGINS": ",".join(web_origins),
                 "MESA_EVIDENCE_BUCKET": evidence_bucket.bucket_name,
                 "MESA_MODEL_GATEWAY_SECRET_ARN": model_gateway_secret.secret_arn,
