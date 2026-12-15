@@ -1,3 +1,25 @@
+# MESA — Los acuerdos mueven el mundo. MESA los coordina.
+
+[![ABRIR DEMO INTERACTIVA](https://img.shields.io/badge/ABRIR%20DEMO-MESA-2457D6?style=for-the-badge)](https://aptymok.github.io/mesa/web/demo.html) [![ABRIR APLICACIÓN](https://img.shields.io/badge/ABRIR%20APLICACI%C3%93N-LIVE-20252B?style=for-the-badge)](https://aptymok.github.io/mesa/web/index.html)
+
+**Hackatón México 2026 · Demostración pública**
+
+MESA coordina necesidades, propuestas, autorizaciones y evidencia entre personas, agentes de IA, comercios y sistemas externos. Su Pasaporte de Realidad reconstruye qué fue solicitado, quién autorizó cada paso y qué resultado se pudo observar. Las decisiones permanecen bajo autoridad humana.
+
+### Prueba MESA
+
+1. [Demo interactiva para jueces](https://aptymok.github.io/mesa/web/demo.html): consulta el estado real de la API en AWS, recorre las capacidades del producto y accede a evidencia pública.
+2. [Aplicación pública](https://aptymok.github.io/mesa/web/index.html): explora el producto y su cadena de realidad.
+3. [Espacio de operaciones](https://mesa-es0nulfkv-jmarin-1113.vercel.app/operations.html): requiere cuenta de participante. No se proporcionan credenciales compartidas.
+4. [Explorador público de evidencia](https://aptymok.github.io/mesa/web/evidence.html): consulta referencias publicadas con autorización.
+5. [Respuesta real de la API](https://pqau0ioe2g.execute-api.us-east-1.amazonaws.com/v1/health): verificación independiente de disponibilidad.
+
+**Alcance verificado el 14 de diciembre de 2026:** la interfaz pública y la API responden. La API informó `status: alive`, `readiness: incomplete`, `production_payments_enabled: false`. La demo no crea pagos ni recibos ficticios; no acredita una transacción CoDi completa, una integración externa validada o una entrega ejecutada. El acceso autenticado exige una cuenta válida.
+
+[Documentación operativa](docs/OPERATIONS_RUNTIME.md) · [Código fuente](https://github.com/Aptymok/mesa/tree/main) · [Verificaciones CI](https://github.com/Aptymok/mesa/actions)
+
+---
+
 # MESA — Estado de entrega y operación verificado (12 de diciembre de 2026)
 
 ## Estado actual: backend desplegado; validación externa final pendiente
