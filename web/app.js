@@ -1396,11 +1396,14 @@
     try{
       const data=await requestJson("/personal-payments");
       const approved=data.account_status==="CONNECTION_RECORDED";
+      const linked=data.connection_mode==="LINKED_ACCOUNT_TEST";
+      byId("personal-amount").readOnly=linked;
+      if(linked)byId("personal-amount").value="0.01";
       const rows=data.requests || [];
       const unknown=rows.some(r=>["CREATION_RESERVED","CREATION_OUTCOME_UNKNOWN"].includes(r.status));
       personalBlocked=unknown || data.coverage==="PARTIAL";
       if(!approved)personalVerified=false;
-      status.textContent=approved?(personalVerified?"Receiving account verified during this session.":"Account connected. Verify its activation directly with Pey."):"Connect or register your own receiving account. No MESA approval queue.";
+      status.textContent=approved&&linked?(personalVerified?"Pey key access confirmed; recipient ownership unverified. One-cent test only.":"Linked-account test connected. Verify key access."):approved?(personalVerified?"Receiving account verified during this session.":"Account connected. Verify its activation directly with Pey."):"Connect or register your own receiving account. No MESA approval queue.";
       byId("profile-personal-status").textContent=status.textContent;
       byId("personal-onboarding").hidden=approved;
       if(!approved && data.registration){
@@ -1423,21 +1426,24 @@
   }
   function personalConnectionMode() {
     const register=byId("personal-connect-mode").value==="register";
-    byId("personal-id-wrap").hidden=register;
-    byId("personal-bank-id").disabled=register;
-    byId("personal-bank-id").required=!register;
+    const linked=byId("personal-connect-mode").value==="linked-test";
+    byId("personal-id-wrap").hidden=register||linked;
+    byId("personal-bank-id").disabled=register||linked;
+    byId("personal-bank-id").required=!register&&!linked;
     byId("personal-clabe-wrap").hidden=!register;
     byId("personal-clabe").disabled=!register;
     byId("personal-clabe").required=register;
-    byId("personal-connect-button").textContent=register?"Register my account with Pey":"Connect my account";
+    byId("personal-connect-button").textContent=register?"Register my account with Pey":linked?"Connect linked account for test":"Connect my account";
   }
   byId("personal-connect-mode").addEventListener("change",personalConnectionMode);
+  personalConnectionMode();
   byId("personal-connect-form").addEventListener("submit",async event=>{
     event.preventDefault();if(!byId("personal-connect-confirm").checked)return;
     const button=byId("personal-connect-button");button.disabled=true;
     const register=byId("personal-connect-mode").value==="register";
     const payload={api_key:byId("personal-key").value.trim(),account_holder_name:byId("personal-holder").value.trim(),confirmed:true};
-    if(register)payload.clabe=byId("personal-clabe").value.trim();
+    if(byId("personal-connect-mode").value==="linked-test")payload.linked_account_test=true;
+    else if(register)payload.clabe=byId("personal-clabe").value.trim();
     else payload.bank_account_id=byId("personal-bank-id").value.trim();
     try{
       const data=await requestJson("/personal-payments/connect-account",{method:"POST",body:JSON.stringify(payload)});
@@ -1452,8 +1458,8 @@
     const button=byId("personal-verify");button.disabled=true;
     try{
       const data=await requestJson("/personal-payments/verify-account",{method:"POST",body:"{}"});
-      personalVerified=data.account_status==="ACTIVE";
-      feedback("personal-feedback",personalVerified?"Pey confirmed active receiving account: "+data.account_holder_name:"Account not ready. Provider status: "+humanLabel(data.provider_status)+(data.ownership_scope_matches===false?" · Account holder or entity does not match.":""),personalVerified?"is-success":"is-error");
+      personalVerified=data.account_status==="ACTIVE"||data.account_status==="KEY_ACCESS_CONFIRMED";
+      feedback("personal-feedback",data.account_status==="KEY_ACCESS_CONFIRMED"?"Pey key access confirmed. One-cent test only; recipient ownership unverified.":personalVerified?"Pey confirmed active receiving account: "+data.account_holder_name:"Account not ready. Provider status: "+humanLabel(data.provider_status)+(data.ownership_scope_matches===false?" · Account holder or entity does not match.":""),personalVerified?"is-success":"is-error");
       await loadPersonal();
       if(!personalVerified){const detail="Receiving account not ready · Pey: "+humanLabel(data.provider_status)+(data.ownership_scope_matches===false?" · Account holder or entity does not match.":"");byId("personal-account-status").textContent=detail;byId("profile-personal-status").textContent=detail;}
     }catch(e){feedback("personal-feedback",e.message,"is-error");}
