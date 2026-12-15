@@ -309,7 +309,14 @@ class PeyClient:
         items = payload.get("items")
         if not isinstance(items, list) or len(items) > 20:
             raise PeyApiError("Pey QR transaction response has an invalid items collection.")
-        transactions = tuple(self._parse_transaction(item) for item in items if isinstance(item, dict))
+        # The QR-specific endpoint is scoped to this exact IDC by Pey.
+        # Its documented items omit payableType and payableId. Bind only those
+        # omitted fields to the authenticated request path, never override a
+        # conflicting explicit identifier returned by the provider.
+        transactions = tuple(self._parse_transaction({
+            **item, "payableType": item.get("payableType", "API_CODI_QR"),
+            "payableId": item.get("payableId", qr_id),
+        }) for item in items if isinstance(item, dict))
         if len(transactions) != len(items):
             raise PeyApiError("Pey QR transaction response contains a malformed item.")
         token = payload.get("nextToken")
