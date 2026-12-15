@@ -1348,7 +1348,7 @@
   }
   function personalRecordCard(record, showQR) {
     const card=element("article","need-card");
-    card.append(element("div","eyebrow","PERSONAL COLLECTION"),element("h3","",record.concept || "CoDi request"),
+    card.append(element("div","eyebrow",record.record_type==="LINKED_ACCOUNT_TEST"?"LINKED ACCOUNT TEST":"PERSONAL COLLECTION"),element("h3","",record.concept || "CoDi request"),
       element("strong","",record.amount+" "+record.currency),element("p","need-meta",personalStateLabel(record.status)),
       element("p","need-meta","Created: "+(record.created_at ? new Date(record.created_at).toLocaleString() : "Not reported")));
     if(record.expires_at)card.append(element("p","need-meta","QR validity: "+new Date(record.expires_at).toLocaleString()));
@@ -1376,7 +1376,7 @@
     html.addEventListener("click",()=>{
       const doc=document.implementation.createHTMLDocument("MESA · Personal CoDi record");
       const style=doc.createElement("style");style.textContent="body{font:16px/1.6 system-ui;color:#1b222c;max-width:760px;margin:48px auto;padding:24px}h1{font-size:36px}p{overflow-wrap:anywhere}";
-      doc.head.append(style);doc.body.append(element("h1","","MESA · Personal collection"),element("h2","",record.amount+" "+record.currency),
+      doc.head.append(style);doc.body.append(element("h1","",record.record_type==="LINKED_ACCOUNT_TEST"?"MESA · Linked account test":"MESA · Personal collection"),element("h2","",record.amount+" "+record.currency),
         element("p","","Concept: "+record.concept),element("p","","Status: "+personalStateLabel(record.status)),
         element("p","","Created: "+record.created_at),element("p","","Provider returned: "+(record.provider_returned_at || "Not reported")),
         element("p","","Last checked: "+(record.last_checked_at || "Not checked")));
@@ -1438,6 +1438,7 @@
   byId("personal-connect-mode").addEventListener("change",personalConnectionMode);
   personalConnectionMode();
   byId("personal-connect-form").addEventListener("submit",async event=>{
+    const form=event.currentTarget;
     event.preventDefault();if(!byId("personal-connect-confirm").checked)return;
     const button=byId("personal-connect-button");button.disabled=true;
     const register=byId("personal-connect-mode").value==="register";
@@ -1447,7 +1448,7 @@
     else payload.bank_account_id=byId("personal-bank-id").value.trim();
     try{
       const data=await requestJson("/personal-payments/connect-account",{method:"POST",body:JSON.stringify(payload)});
-      event.currentTarget.reset();personalConnectionMode();
+      form.reset();personalConnectionMode();
       feedback("personal-feedback","Account recorded · Pey status: "+humanLabel(data.provider_status)+". Verify receiving account before collecting.","is-success");
       await loadPersonal();
     }catch(e){feedback("personal-feedback",e.message,"is-error");await loadPersonal();}
@@ -1466,13 +1467,14 @@
     finally{button.disabled=false;updatePersonalCreation();}
   });
   byId("personal-create-form").addEventListener("submit",async event=>{
+    const form=event.currentTarget;
     event.preventDefault();if(!personalVerified || personalBlocked || personalLoading || !byId("personal-confirm").checked)return;
     personalLoading=true;updatePersonalCreation();
     if(!personalReference)personalReference=crypto.randomUUID();
     try{
       const data=await requestJson("/personal-payments",{method:"POST",body:JSON.stringify({request_id:personalReference,
         amount:byId("personal-amount").value.trim(),concept:byId("personal-concept").value.trim(),confirmed:true})});
-      if(data.request?.status==="QR_CREATED"){personalReference=null;event.currentTarget.reset();}
+      if(data.request?.status==="QR_CREATED"){form.reset();personalReference=null;}
       feedback("personal-feedback",personalStateLabel(data.request?.status),"");
       await loadPersonal();
     }catch(e){feedback("personal-feedback",e.message,"is-error");await loadPersonal();}
