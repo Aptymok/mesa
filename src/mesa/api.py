@@ -17,7 +17,7 @@ from mesa.auth import AuthenticationError, actor_from_apigateway_event
 from mesa.cors import apply_request_cors, default_cors_headers
 from mesa.passport import OperationNotFound, build_operation_passport
 from mesa.participant_workspace import profile_endpoint, merchant_sales_endpoint
-from mesa.personal_payments import personal_payments_endpoint
+from mesa.personal_payments import personal_payments_endpoint, reconcile_personal_webhook
 from mesa.reality_controls import persist_passport_access_audit, sanitize_trace
 from mesa.operation_creation import OperationCreationConflict, OperationInputError, create_buyer_operation
 from mesa.merchant_offers import MerchantOfferError, create_merchant_offer
@@ -107,6 +107,7 @@ def process_pey_webhook(
     pey: PeyClient,
     webhook_secret: str,
     table_name: str,
+    secrets_client: Any = None,
 ) -> dict[str, Any]:
     """Verify, read back, classify, and durably receipt a Pey webhook before ACK."""
     try:
@@ -149,6 +150,14 @@ def process_pey_webhook(
         return _response(200, {"accepted": True, "classification": "IGNORED_UNSUPPORTED"})
 
     metadata = payload.get("metadata")
+    external = metadata.get("externalMetadata") if isinstance(metadata, dict) else None
+    custom = external if isinstance(external, dict) else metadata
+    if isinstance(custom, dict) and custom.get("mesaPurpose") in {"PERSONAL_COLLECTION", "LINKED_ACCOUNT_TEST"}:
+        # Signature was verified above. Never use the global API key to
+        # reconcile a private participant request: resolve its saved scope.
+        if secrets_client is None:
+            return _response(503, {"error": "personal_webhook_account_store_unavailable"})
+        return reconcile_personal_webhook(payload, custom, dynamodb=dynamodb, table_name=table_name, secrets_client=secrets_client)
     operation_id = metadata.get("mesaOperationId") if isinstance(metadata, dict) else None
     transaction_id = payload.get("transactionId")
     qr_id = payload.get("codiQrId")
@@ -3202,6 +3211,7 @@ def _dispatch(event: Mapping[str, Any], context: Any) -> dict[str, Any]:
             pey=pey,
             webhook_secret=webhook_secret,
             table_name=table_name,
+            secrets_client=secrets_client,
         )
 
     return _response(404, {"error": "not_found"})
