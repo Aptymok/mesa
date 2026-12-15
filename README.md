@@ -6,6 +6,12 @@
 
 MESA coordina necesidades, propuestas, autorizaciones y evidencia entre personas, agentes de IA, comercios y sistemas externos. Su Pasaporte de Realidad reconstruye qué fue solicitado, quién autorizó cada paso y qué resultado se pudo observar. Las decisiones permanecen bajo autoridad humana.
 
+### Video de entrega
+
+[Ver el video de MESA en la demo pública](https://mesa-zeta-six.vercel.app/demo.html) · [Archivo MP4 en el repositorio](web/media/MESA_Demo_Hackaton_2026.mp4).
+
+Reconstrucción documental de una solicitud CoDi real y su conciliación mediante Pey. La versión web está optimizada para reproducción; se preservan el contenido y la resolución HD. No constituye una grabación en vivo del pago.
+
 ### Prueba MESA
 
 1. [Demo guiada para jueces](https://mesa-zeta-six.vercel.app/demo.html): página pública interactiva conectada a la API real, verificada el 14 de diciembre de 2026.
