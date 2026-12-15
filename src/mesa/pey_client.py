@@ -207,20 +207,29 @@ class PeyClient:
             raise PeyApiError("Bank registration response not confirmed.")
         return account_id, status
 
-    def create_personal_qr(self, *, amount: Decimal, concept: str, bank_account_id: str,
+    def verify_api_key_access(self) -> None:
+        """Read-only access check; never assert receiving-account ownership or activation."""
+        self._request("GET", "/transaction/api-key")
+
+    def create_personal_qr(self, *, amount: Decimal, concept: str, bank_account_id: str | None,
                            request_id: str, expiration_seconds: int = 600) -> PeyQr:
         """One provider POST; caller reserves the approved personal request first."""
         if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
             raise ValueError("Positive amount in MXN cents required.")
-        if not concept or len(concept) > 40 or not bank_account_id or not request_id or expiration_seconds < 360:
+        if not concept or len(concept) > 40 or bank_account_id == "" or not request_id or expiration_seconds < 360:
             raise ValueError("A scoped receiving account, concept and request are required.")
         # Keep personal collection metadata distinct from the commercial webhook contract.
         num_ref = str(int.from_bytes(hashlib.sha256(request_id.encode()).digest()[:4], "big") % 10000000).zfill(7)
-        payload = self._request("POST", "/codi/qr", {
+        if bank_account_id is None and amount != Decimal("0.01"):
+            raise ValueError("Linked-account pilot is limited to one cent.")
+        data = {
             "amount": float(amount), "concept": concept, "expiration": expiration_seconds,
-            "generateImage": True, "numRef": num_ref, "bankAccountId": bank_account_id,
-            "metadata": {"mesaPersonalRequestId": request_id, "mesaPurpose": "PERSONAL_COLLECTION"},
-        }, extra_headers={"Idempotency-Key": request_id})
+            "generateImage": True, "numRef": num_ref,
+            "metadata": {"mesaPersonalRequestId": request_id, "mesaPurpose": "LINKED_ACCOUNT_TEST" if bank_account_id is None else "PERSONAL_COLLECTION"},
+        }
+        if bank_account_id is not None:
+            data["bankAccountId"] = bank_account_id
+        payload = self._request("POST", "/codi/qr", data, extra_headers={"Idempotency-Key": request_id})
         qr_id, qr_string = payload.get("id"), payload.get("qrString")
         if not isinstance(qr_id, str) or not qr_id or not isinstance(qr_string, str) or not qr_string:
             raise PeyApiError("Pey QR response omitted required fields.")
