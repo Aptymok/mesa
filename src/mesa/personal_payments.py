@@ -183,6 +183,57 @@ def reconcile_personal_record(dynamodb, table_name, key, item, config, pey):
 
 
 
+def reconcile_personal_webhook(payload, custom, *, dynamodb, table_name, secrets_client, pey_factory=PeyClient):
+    """Called only after signature verification; resolve an existing exact QR and owner."""
+    rid = custom.get("mesaPersonalRequestId")
+    qr = payload.get("codiQrId")
+    txid = payload.get("transactionId")
+    if not isinstance(rid, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", rid) or not all(isinstance(v, str) and 0 < len(v) <= 200 for v in (qr, txid)):
+        return _response(400, {"error": "invalid_personal_webhook_identity"})
+    prefix = "PERSONAL_COLLECTION#"
+    try:
+        kwargs = {"TableName": table_name, "ConsistentRead": True,
+                  "FilterExpression": "begins_with(operation_id, :p) AND record_key = :r AND qr_id = :q",
+                  "ExpressionAttributeValues": {":p": {"S": prefix}, ":r": {"S": "REQUEST#" + rid}, ":q": {"S": qr}},
+                  "ProjectionExpression": "operation_id, record_key"}
+        matches = []
+        for _ in range(100):
+            page = dynamodb.scan(**kwargs)
+            matches.extend(page.get("Items", []))
+            if len(matches) > 1:
+                return _response(503, {"error": "ambiguous_personal_webhook"})
+            if not page.get("LastEvaluatedKey"):
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        else:
+            return _response(503, {"error": "personal_webhook_search_incomplete"})
+        if len(matches) != 1:
+            return _response(503, {"error": "personal_webhook_request_not_found"})
+        partition = _value(matches[0], "operation_id")
+        owner = partition.removeprefix(prefix)
+        if not partition.startswith(prefix) or not re.fullmatch(r"[0-9a-f]{64}", owner):
+            return _response(503, {"error": "invalid_personal_owner_scope"})
+        key = {"operation_id": {"S": partition}, "record_key": {"S": "REQUEST#" + rid}}
+        item = _load(dynamodb, table_name, key)
+        config = _approved_account(secrets_client, owner)
+        if not config or _value(item, "qr_id") != qr or _value(item, "request_id") != rid:
+            return _response(503, {"error": "personal_webhook_scope_not_confirmed"})
+        purpose = LINKED_TEST if _value(item, "bank_account_id") == LINKED_DESTINATION else "PERSONAL_COLLECTION"
+        if custom.get("mesaPurpose") != purpose:
+            return _response(503, {"error": "personal_webhook_purpose_mismatch"})
+        result = reconcile_personal_record(dynamodb, table_name, key, item, config,
+                                           pey_factory(api_key=config["api_key"], timeout_seconds=5))
+        if result["statusCode"] != 200:
+            return _response(503, {"error": "personal_webhook_readback_pending"})
+        record = json.loads(result["body"])["request"]
+        if not any(r.get("transaction_id") == txid for r in record.get("receipts", [])):
+            return _response(503, {"error": "personal_webhook_transaction_not_observed"})
+        classification = "PERSONAL_PAYMENT_OBSERVED" if record["status"] == "PAYMENT_OBSERVED" else "PERSONAL_REVIEW_REQUIRED"
+        return _response(200, {"accepted": True, "classification": classification})
+    except Exception:
+        return _response(503, {"error": "personal_webhook_reconciliation_unavailable"})
+
+
 def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
                                secrets_client: Any, pey_factory=PeyClient):
     try:
