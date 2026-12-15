@@ -8,6 +8,8 @@
   const views = ["overview", "profile", "requests", "pay", "money", "activity", "merchant", "sales", "agents", "passport", "observatory", "settings"];
   let ownedNeeds = [];
   let personalVerified = false, personalBlocked = false, personalReference = null, personalLoading = false;
+  let personalRows = [], personalAutoBusy = false, personalAutoNext = 0;
+  const personalReconciling = new Set();
   let consentOffers = [];
   let consentOperationId = "";
   let healthState = "unknown";
@@ -1357,7 +1359,7 @@
       const reconcile=element("button","button button-secondary","Check received payments");reconcile.type="button";
       reconcile.addEventListener("click",async()=>{
         reconcile.disabled=true;
-        try{await requestJson("/personal-payments/reconcile",{method:"POST",body:JSON.stringify({request_id:record.request_id})});await loadPersonal();}
+        try{await reconcilePersonalRequest(record.request_id);await loadPersonal();}
         catch(e){feedback("personal-feedback",e.message,"is-error");card.append(element("p","need-meta",e.message));}
         finally{reconcile.disabled=false;}
       });card.append(reconcile);
@@ -1400,6 +1402,7 @@
       byId("personal-amount").readOnly=linked;
       if(linked)byId("personal-amount").value="0.01";
       const rows=data.requests || [];
+      personalRows=rows;
       const unknown=rows.some(r=>["CREATION_RESERVED","CREATION_OUTCOME_UNKNOWN"].includes(r.status));
       personalBlocked=unknown || data.coverage==="PARTIAL";
       if(!approved)personalVerified=false;
@@ -1422,8 +1425,34 @@
         if(data.coverage==="PARTIAL")target.append(element("p","need-meta","History is partial. Review with operator before creating another request."));
       }
       if(unknown)feedback("personal-feedback","A previous QR creation has an uncertain outcome. Check it with the operator before creating a replacement.","is-error");
-    }catch(e){personalVerified=false;personalBlocked=true;updatePersonalCreation();status.textContent=e.message;byId("profile-personal-status").textContent=e.message;}
+    }catch(e){personalRows=[];personalVerified=false;personalBlocked=true;updatePersonalCreation();status.textContent=e.message;byId("profile-personal-status").textContent=e.message;}
   }
+  async function reconcilePersonalRequest(id) {
+    if(personalReconciling.has(id))return null;
+    personalReconciling.add(id);
+    try{return await requestJson("/personal-payments/reconcile",{method:"POST",body:JSON.stringify({request_id:id})});}
+    finally{personalReconciling.delete(id);}
+  }
+  async function automaticPersonalReadback(){
+    const visible=()=>["money","activity","observatory"].some(v=>byId("view-"+v)&&!byId("view-"+v).hidden);
+    if(!session||document.hidden||!visible()||personalAutoBusy||personalLoading||personalReconciling.size||Date.now()<personalAutoNext)return;
+    personalAutoBusy=true;
+    try{
+      await loadPersonal();
+      const rows=personalRows.filter(r=>r.status==="QR_CREATED"&&r.qr_id&&Date.parse(r.created_at)>Date.now()-7200000)
+        .sort((a,b)=>(Date.parse(a.last_checked_at)||0)-(Date.parse(b.last_checked_at)||0)).slice(0,2);
+      for(const row of rows){
+        if(!session||document.hidden||!visible())break;
+        const result=await reconcilePersonalRequest(row.request_id);
+        if(result?.request?.status==="PAYMENT_OBSERVED")feedback("personal-feedback","Payment observed by Pey. Receipt saved.","is-success");
+      }
+      if(rows.length)await loadPersonal();
+      if(byId("view-observatory")&&!byId("view-observatory").hidden)await loadObservatory();
+      personalAutoNext=Date.now()+60000;
+    }catch(e){personalAutoNext=Date.now()+120000;feedback("personal-feedback","Automatic payment check incomplete: "+e.message,"is-error");}
+    finally{personalAutoBusy=false;}
+  }
+  window.setInterval(automaticPersonalReadback,60000);
   function personalConnectionMode() {
     const register=byId("personal-connect-mode").value==="register";
     const linked=byId("personal-connect-mode").value==="linked-test";

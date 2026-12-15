@@ -1,6 +1,7 @@
 """HTTP adapters for private metrics and public receipts."""
 from __future__ import annotations
-import json, uuid
+import json, uuid, hashlib
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 from typing import Any, Mapping
 from mesa.auth import AuthenticationError, actor_from_apigateway_event
@@ -39,10 +40,32 @@ def decode_event(item: Mapping[str, Any]) -> dict[str, Any] | None:
     return None
 
 def observatory_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
-    try: actor_from_apigateway_event(event)
+    try: actor = actor_from_apigateway_event(event)
     except AuthenticationError: return response(401,{"error":"authenticated_participant_required"})
-    events=[decoded for item in scan_all(dynamodb,table_name) if (decoded:=decode_event(item))]
-    return response(200,calculate_observatory(events))
+    items = scan_all(dynamodb, table_name)
+    events = [decoded for item in items if (decoded := decode_event(item))]
+    result = calculate_observatory(events)
+    partition = "PERSONAL_COLLECTION#" + hashlib.sha256(actor.actor_id.encode()).hexdigest()
+    own = [item for item in items if sval(item,"operation_id") == partition and sval(item,"record_key").startswith("REQUEST#")]
+    for linked, label in ((True,"my_linked_test_payments_observed"),(False,"my_personal_payments_observed")):
+        rows = [row for row in own if (sval(row,"bank_account_id") == "PEY_KEY_DEFAULT_TEST") == linked]
+        observed = set()
+        for row in rows:
+            if sval(row,"status") != "PAYMENT_OBSERVED": continue
+            try:
+                receipts = json.loads(sval(row,"receipts_json"))
+                if len(receipts) != 1: continue
+                r = receipts[0]
+                if (r.get("source") == "PEY_QR_TRANSACTION_READBACK" and r.get("currency") == "MXN"
+                    and isinstance(r.get("transaction_id"),str) and r["transaction_id"] and r.get("date_paid") is not None
+                    and Decimal(r["amount"]) == Decimal(sval(row,"amount")) > 0):
+                    observed.add(r["transaction_id"])
+            except (ValueError,TypeError,KeyError,AttributeError,InvalidOperation): continue
+        result["metrics"][label] = {"value":len(observed),"denominator":len(rows),
+            "definition":"Your distinct CoDi payments with a persisted direct provider read-back; not signed commercial settlement.",
+            "source":"owner-scoped personal request receipts","period":{"start":"ALL_AVAILABLE","end":"NOW"},
+            "evidence_status":"OBSERVED" if rows else "NOT_OBSERVED"}
+    return response(200,result)
 
 def publish_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str) -> dict[str, Any]:
     try: actor=actor_from_apigateway_event(event)

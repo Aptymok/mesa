@@ -100,6 +100,140 @@ def _change(db, table, key, fields, *, condition, values):
                    ExpressionAttributeValues=values)
 
 
+def reconcile_personal_record(dynamodb, table_name, key, item, config, pey):
+    """Read only from Pey; persist a receipt only after exact QR matching."""
+    if not item or not _value(item, "qr_id"):
+        return _response(409, {"error": "no_confirmed_qr_to_reconcile"})
+    if _value(item, "bank_account_id") != config["bank_account_id"]:
+        return _response(409, {"error": "original_account_approval_required"})
+    readback_method = "QR_ENDPOINT"
+    qr_id = _value(item, "qr_id")
+    try:
+        txs, cursor = pey.list_qr_transactions(qr_id)
+    except PeyApiError as exc:
+        if exc.status_code in {401, 403, 429}:
+            return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": exc.status_code,
+                "detail": "Pey rejected or limited the read-only query. No payment state was changed."})
+        try:
+            txs, cursor = pey.list_api_key_qr_transactions(qr_id)
+            readback_method = "API_KEY_EXACT_QR_FILTER"
+        except PeyApiError as fallback:
+            return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": fallback.status_code,
+                "detail": "Neither Pey read-only transaction query completed. No payment state was changed."})
+        except Exception:
+            return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Alternate query failed; no payment state was changed."})
+    except Exception:
+        return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Read-only provider query failed; no payment state was changed."})
+    if cursor and not txs:
+        return _response(503, {"error": "pey_transaction_query_partial", "detail": "The available page is incomplete; absence of a payment cannot be asserted."})
+    stage = "VALIDATE_RECEIPTS"
+    try:
+        receipts = json.loads(_value(item, "receipts_json") or "[]")
+        seen = {r["transaction_id"]: r for r in receipts}
+        discrepancies = False
+        for tx in txs:
+            if tx.status == "PENDING" and tx.currency == "MXN" and tx.payment_method == "CODI" and tx.payable_type == "API_CODI_QR" and tx.payable_id == _value(item, "qr_id"):
+                continue
+            if (tx.status != "PAID" or tx.currency != "MXN" or tx.payment_method != "CODI"
+                    or tx.payable_type != "API_CODI_QR" or tx.payable_id != _value(item, "qr_id")
+                    or not tx.transaction_id or tx.date_paid is None):
+                discrepancies = True
+                continue
+            # Store only the non-sensitive financial evidence needed for this receipt.
+            if not tx.amount.is_finite() or tx.amount <= 0 or tx.amount > Decimal("1000000000") or tx.amount != tx.amount.quantize(Decimal("0.01")):
+                discrepancies = True
+                continue
+            receipt = {"transaction_id": tx.transaction_id, "amount": format(tx.amount, ".2f"),
+                "currency": tx.currency, "date_paid": tx.date_paid,
+                "source": "PEY_QR_TRANSACTION_READBACK"}
+            if tx.transaction_id in seen and seen[tx.transaction_id] != receipt:
+                discrepancies = True
+                continue
+            if tx.transaction_id not in seen and len(seen) >= 100:
+                discrepancies = True
+                continue
+            seen[tx.transaction_id] = receipt
+        receipts = list(seen.values())
+        expected = Decimal(_value(item, "amount"))
+        if any(Decimal(r["amount"]) != expected for r in receipts):
+            discrepancies = True
+        if cursor or len(receipts) > 1 or discrepancies or _value(item, "status") == "REVIEW_REQUIRED":
+            status = "REVIEW_REQUIRED"
+        elif receipts:
+            status = "PAYMENT_OBSERVED"
+        else:
+            status = "QR_CREATED"
+        # Optimistic concurrency prevents a stale read from dropping receipts.
+        previous = _value(item, "last_checked_at")
+        stage = "PERSIST_RECEIPTS"
+        _change(dynamodb, table_name, key,
+            {"status": status, "receipts_json": json.dumps(receipts, separators=(",", ":")),
+             "last_checked_at": _now().isoformat(), "last_readback_method": readback_method},
+            condition="attribute_exists(operation_id) AND #status = :old AND last_checked_at = :previous",
+            values={":old": {"S": _value(item, "status")}, ":previous": {"S": previous}})
+        stage = "READ_PERSISTED_RECEIPTS"
+        persisted = _load(dynamodb, table_name, key)
+        if not persisted:
+            raise RuntimeError("No persisted record returned")
+        return _response(200, {"request": _record(persisted, include_qr=True),
+            "readback_coverage": "PARTIAL" if cursor else "CURRENT_PAGE_COMPLETE"})
+    except Exception:
+        return _response(503, {"error": "personal_reconciliation_not_completed", "stage": stage,
+            "detail": "No new settlement is asserted by this response. Refresh the request before trying again. Stage: " + stage})
+
+
+
+def reconcile_personal_webhook(payload, custom, *, dynamodb, table_name, secrets_client, pey_factory=PeyClient):
+    """Called only after signature verification; resolve an existing exact QR and owner."""
+    rid = custom.get("mesaPersonalRequestId")
+    qr = payload.get("codiQrId")
+    txid = payload.get("transactionId")
+    if not isinstance(rid, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", rid) or not all(isinstance(v, str) and 0 < len(v) <= 200 for v in (qr, txid)):
+        return _response(400, {"error": "invalid_personal_webhook_identity"})
+    prefix = "PERSONAL_COLLECTION#"
+    try:
+        kwargs = {"TableName": table_name, "ConsistentRead": True,
+                  "FilterExpression": "begins_with(operation_id, :p) AND record_key = :r AND qr_id = :q",
+                  "ExpressionAttributeValues": {":p": {"S": prefix}, ":r": {"S": "REQUEST#" + rid}, ":q": {"S": qr}},
+                  "ProjectionExpression": "operation_id, record_key"}
+        matches = []
+        for _ in range(100):
+            page = dynamodb.scan(**kwargs)
+            matches.extend(page.get("Items", []))
+            if len(matches) > 1:
+                return _response(503, {"error": "ambiguous_personal_webhook"})
+            if not page.get("LastEvaluatedKey"):
+                break
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        else:
+            return _response(503, {"error": "personal_webhook_search_incomplete"})
+        if len(matches) != 1:
+            return _response(503, {"error": "personal_webhook_request_not_found"})
+        partition = _value(matches[0], "operation_id")
+        owner = partition.removeprefix(prefix)
+        if not partition.startswith(prefix) or not re.fullmatch(r"[0-9a-f]{64}", owner):
+            return _response(503, {"error": "invalid_personal_owner_scope"})
+        key = {"operation_id": {"S": partition}, "record_key": {"S": "REQUEST#" + rid}}
+        item = _load(dynamodb, table_name, key)
+        config = _approved_account(secrets_client, owner)
+        if not config or _value(item, "qr_id") != qr or _value(item, "request_id") != rid:
+            return _response(503, {"error": "personal_webhook_scope_not_confirmed"})
+        purpose = LINKED_TEST if _value(item, "bank_account_id") == LINKED_DESTINATION else "PERSONAL_COLLECTION"
+        if custom.get("mesaPurpose") != purpose:
+            return _response(503, {"error": "personal_webhook_purpose_mismatch"})
+        result = reconcile_personal_record(dynamodb, table_name, key, item, config,
+                                           pey_factory(api_key=config["api_key"], timeout_seconds=5))
+        if result["statusCode"] != 200:
+            return _response(503, {"error": "personal_webhook_readback_pending"})
+        record = json.loads(result["body"])["request"]
+        if not any(r.get("transaction_id") == txid for r in record.get("receipts", [])):
+            return _response(503, {"error": "personal_webhook_transaction_not_observed"})
+        classification = "PERSONAL_PAYMENT_OBSERVED" if record["status"] == "PAYMENT_OBSERVED" else "PERSONAL_REVIEW_REQUIRED"
+        return _response(200, {"accepted": True, "classification": classification})
+    except Exception:
+        return _response(503, {"error": "personal_webhook_reconciliation_unavailable"})
+
+
 def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table_name: str,
                                secrets_client: Any, pey_factory=PeyClient):
     try:
@@ -271,82 +405,7 @@ def personal_payments_endpoint(event: Mapping[str, Any], *, dynamodb: Any, table
         return _response(503, {"error": "personal_record_not_available"})
 
     if route.endswith("/reconcile"):
-        if not item or not _value(item, "qr_id"):
-            return _response(409, {"error": "no_confirmed_qr_to_reconcile"})
-        if _value(item, "bank_account_id") != config["bank_account_id"]:
-            return _response(409, {"error": "original_account_approval_required"})
-        readback_method = "QR_ENDPOINT"
-        qr_id = _value(item, "qr_id")
-        try:
-            txs, cursor = pey.list_qr_transactions(qr_id)
-        except PeyApiError as exc:
-            if exc.status_code in {401, 403, 429}:
-                return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": exc.status_code,
-                    "detail": "Pey rejected or limited the read-only query. No payment state was changed."})
-            try:
-                txs, cursor = pey.list_api_key_qr_transactions(qr_id)
-                readback_method = "API_KEY_EXACT_QR_FILTER"
-            except PeyApiError as fallback:
-                return _response(503, {"error": "pey_transaction_query_unavailable", "provider_http_status": fallback.status_code,
-                    "detail": "Neither Pey read-only transaction query completed. No payment state was changed."})
-            except Exception:
-                return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Alternate query failed; no payment state was changed."})
-        except Exception:
-            return _response(503, {"error": "pey_transaction_query_unavailable", "detail": "Read-only provider query failed; no payment state was changed."})
-        if cursor and not txs:
-            return _response(503, {"error": "pey_transaction_query_partial", "detail": "The available page is incomplete; absence of a payment cannot be asserted."})
-        stage = "VALIDATE_RECEIPTS"
-        try:
-            receipts = json.loads(_value(item, "receipts_json") or "[]")
-            seen = {r["transaction_id"]: r for r in receipts}
-            discrepancies = False
-            for tx in txs:
-                if (tx.status != "PAID" or tx.currency != "MXN" or tx.payment_method != "CODI"
-                        or tx.payable_type != "API_CODI_QR" or tx.payable_id != _value(item, "qr_id")
-                        or not tx.transaction_id or tx.date_paid is None):
-                    discrepancies = True
-                    continue
-                # Store only the non-sensitive financial evidence needed for this receipt.
-                if not tx.amount.is_finite() or tx.amount <= 0 or tx.amount > Decimal("1000000000") or tx.amount != tx.amount.quantize(Decimal("0.01")):
-                    discrepancies = True
-                    continue
-                receipt = {"transaction_id": tx.transaction_id, "amount": format(tx.amount, ".2f"),
-                    "currency": tx.currency, "date_paid": tx.date_paid,
-                    "source": "PEY_QR_TRANSACTION_READBACK"}
-                if tx.transaction_id in seen and seen[tx.transaction_id] != receipt:
-                    discrepancies = True
-                    continue
-                if tx.transaction_id not in seen and len(seen) >= 100:
-                    discrepancies = True
-                    continue
-                seen[tx.transaction_id] = receipt
-            receipts = list(seen.values())
-            expected = Decimal(_value(item, "amount"))
-            if any(Decimal(r["amount"]) != expected for r in receipts):
-                discrepancies = True
-            if cursor or len(receipts) > 1 or discrepancies or _value(item, "status") == "REVIEW_REQUIRED":
-                status = "REVIEW_REQUIRED"
-            elif receipts:
-                status = "PAYMENT_OBSERVED"
-            else:
-                status = "QR_CREATED"
-            # Optimistic concurrency prevents a stale read from dropping receipts.
-            previous = _value(item, "last_checked_at")
-            stage = "PERSIST_RECEIPTS"
-            _change(dynamodb, table_name, key,
-                {"status": status, "receipts_json": json.dumps(receipts, separators=(",", ":")),
-                 "last_checked_at": _now().isoformat(), "last_readback_method": readback_method},
-                condition="attribute_exists(operation_id) AND #status = :old AND last_checked_at = :previous",
-                values={":old": {"S": _value(item, "status")}, ":previous": {"S": previous}})
-            stage = "READ_PERSISTED_RECEIPTS"
-            persisted = _load(dynamodb, table_name, key)
-            if not persisted:
-                raise RuntimeError("No persisted record returned")
-            return _response(200, {"request": _record(persisted, include_qr=True),
-                "readback_coverage": "PARTIAL" if cursor else "CURRENT_PAGE_COMPLETE"})
-        except Exception:
-            return _response(503, {"error": "personal_reconciliation_not_completed", "stage": stage,
-                "detail": "No new settlement is asserted by this response. Refresh the request before trying again. Stage: " + stage})
+        return reconcile_personal_record(dynamodb, table_name, key, item, config, pey)
 
     try:
         if set(body) != {"request_id", "amount", "concept", "confirmed"} or body["confirmed"] is not True:

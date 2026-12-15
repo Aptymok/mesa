@@ -312,3 +312,38 @@ def test_api_key_readback_filters_unrelated_transactions_before_parsing():
     client._request = read
     txs, cursor = client.list_api_key_qr_transactions("qr-1")
     assert len(txs) == 1 and txs[0].transaction_id == "tx-1" and cursor is None
+
+
+def test_documented_qr_scoped_readback_missing_payable_fields(monkeypatch):
+    from mesa.pey_client import PeyClient
+    client = PeyClient(api_key="synthetic-test-key")
+    monkeypatch.setattr(client, "_request", lambda method, path: {"items": [
+        {"id":"tx-1","status":"PAID","amount":0.01,"currency":"MXN","paymentMethod":"CODI","datePaid":1797000000},
+        {"id":"tx-other","status":"PAID","amount":0.01,"currency":"MXN","paymentMethod":"CODI","datePaid":1797000000,"payableId":"other"}
+    ]})
+    txs, cursor = client.list_qr_transactions("qr-1")
+    assert txs[0].payable_id == "qr-1"
+    assert txs[0].payable_type == "API_CODI_QR"
+    assert txs[1].payable_id == "other"
+
+
+def test_personal_webhook_reconciles_existing_request_without_creating_payment():
+    from mesa.personal_payments import reconcile_personal_webhook
+    db, provider = DB(), Provider()
+    invoke(db, provider, event(body=request()))
+    provider.transactions = [transaction("tx-1")]
+    def scan(**kwargs):
+        vals = kwargs["ExpressionAttributeValues"]
+        return {"Items":[v.copy() for (p,k),v in db.rows.items() if p.startswith(vals[":p"]["S"]) and k == vals[":r"]["S"] and v.get("qr_id") == vals[":q"]]}
+    db.scan = scan
+    allowed = "mesa/personal/" + hashlib.sha256(b"buyer-1").hexdigest() + "/pey"
+    def secret(SecretId):
+        assert SecretId == allowed
+        return {"SecretString":json.dumps({"personal_collections_approved":True,"api_key":"private","account_holder_name":"Example Owner","bank_account_id":"own-account","provider_approval_reference":"approved-example"})}
+    def check(qr):
+        return reconcile_personal_webhook({"codiQrId":qr,"transactionId":"tx-1"},{"mesaPersonalRequestId":RID,"mesaPurpose":"PERSONAL_COLLECTION"},dynamodb=db,table_name="mesa",secrets_client=SimpleNamespace(get_secret_value=secret),pey_factory=lambda **kw: provider)
+    assert check("wrong")["statusCode"] == 503
+    assert body(check("qr-1"))["classification"] == "PERSONAL_PAYMENT_OBSERVED"
+    assert body(check("qr-1"))["classification"] == "PERSONAL_PAYMENT_OBSERVED"
+    assert len(body(invoke(db,provider,event("GET")))["requests"][0]["receipts"]) == 1
+    assert provider.calls == 1
